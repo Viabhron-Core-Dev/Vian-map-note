@@ -669,7 +669,7 @@ class MapViewModel(
         DiagnosticRepository.log(
             severity = LogSeverity.INFO,
             source = "MapComposition",
-            description = "Selected composition: ${composition.name} (Base: ${composition.baseStyle.displayName})",
+            description = "Selected map composition (starter=${composition.isStarter}, base=${composition.baseStyle.id})",
             stage = "COMPOSITION_SWITCH"
         )
         launchPreferenceWrite {

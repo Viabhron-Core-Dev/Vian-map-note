@@ -376,7 +376,7 @@ class AreaDetailsRepository(
         DiagnosticRepository.log(
             severity = LogSeverity.INFO,
             source = "AreaDetailsRepository",
-            description = "Saved offline area snapshot '${entity.name}' (${entity.id}) with ${retainedNearby.size} nearby items"
+            description = "Saved offline area snapshot (${retainedNearby.size} nearby items)"
         )
         Result.success(entity)
     }
@@ -517,7 +517,7 @@ class AreaDetailsRepository(
             DiagnosticRepository.log(
                 severity = LogSeverity.INFO,
                 source = "AreaDetailsRepository",
-                description = "Deleted saved area $areaId"
+                description = "Deleted saved area record"
             )
         }
         deleted

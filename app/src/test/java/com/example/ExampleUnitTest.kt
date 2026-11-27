@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
+import com.example.data.db.AppDatabaseContract
 import com.example.data.db.OsmPoiRecord
 import com.example.data.db.RetainedTileEntity
 import com.example.data.osm.MvtParser
@@ -15,6 +16,7 @@ import com.example.data.tile.TileCoord
 import com.example.data.tile.TileMetadata
 import com.example.data.tile.TileStorageManager
 import com.example.map.acquisition.VisibleTileCoordinator
+import com.example.map.engine.MapEngineController
 import com.example.map.source.MapSourceRepository
 import com.example.network.AppNetworkPolicy
 import kotlinx.coroutines.async
@@ -2996,5 +2998,184 @@ class ExampleUnitTest {
             if (afterSecond) "In-App Internet ON" else "In-App Internet OFF (Blocked)",
             com.example.ui.screens.formatInternetToggleMessage(afterSecond)
         )
+    }
+
+    @Test
+    fun test67_diagnosticLogsAndExportsProtectUserAuthoredPlacesRoutesAreasAndPois() = runBlocking {
+        com.example.diagnostics.DiagnosticRepository.clear(logNotice = false)
+
+        val placesRepo = PlacesAndRoutesRepository(context)
+        val areaRepo = AreaDetailsRepository(context, object : AreaRemoteLookupGateway {
+            override suspend fun lookupAreaOnline(
+                latitude: Double,
+                longitude: Double,
+                radiusMeters: Int,
+                localHintNames: List<String>
+            ): RemoteAreaEnrichmentResult = RemoteAreaEnrichmentResult()
+        })
+
+        val placeMarker = "SYNTH_PLACE_PRIVATE_771"
+        val updatedPlaceMarker = "SYNTH_PLACE_RENAMED_772"
+        val routeMarker = "SYNTH_ROUTE_PRIVATE_773"
+        val areaMarker = "SYNTH_AREA_PRIVATE_774"
+        val poiMarker = "SYNTH_POI_PRIVATE_775"
+
+        val created = placesRepo.createPlacemark(
+            name = placeMarker,
+            latitude = 37.7749,
+            longitude = -122.4194,
+            description = "Private note text",
+            allowDuplicateLocation = true
+        ) as CreatePlaceOutcome.Created
+
+        placesRepo.updatePlacemark(
+            placeId = created.place.id,
+            name = updatedPlaceMarker,
+            description = "Updated description"
+        )
+
+        val routeRes = placesRepo.saveRoute(
+            name = routeMarker,
+            points = listOf(RoutePoint(37.7749, -122.4194), RoutePoint(37.7812, -122.4091))
+        ).getOrThrow()
+
+        val areaRes = areaRepo.saveAreaSnapshot(
+            result = AreaDetailsResult(
+                latitude = 37.7749,
+                longitude = -122.4194,
+                locationIdentity = AreaLocationIdentity(primaryName = areaMarker),
+                provenance = AreaDataProvenance.LOCAL_ONLY
+            ),
+            customName = areaMarker
+        ).getOrThrow()
+
+        val controller = MapEngineController(
+            context = context,
+            initialLat = 0.0,
+            initialLng = 0.0,
+            initialZoom = 2.0,
+            initialBearing = 0.0,
+            onCameraMoved = { _, _, _, _ -> }
+        )
+        controller.highlightPoi(
+            OsmPoiRecord(
+                osmId = 55101L,
+                name = poiMarker,
+                category = "cafe",
+                latitude = 37.7749,
+                longitude = -122.4194,
+                sourceTileZ = 14,
+                sourceTileX = 1,
+                sourceTileY = 1
+            )
+        )
+
+        placesRepo.deletePlacemark(created.place.id)
+        placesRepo.deleteRoute(routeRes.route.id)
+        areaRepo.deleteSavedArea(areaRes.id)
+
+        val exportReport = com.example.diagnostics.DiagnosticRepository.getExportReport()
+        val fullExportReport = com.example.diagnostics.DiagnosticRepository.exportDiagnosticReport(
+            lastError = "Error at 37.7749, -122.4194 with Bearer synth_tok_12345"
+        )
+        val combined = "$exportReport\n$fullExportReport"
+
+        // User-authored names, record IDs, and coordinates must not appear in diagnostics or exports
+        assertFalse(combined.contains(placeMarker))
+        assertFalse(combined.contains(updatedPlaceMarker))
+        assertFalse(combined.contains(routeMarker))
+        assertFalse(combined.contains(areaMarker))
+        assertFalse(combined.contains(poiMarker))
+        assertFalse(combined.contains(created.place.id))
+        assertFalse(combined.contains(routeRes.route.id))
+        assertFalse(combined.contains(areaRes.id))
+        assertFalse(combined.contains("37.7749"))
+        assertFalse(combined.contains("-122.4194"))
+        assertFalse(combined.contains("synth_tok_12345"))
+
+        // Operational diagnostics remain present and actionable
+        assertTrue(exportReport.contains("[PlacesRepository] Created placemark record"))
+        assertTrue(exportReport.contains("[PlacesRepository] Updated placemark record"))
+        assertTrue(exportReport.contains("[PlacesRepository] Saved route record (2 pts, 0 waypoints)"))
+        assertTrue(exportReport.contains("[PlacesRepository] Deleted placemark record"))
+        assertTrue(exportReport.contains("[PlacesRepository] Deleted saved route record"))
+        assertTrue(exportReport.contains("[AreaDetailsRepository] Saved offline area snapshot"))
+        assertTrue(exportReport.contains("[AreaDetailsRepository] Deleted saved area record"))
+        assertTrue(exportReport.contains("[MapEngineController] (POI_HIGHLIGHTED) Highlighted selected POI (category=cafe)"))
+
+        // Verify defense-in-depth sanitizer on lower-precision coordinates and query params
+        val sanitizedQuery = com.example.diagnostics.DiagnosticRepository.sanitize(
+            "https://example.org/api?lat=37.77&lon=-122.41&api_key=synth999"
+        )
+        assertFalse(sanitizedQuery.contains("37.77"))
+        assertFalse(sanitizedQuery.contains("-122.41"))
+        assertFalse(sanitizedQuery.contains("synth999"))
+        assertTrue(sanitizedQuery.contains("lat=[REDACTED]"))
+        assertTrue(sanitizedQuery.contains("lon=[REDACTED]"))
+        assertTrue(sanitizedQuery.contains("api_key=[REDACTED]"))
+
+        controller.release()
+        com.example.diagnostics.DiagnosticRepository.clear(logNotice = false)
+    }
+
+    @Test
+    fun test68_backupAndDataExtractionRulesProtectCloudPrivacyAndPreserveD2DTransfer() {
+        val backupRulesFile = File("src/main/res/xml/backup_rules.xml").takeIf { it.exists() }
+            ?: File("app/src/main/res/xml/backup_rules.xml")
+        val extractionRulesFile = File("src/main/res/xml/data_extraction_rules.xml").takeIf { it.exists() }
+            ?: File("app/src/main/res/xml/data_extraction_rules.xml")
+        assertTrue("backup_rules.xml must exist", backupRulesFile.exists())
+        assertTrue("data_extraction_rules.xml must exist", extractionRulesFile.exists())
+
+        val backupXml = backupRulesFile.readText()
+        assertTrue(backupXml.contains("<exclude domain=\"database\" path=\".\" />"))
+        assertTrue(backupXml.contains("<exclude domain=\"file\" path=\".\" />"))
+
+        val extractionXml = extractionRulesFile.readText()
+        val cloudBlock = extractionXml.substringAfter("<cloud-backup>").substringBefore("</cloud-backup>")
+        assertTrue(cloudBlock.contains("<exclude domain=\"database\" path=\".\" />"))
+        assertTrue(cloudBlock.contains("<exclude domain=\"file\" path=\".\" />"))
+
+        val d2dBlock = extractionXml.substringAfter("<device-transfer>").substringBefore("</device-transfer>")
+        assertTrue(d2dBlock.contains("<include domain=\"database\" path=\"map_app_master.db\" />"))
+        assertTrue(d2dBlock.contains("<include domain=\"database\" path=\"map_app_master.db-wal\" />"))
+        assertTrue(d2dBlock.contains("<include domain=\"database\" path=\"map_app_master.db-shm\" />"))
+        assertTrue(d2dBlock.contains("<include domain=\"file\" path=\"datastore\" />"))
+        assertFalse(d2dBlock.contains("retained_tiles"))
+        assertFalse(d2dBlock.contains("routing_graph"))
+    }
+
+    @Test
+    fun test69_exportedRoomV4SchemaMatchesCurrentDatabaseEntities() {
+        val relativeSchemaPath = "schemas/com.example.data.db.AppDatabase/${AppDatabaseContract.CURRENT_VERSION}.json"
+        val schemaFile = File(relativeSchemaPath).takeIf { it.exists() }
+            ?: File("app/$relativeSchemaPath")
+        assertTrue("Exported Room schema JSON must exist at ${schemaFile.path}", schemaFile.exists())
+
+        val root = org.json.JSONObject(schemaFile.readText())
+        val database = root.getJSONObject("database")
+        assertEquals(AppDatabaseContract.CURRENT_VERSION, database.getInt("version"))
+
+        val entities = database.getJSONArray("entities")
+        val tableNames = mutableSetOf<String>()
+        for (i in 0 until entities.length()) {
+            tableNames.add(entities.getJSONObject(i).getString("tableName"))
+        }
+
+        val expectedTables = setOf(
+            "retained_tiles",
+            "osm_pois",
+            "osm_buildings",
+            "osm_regions",
+            "osm_roads",
+            "routing_graph_tiles",
+            "user_places",
+            "saved_routes",
+            "route_waypoints",
+            "saved_areas",
+            "notes",
+            "note_checklist_items"
+        )
+        assertEquals(expectedTables, tableNames)
     }
 }

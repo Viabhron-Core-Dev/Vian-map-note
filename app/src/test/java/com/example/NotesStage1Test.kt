@@ -56,6 +56,9 @@ import com.example.ui.notes.NotesShareHelper
 import com.example.ui.notes.NotesViewModel
 import com.example.ui.notes.computeConcaveCradleOffsetY
 import com.example.ui.notes.computeRuledLinePositions
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.example.ui.theme.MyApplicationTheme
 import kotlin.math.abs
 import kotlinx.coroutines.flow.first
@@ -86,6 +89,8 @@ class NotesStage1Test {
     private lateinit var db: AppDatabase
     private lateinit var repository: NotesRepository
     private var fakeNowMs: Long = 1_700_000_000_000L
+    private val trackedViewModels = mutableListOf<NotesViewModel>()
+    private val trackedStores = mutableListOf<ViewModelStore>()
 
     @Before
     fun setUp() {
@@ -95,6 +100,8 @@ class NotesStage1Test {
             .allowMainThreadQueries()
             .build()
         fakeNowMs = 1_700_000_000_000L
+        trackedViewModels.clear()
+        trackedStores.clear()
         repository = NotesRepository(db.notesDao()) {
             fakeNowMs += 100L
             fakeNowMs
@@ -103,6 +110,15 @@ class NotesStage1Test {
 
     @After
     fun tearDown() {
+        trackedStores.forEach { it.clear() }
+        runBlocking {
+            trackedViewModels.forEach { vm ->
+                vm.flushPendingSaveAsync()
+                vm.awaitPendingPersistenceForTesting()
+            }
+        }
+        trackedStores.clear()
+        trackedViewModels.clear()
         db.close()
     }
 
@@ -114,7 +130,7 @@ class NotesStage1Test {
             fakeNowMs
         },
         autosaveDebounceMs = debounceMs
-    )
+    ).also { trackedViewModels.add(it) }
 
     private fun awaitCondition(timeoutMs: Long = 3_000L, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -1024,5 +1040,193 @@ class NotesStage1Test {
             assertTrue("Tab height must remain >= 48dp", (tab.bottom - tab.top) >= 48.dp)
             assertTrue("Tab must remain vertically inside white bar", tab.top >= surfaceBounds.top && tab.bottom <= surfaceBounds.bottom)
         }
+    }
+
+    private fun createStoreManagedViewModel(debounceMs: Long): Pair<ViewModelStore, NotesViewModel> {
+        val store = ViewModelStore()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return createViewModel(debounceMs = debounceMs) as T
+            }
+        }
+        val vm = ViewModelProvider(store, factory)[NotesViewModel::class.java]
+        trackedStores.add(store)
+        return store to vm
+    }
+
+    @Test
+    fun notes_21_editFollowedImmediatelyByViewModelClearPersistsLatestEdit() = runBlocking {
+        val (store, vm) = createStoreManagedViewModel(debounceMs = 10_000L)
+        vm.createNewNote(NoteType.TEXT)
+        val noteId = vm.uiState.value.editor!!.note.id
+        vm.updateEditorTitle("Urgent Draft")
+        vm.updateEditorBody("Saved even when cleared immediately")
+
+        // Clear ViewModel long before the 10s debounce would fire
+        store.clear()
+        vm.awaitPendingPersistenceForTesting()
+
+        val saved = repository.getNoteById(noteId)
+        assertNotNull("Pending edit must survive immediate ViewModel clearing", saved)
+        assertEquals("Urgent Draft", saved!!.title)
+        assertEquals("Saved even when cleared immediately", saved.body)
+    }
+
+    @Test
+    fun notes_22_multipleRapidEditsFollowedByClearPersistsFinalRevision() = runBlocking {
+        val existing = repository.createNote(type = NoteType.TEXT, color = NoteColor.YELLOW, title = "Initial", body = "v0")
+        val (store, vm) = createStoreManagedViewModel(debounceMs = 10_000L)
+
+        vm.openExistingNote(existing.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == existing.id }
+        vm.enterEditMode()
+
+        for (i in 1..20) {
+            vm.updateEditorTitle("Rapid Title $i")
+            vm.updateEditorBody("Rapid Body $i")
+        }
+        vm.updateEditorColor(NoteColor.GREEN)
+        vm.updateEditorBody("Final Rapid Body 21")
+        val expectedModifiedAt = vm.uiState.value.editor!!.note.modifiedAt
+
+        store.clear()
+        vm.awaitPendingPersistenceForTesting()
+
+        val saved = repository.getNoteById(existing.id)!!
+        assertEquals("Rapid Title 20", saved.title)
+        assertEquals("Final Rapid Body 21", saved.body)
+        assertEquals(NoteColor.GREEN, saved.color)
+        assertTrue(saved.modifiedAt >= expectedModifiedAt)
+    }
+
+    @Test
+    fun notes_23_switchingNotesWithPendingSaveFlushesPreviousAndNeverCrossContaminates() = runBlocking {
+        val noteA = repository.createNote(type = NoteType.TEXT, title = "Note A", body = "Body A0")
+        val noteB = repository.createNote(type = NoteType.TEXT, title = "Note B", body = "Body B0")
+        val (store, vm) = createStoreManagedViewModel(debounceMs = 10_000L)
+
+        // Make multiple edits on Note A (revision = 3) so its revision > 1
+        vm.openExistingNote(noteA.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == noteA.id }
+        vm.enterEditMode()
+        vm.updateEditorBody("Body A1")
+        vm.updateEditorBody("Body A2")
+        vm.updateEditorBody("Body A3")
+
+        // Switch directly to Note B while Note A's debounced save is still pending
+        vm.openExistingNote(noteB.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == noteB.id }
+
+        // Verify Note A was flushed without contaminating Note B
+        val savedA = repository.getNoteById(noteA.id)!!
+        assertEquals("Note A", savedA.title)
+        assertEquals("Body A3", savedA.body)
+        assertEquals("Body B0", vm.uiState.value.editor!!.note.body)
+
+        // Make a single edit (revision = 1 < Note A's revision 3) on Note B, then switch to a brand-new note
+        vm.enterEditMode()
+        vm.updateEditorBody("Body B1")
+        vm.createNewNote(NoteType.TEXT)
+        val newNoteId = vm.uiState.value.editor!!.note.id
+        vm.updateEditorTitle("Note C")
+        vm.updateEditorBody("Body C1")
+
+        store.clear()
+        vm.awaitPendingPersistenceForTesting()
+
+        val savedB = repository.getNoteById(noteB.id)!!
+        assertEquals("Note B", savedB.title)
+        assertEquals("Body B1", savedB.body)
+
+        val savedC = repository.getNoteById(newNoteId)!!
+        assertEquals("Note C", savedC.title)
+        assertEquals("Body C1", savedC.body)
+    }
+
+    @Test
+    fun notes_24_deletingOrDiscardingNoteWithPendingSaveNeverRecreatesOrOverwrites() = runBlocking {
+        val existing = repository.createNote(type = NoteType.TEXT, title = "To Delete", body = "Original")
+        val (store1, vm1) = createStoreManagedViewModel(debounceMs = 10_000L)
+
+        vm1.openExistingNote(existing.id)
+        awaitCondition { vm1.uiState.value.editor?.note?.id == existing.id }
+        vm1.enterEditMode()
+        vm1.updateEditorBody("Pending edit before delete")
+        vm1.deleteOpenedNote()
+        store1.clear()
+        vm1.awaitPendingPersistenceForTesting()
+
+        val deletedRow = db.notesDao().getNoteById(existing.id)
+        assertNotNull(deletedRow)
+        assertTrue("Deleted note must stay soft-deleted and not be recreated by pending autosave", deletedRow!!.isDeleted)
+        assertTrue(repository.getActiveNotesOnce().none { it.id == existing.id })
+
+        // Brand-new draft edited then explicitly discarded before debounce
+        val (store2, vm2) = createStoreManagedViewModel(debounceMs = 10_000L)
+        vm2.createNewNote(NoteType.TEXT)
+        val draftId = vm2.uiState.value.editor!!.note.id
+        vm2.updateEditorTitle("Discarded Draft")
+        vm2.updateEditorBody("Should never persist")
+        vm2.discardEditorChangesOrNewNote()
+        store2.clear()
+        vm2.awaitPendingPersistenceForTesting()
+
+        assertNull("Discarded new draft must not exist in database", db.notesDao().getNoteById(draftId))
+    }
+
+    @Test
+    fun notes_25_checklistEditsFollowedImmediatelyByClearPersistAtomically() = runBlocking {
+        val (store, vm) = createStoreManagedViewModel(debounceMs = 10_000L)
+        vm.createNewNote(NoteType.CHECKLIST)
+        val checklistId = vm.uiState.value.editor!!.note.id
+        vm.updateEditorTitle("Packing List")
+
+        vm.openAddChecklistItemDialog()
+        vm.updateChecklistDialogText("Compass")
+        vm.confirmChecklistDialogNext()
+        vm.updateChecklistDialogText("Map")
+        vm.confirmChecklistDialogNext()
+        vm.updateChecklistDialogText("Flashlight")
+        vm.confirmChecklistDialogOk()
+
+        val secondItemId = vm.uiState.value.editor!!.note.items[1].id
+        val thirdItemId = vm.uiState.value.editor!!.note.items[2].id
+        vm.toggleChecklistItemInViewOrEdit(secondItemId)
+        vm.deleteChecklistItem(thirdItemId)
+
+        // Immediately clear ViewModel right after checklist mutations
+        store.clear()
+        vm.awaitPendingPersistenceForTesting()
+
+        val saved = repository.getNoteById(checklistId)
+        assertNotNull(saved)
+        assertEquals("Packing List", saved!!.title)
+        assertEquals(listOf("Compass", "Map"), saved.items.map { it.text })
+        assertEquals(listOf(false, true), saved.items.map { it.isChecked })
+        assertEquals(listOf(0, 1), saved.items.map { it.sortOrder })
+    }
+
+    @Test
+    fun notes_26_normalDebounceBehaviorDelaysWriteUntilIntervalElapses() = runBlocking {
+        val existing = repository.createNote(type = NoteType.TEXT, title = "Debounce Test", body = "Initial")
+        val (store, vm) = createStoreManagedViewModel(debounceMs = 200L)
+
+        vm.openExistingNote(existing.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == existing.id }
+        vm.enterEditMode()
+        vm.updateEditorBody("Debounced Body")
+
+        // Immediately after edit (well before 200ms debounce), DB should still hold initial body
+        assertEquals("Initial", repository.getNoteById(existing.id)!!.body)
+
+        // After debounce elapses naturally, DB persists the updated body without closing or clearing
+        awaitCondition(timeoutMs = 2_000L) {
+            runBlocking { repository.getNoteById(existing.id)?.body == "Debounced Body" }
+        }
+        assertEquals("Debounced Body", repository.getNoteById(existing.id)!!.body)
+
+        store.clear()
+        vm.awaitPendingPersistenceForTesting()
     }
 }

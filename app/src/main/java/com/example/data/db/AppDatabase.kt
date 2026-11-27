@@ -622,7 +622,7 @@ interface SavedAreaDao {
         NoteChecklistItemEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun retainedTileDao(): RetainedTileDao

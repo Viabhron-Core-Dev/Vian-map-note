@@ -265,7 +265,7 @@ class PlacesAndRoutesRepository(
         DiagnosticRepository.log(
             severity = LogSeverity.INFO,
             source = "PlacesRepository",
-            description = "Created placemark '${entity.name}' (${entity.id}) at ${entity.latitude}, ${entity.longitude}"
+            description = "Created placemark record"
         )
         CreatePlaceOutcome.Created(entity)
     }
@@ -312,7 +312,7 @@ class PlacesAndRoutesRepository(
         DiagnosticRepository.log(
             severity = LogSeverity.INFO,
             source = "PlacesRepository",
-            description = "Updated placemark '${updated.name}' (${updated.id})"
+            description = "Updated placemark record"
         )
         Result.success(updated)
     }
@@ -323,7 +323,7 @@ class PlacesAndRoutesRepository(
             DiagnosticRepository.log(
                 severity = LogSeverity.INFO,
                 source = "PlacesRepository",
-                description = "Deleted placemark $placeId"
+                description = "Deleted placemark record"
             )
         }
         deleted
@@ -388,7 +388,7 @@ class PlacesAndRoutesRepository(
         DiagnosticRepository.log(
             severity = LogSeverity.INFO,
             source = "PlacesRepository",
-            description = "Saved route '${routeEntity.name}' ($finalRouteId) with ${validPoints.size} pts, ${validWaypoints.size} waypoints"
+            description = "Saved route record (${validPoints.size} pts, ${validWaypoints.size} waypoints)"
         )
 
         Result.success(
@@ -407,7 +407,7 @@ class PlacesAndRoutesRepository(
             DiagnosticRepository.log(
                 severity = LogSeverity.INFO,
                 source = "PlacesRepository",
-                description = "Deleted saved route $routeId"
+                description = "Deleted saved route record"
             )
         }
         deleted

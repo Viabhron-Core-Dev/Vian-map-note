@@ -1,19 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+   Data extraction rules for Android 12+ (API 31+).
+   - cloud-backup: Excludes all app storage so private local-first Notes, Checklists,
+     Placemarks, Saved Routes, Saved Areas, location preferences, and disposable tile
+     caches are never uploaded to cloud backup without explicit user-initiated export.
+   - device-transfer: Preserves direct device-to-device migration of the user SQLite
+     database (including WAL/SHM/journal sidecars) and DataStore preferences while
+     excluding disposable map tile caches (files/retained_tiles, files/routing_graph,
+     and MapLibre offline cache databases).
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <include domain="database" path="map_app_master.db" />
+        <include domain="database" path="map_app_master.db-wal" />
+        <include domain="database" path="map_app_master.db-shm" />
+        <include domain="database" path="map_app_master.db-journal" />
+        <include domain="file" path="datastore" />
     </device-transfer>
-    -->
 </data-extraction-rules>

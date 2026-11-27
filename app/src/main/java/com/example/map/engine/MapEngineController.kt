@@ -446,7 +446,7 @@ class MapEngineController(
             DiagnosticRepository.log(
                 severity = LogSeverity.INFO,
                 source = "MapEngineController",
-                description = "Applied composition '${composition.name}' overlay parameters directly to active style",
+                description = "Applied map composition overlay parameters (starter=${composition.isStarter}, base=${composition.baseStyle.id})",
                 stage = "COMPOSITION_APPLIED"
             )
             onStatusChanged?.invoke(
@@ -692,7 +692,7 @@ class MapEngineController(
         DiagnosticRepository.log(
             severity = LogSeverity.INFO,
             source = "MapEngineController",
-            description = "Highlighted POI '${poi.name}' (${poi.category}) at ${poi.latitude}, ${poi.longitude}",
+            description = "Highlighted selected POI (category=${poi.category})",
             stage = "POI_HIGHLIGHTED"
         )
     }

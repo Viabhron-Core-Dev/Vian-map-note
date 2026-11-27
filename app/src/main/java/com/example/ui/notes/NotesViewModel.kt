@@ -12,10 +12,17 @@ import com.example.data.notes.NoteRecord
 import com.example.data.notes.NoteSortOrder
 import com.example.data.notes.NoteType
 import com.example.data.notes.NotesRepository
+import com.example.diagnostics.DiagnosticRepository
+import com.example.diagnostics.LogSeverity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +70,8 @@ data class NoteEditorUiState(
     val redoStack: List<NoteEditorSnapshot> = emptyList(),
     val editRevision: Long = 0L,
     val showColorPicker: Boolean = false,
-    val checklistDialogState: ChecklistItemDialogState? = null
+    val checklistDialogState: ChecklistItemDialogState? = null,
+    val sessionId: Long = 0L
 ) {
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -113,12 +121,20 @@ object NotesShareHelper {
     }
 }
 
+private data class PendingNoteSave(
+    val sessionId: Long,
+    val note: NoteRecord,
+    val revision: Long,
+    val requiresPersist: Boolean
+)
+
 @OptIn(FlowPreview::class)
 class NotesViewModel @JvmOverloads constructor(
     application: Application,
     private val repository: NotesRepository = NotesRepository(AppDatabase.getInstance(application).notesDao()),
     private val clock: () -> Long = { System.currentTimeMillis() },
-    private val autosaveDebounceMs: Long = 350L
+    private val autosaveDebounceMs: Long = 350L,
+    persistenceDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(NotesWorkspaceUiState())
@@ -128,8 +144,16 @@ class NotesViewModel @JvmOverloads constructor(
     val events: SharedFlow<NotesUiEvent> = _events.asSharedFlow()
 
     private val saveMutex = Mutex()
+    private val persistenceLock = Any()
+    private val persistenceScope = CoroutineScope(SupervisorJob() + persistenceDispatcher)
+    private val activePersistenceJobs = mutableSetOf<Job>()
+    private val persistedRevisionBySession = mutableMapOf<Long, Long>()
+    private val tombstonedNoteIds = mutableSetOf<String>()
+    private var nextEditorSessionId: Long = 0L
+    private var pendingDirtySave: PendingNoteSave? = null
+    private var isViewModelCleared: Boolean = false
+    private var clearDrainJob: Job? = null
     private var autosaveJob: Job? = null
-    private var lastPersistedRevision: Long = -1L
 
     init {
         viewModelScope.launch {
@@ -302,8 +326,19 @@ class NotesViewModel @JvmOverloads constructor(
             exitSelectionMode()
             return
         }
-        viewModelScope.launch {
-            val deletedCount = repository.softDeleteNotes(targetIds)
+        val targetSet = targetIds.toSet()
+        synchronized(persistenceLock) {
+            tombstonedNoteIds.addAll(targetSet)
+            if (pendingDirtySave?.note?.id in targetSet) {
+                pendingDirtySave = null
+            }
+        }
+        enqueuePersistenceWork {
+            val deletedCount = saveMutex.withLock {
+                withContext(NonCancellable) {
+                    repository.softDeleteNotes(targetIds)
+                }
+            }
             _uiState.value = _uiState.value.copy(
                 isSelectionMode = false,
                 selectedNoteIds = emptySet(),
@@ -318,14 +353,24 @@ class NotesViewModel @JvmOverloads constructor(
 
     fun restoreDeletedNotes(noteIds: List<String>) {
         if (noteIds.isEmpty()) return
-        viewModelScope.launch {
-            repository.restoreNotes(noteIds)
+        synchronized(persistenceLock) {
+            tombstonedNoteIds.removeAll(noteIds.toSet())
+        }
+        enqueuePersistenceWork {
+            saveMutex.withLock {
+                withContext(NonCancellable) {
+                    repository.restoreNotes(noteIds)
+                }
+            }
         }
     }
 
     // ---- Note opening & creation ----
 
     fun createNewNote(type: NoteType) {
+        autosaveJob?.cancel()
+        dispatchPendingSaveToPersistenceScope()
+
         val now = clock()
         val draft = NoteRecord(
             id = UUID.randomUUID().toString(),
@@ -340,8 +385,10 @@ class NotesViewModel @JvmOverloads constructor(
             modifiedAt = now,
             items = emptyList()
         )
-        autosaveJob?.cancel()
-        lastPersistedRevision = 0L
+        val newSessionId = synchronized(persistenceLock) {
+            tombstonedNoteIds.remove(draft.id)
+            ++nextEditorSessionId
+        }
         _uiState.value = _uiState.value.copy(
             activeTab = NotesBottomTab.NOTES,
             showAddChooser = false,
@@ -356,18 +403,29 @@ class NotesViewModel @JvmOverloads constructor(
                 baselineForExistingEdit = null,
                 undoStack = emptyList(),
                 redoStack = emptyList(),
-                editRevision = 0L
+                editRevision = 0L,
+                sessionId = newSessionId
             )
         )
     }
 
     fun openExistingNote(noteId: String) {
+        autosaveJob?.cancel()
+        val previousNoteId = _uiState.value.editor?.note?.id
+        val flushJob = dispatchPendingSaveToPersistenceScope()
         viewModelScope.launch {
-            val loaded = _uiState.value.allActiveNotes.firstOrNull { it.id == noteId }
-                ?: repository.getNoteById(noteId)
-                ?: return@launch
-            autosaveJob?.cancel()
-            lastPersistedRevision = 0L
+            flushJob?.join()
+            val loaded = if (previousNoteId == noteId) {
+                repository.getNoteById(noteId)
+            } else {
+                _uiState.value.allActiveNotes.firstOrNull { it.id == noteId }
+                    ?: repository.getNoteById(noteId)
+            } ?: return@launch
+
+            val newSessionId = synchronized(persistenceLock) {
+                tombstonedNoteIds.remove(loaded.id)
+                ++nextEditorSessionId
+            }
             _uiState.value = _uiState.value.copy(
                 showAddChooser = false,
                 isSelectionMode = false,
@@ -381,7 +439,8 @@ class NotesViewModel @JvmOverloads constructor(
                     baselineForExistingEdit = null,
                     undoStack = emptyList(),
                     redoStack = emptyList(),
-                    editRevision = 0L
+                    editRevision = 0L,
+                    sessionId = newSessionId
                 )
             )
         }
@@ -436,6 +495,12 @@ class NotesViewModel @JvmOverloads constructor(
         val persisted = flushPendingEditorSave()
         val latest = _uiState.value.editor ?: editor
         if (latest.isNewNoteSession && !latest.note.hasAnyUserContent) {
+            synchronized(persistenceLock) {
+                tombstonedNoteIds.add(latest.note.id)
+                if (pendingDirtySave?.note?.id == latest.note.id) {
+                    pendingDirtySave = null
+                }
+            }
             if (latest.isPersistedInDb || persisted != null) {
                 saveMutex.withLock {
                     withContext(NonCancellable) {
@@ -456,35 +521,42 @@ class NotesViewModel @JvmOverloads constructor(
     fun discardEditorChangesOrNewNote() {
         val editor = _uiState.value.editor ?: return
         autosaveJob?.cancel()
-        viewModelScope.launch {
-            if (editor.isNewNoteSession) {
+        if (editor.isNewNoteSession) {
+            val noteId = editor.note.id
+            synchronized(persistenceLock) {
+                tombstonedNoteIds.add(noteId)
+                if (pendingDirtySave?.note?.id == noteId) {
+                    pendingDirtySave = null
+                }
+            }
+            _uiState.value = _uiState.value.copy(editor = null)
+            enqueuePersistenceWork {
                 saveMutex.withLock {
                     withContext(NonCancellable) {
-                        repository.discardNewUnsavedNote(editor.note.id)
+                        repository.discardNewUnsavedNote(noteId)
                     }
                 }
-                _uiState.value = _uiState.value.copy(editor = null)
+            }
+        } else {
+            val baseline = editor.baselineForExistingEdit
+            if (baseline != null) {
+                val reverted = editor.note.copy(
+                    title = baseline.title,
+                    body = baseline.body,
+                    color = baseline.color,
+                    items = baseline.items
+                )
+                applySnapshotDirect(
+                    note = reverted,
+                    isEditing = false,
+                    baseline = null,
+                    clearHistory = true,
+                    persistImmediately = true
+                )
             } else {
-                val baseline = editor.baselineForExistingEdit
-                if (baseline != null) {
-                    val reverted = editor.note.copy(
-                        title = baseline.title,
-                        body = baseline.body,
-                        color = baseline.color,
-                        items = baseline.items
-                    )
-                    applySnapshotDirect(
-                        note = reverted,
-                        isEditing = false,
-                        baseline = null,
-                        clearHistory = true,
-                        persistImmediately = true
-                    )
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        editor = editor.copy(isEditing = false)
-                    )
-                }
+                _uiState.value = _uiState.value.copy(
+                    editor = editor.copy(isEditing = false)
+                )
             }
         }
     }
@@ -492,18 +564,31 @@ class NotesViewModel @JvmOverloads constructor(
     fun deleteOpenedNote() {
         val editor = _uiState.value.editor ?: return
         autosaveJob?.cancel()
-        viewModelScope.launch {
-            if (editor.isNewNoteSession && !editor.isPersistedInDb) {
-                _uiState.value = _uiState.value.copy(editor = null)
-                return@launch
+        val id = editor.note.id
+        val wasPersisted = !editor.isNewNoteSession || editor.isPersistedInDb || synchronized(persistenceLock) {
+            (persistedRevisionBySession[editor.sessionId] ?: 0L) > 0L
+        }
+        synchronized(persistenceLock) {
+            tombstonedNoteIds.add(id)
+            if (pendingDirtySave?.note?.id == id) {
+                pendingDirtySave = null
             }
-            val id = editor.note.id
+        }
+        _uiState.value = _uiState.value.copy(editor = null)
+        enqueuePersistenceWork {
+            if (!wasPersisted) {
+                saveMutex.withLock {
+                    withContext(NonCancellable) {
+                        repository.discardNewUnsavedNote(id)
+                    }
+                }
+                return@enqueuePersistenceWork
+            }
             val deleted = saveMutex.withLock {
                 withContext(NonCancellable) {
                     repository.softDeleteNotes(listOf(id))
                 }
             }
-            _uiState.value = _uiState.value.copy(editor = null)
             if (deleted > 0) {
                 _events.tryEmit(NotesUiEvent.ShowUndoDeleteSnackbar(listOf(id), "Note deleted"))
             }
@@ -535,22 +620,20 @@ class NotesViewModel @JvmOverloads constructor(
         val nextRedo = if (recordUndo) emptyList() else editor.redoStack
         val nextRevision = editor.editRevision + 1L
 
-        _uiState.value = _uiState.value.copy(
-            editor = editor.copy(
-                note = normalized,
-                undoStack = nextUndo,
-                redoStack = nextRedo,
-                editRevision = nextRevision
-            )
+        val updatedEditor = editor.copy(
+            note = normalized,
+            undoStack = nextUndo,
+            redoStack = nextRedo,
+            editRevision = nextRevision
         )
+        _uiState.value = _uiState.value.copy(editor = updatedEditor)
+        recordPendingDirtySave(updatedEditor)
 
         if (persistImmediately) {
             autosaveJob?.cancel()
-            viewModelScope.launch {
-                flushPendingEditorSave()
-            }
+            dispatchPendingSaveToPersistenceScope(targetSessionId = updatedEditor.sessionId)
         } else {
-            scheduleDebouncedAutosave()
+            scheduleDebouncedAutosave(updatedEditor.sessionId)
         }
     }
 
@@ -565,23 +648,22 @@ class NotesViewModel @JvmOverloads constructor(
     ) {
         val editor = _uiState.value.editor ?: return
         val nextRevision = editor.editRevision + 1L
-        _uiState.value = _uiState.value.copy(
-            editor = editor.copy(
-                note = note.copy(modifiedAt = clock().coerceAtLeast(note.modifiedAt)),
-                isEditing = isEditing,
-                baselineForExistingEdit = baseline,
-                undoStack = if (clearHistory) emptyList() else undoStack,
-                redoStack = if (clearHistory) emptyList() else redoStack,
-                editRevision = nextRevision
-            )
+        val updatedEditor = editor.copy(
+            note = note.copy(modifiedAt = clock().coerceAtLeast(note.modifiedAt)),
+            isEditing = isEditing,
+            baselineForExistingEdit = baseline,
+            undoStack = if (clearHistory) emptyList() else undoStack,
+            redoStack = if (clearHistory) emptyList() else redoStack,
+            editRevision = nextRevision
         )
+        _uiState.value = _uiState.value.copy(editor = updatedEditor)
+        recordPendingDirtySave(updatedEditor)
+
         if (persistImmediately) {
             autosaveJob?.cancel()
-            viewModelScope.launch {
-                flushPendingEditorSave()
-            }
+            dispatchPendingSaveToPersistenceScope(targetSessionId = updatedEditor.sessionId)
         } else {
-            scheduleDebouncedAutosave()
+            scheduleDebouncedAutosave(updatedEditor.sessionId)
         }
     }
 
@@ -816,38 +898,148 @@ class NotesViewModel @JvmOverloads constructor(
 
     // ---- Serialized autosave & flush ----
 
-    private fun scheduleDebouncedAutosave() {
+    private fun recordPendingDirtySave(editor: NoteEditorUiState) {
+        synchronized(persistenceLock) {
+            if (isViewModelCleared || tombstonedNoteIds.contains(editor.note.id)) return
+            pendingDirtySave = PendingNoteSave(
+                sessionId = editor.sessionId,
+                note = editor.note,
+                revision = editor.editRevision,
+                requiresPersist = editor.isPersistedInDb || editor.note.hasAnyUserContent
+            )
+        }
+    }
+
+    private fun takePendingDirtySave(targetSessionId: Long? = null): PendingNoteSave? {
+        return synchronized(persistenceLock) {
+            val current = pendingDirtySave ?: return@synchronized null
+            if (targetSessionId != null && current.sessionId != targetSessionId) {
+                return@synchronized null
+            }
+            pendingDirtySave = null
+            if (!current.requiresPersist || tombstonedNoteIds.contains(current.note.id)) {
+                return@synchronized null
+            }
+            val persistedRev = persistedRevisionBySession[current.sessionId] ?: 0L
+            if (current.revision <= persistedRev) {
+                return@synchronized null
+            }
+            current
+        }
+    }
+
+    private fun enqueuePersistenceWork(block: suspend () -> Unit): Job? {
+        synchronized(persistenceLock) {
+            if (isViewModelCleared) return null
+            val job = persistenceScope.launch {
+                try {
+                    block()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    DiagnosticRepository.log(
+                        severity = LogSeverity.ERROR,
+                        source = "NotesViewModel",
+                        description = "Background note persistence task failed (${t::class.java.simpleName})"
+                    )
+                }
+            }
+            activePersistenceJobs.add(job)
+            job.invokeOnCompletion {
+                synchronized(persistenceLock) {
+                    activePersistenceJobs.remove(job)
+                }
+            }
+            return job
+        }
+    }
+
+    private fun dispatchPendingSaveToPersistenceScope(targetSessionId: Long? = null): Job? {
+        synchronized(persistenceLock) {
+            if (isViewModelCleared) return null
+            val current = pendingDirtySave ?: return null
+            if (targetSessionId != null && current.sessionId != targetSessionId) {
+                return null
+            }
+            pendingDirtySave = null
+            if (!current.requiresPersist || tombstonedNoteIds.contains(current.note.id)) {
+                return null
+            }
+            val persistedRev = persistedRevisionBySession[current.sessionId] ?: 0L
+            if (current.revision <= persistedRev) {
+                return null
+            }
+            val job = persistenceScope.launch {
+                try {
+                    persistSnapshotLocked(current)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    DiagnosticRepository.log(
+                        severity = LogSeverity.ERROR,
+                        source = "NotesViewModel",
+                        description = "Background note autosave failed (${t::class.java.simpleName})"
+                    )
+                }
+            }
+            activePersistenceJobs.add(job)
+            job.invokeOnCompletion {
+                synchronized(persistenceLock) {
+                    activePersistenceJobs.remove(job)
+                }
+            }
+            return job
+        }
+    }
+
+    private fun scheduleDebouncedAutosave(sessionId: Long) {
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch {
             delay(autosaveDebounceMs)
-            flushPendingEditorSave()
+            dispatchPendingSaveToPersistenceScope(targetSessionId = sessionId)
         }
     }
 
     /**
-     * Serializes database writes through [saveMutex] reading the latest [NoteEditorUiState] inside the lock
-     * so earlier queued writes can never overwrite newer user edits.
+     * Triggers an immediate non-blocking flush of any pending debounced note edit onto the
+     * ViewModel's dedicated persistence scope (safe to call from lifecycle ON_STOP hooks).
      */
-    suspend fun flushPendingEditorSave(): NoteRecord? {
-        return saveMutex.withLock {
-            val currentEditor = _uiState.value.editor ?: return@withLock null
-            val revisionAtStart = currentEditor.editRevision
-            val noteSnapshot = currentEditor.note
+    fun flushPendingSaveAsync() {
+        autosaveJob?.cancel()
+        dispatchPendingSaveToPersistenceScope()
+    }
 
-            val shouldPersist = currentEditor.isPersistedInDb || noteSnapshot.hasAnyUserContent
-            if (!shouldPersist) return@withLock null
-            if (currentEditor.isPersistedInDb && revisionAtStart <= lastPersistedRevision) {
-                return@withLock noteSnapshot
+    /**
+     * Serializes database writes through [saveMutex] using an immutable [PendingNoteSave] snapshot
+     * keyed by editor session ID so note switches, deletions, or ViewModel destruction can never
+     * cross-contaminate notes or resurrect deleted/discarded entries.
+     */
+    private suspend fun persistSnapshotLocked(snapshot: PendingNoteSave): NoteRecord? {
+        return saveMutex.withLock {
+            val shouldSkip = synchronized(persistenceLock) {
+                if (!snapshot.requiresPersist || tombstonedNoteIds.contains(snapshot.note.id)) {
+                    true
+                } else {
+                    val persistedRev = persistedRevisionBySession[snapshot.sessionId] ?: 0L
+                    snapshot.revision <= persistedRev
+                }
             }
+            if (shouldSkip) return@withLock null
 
             val saved = withContext(NonCancellable) {
-                repository.saveNote(noteSnapshot)
+                repository.saveNote(snapshot.note)
             }
-            lastPersistedRevision = maxOf(lastPersistedRevision, revisionAtStart)
+            synchronized(persistenceLock) {
+                val prev = persistedRevisionBySession[snapshot.sessionId] ?: 0L
+                persistedRevisionBySession[snapshot.sessionId] = maxOf(prev, snapshot.revision)
+            }
 
             val afterSaveEditor = _uiState.value.editor
-            if (afterSaveEditor != null && afterSaveEditor.note.id == saved.id) {
-                val updatedNote = if (afterSaveEditor.editRevision == revisionAtStart) {
+            if (afterSaveEditor != null &&
+                afterSaveEditor.sessionId == snapshot.sessionId &&
+                afterSaveEditor.note.id == saved.id
+            ) {
+                val updatedNote = if (afterSaveEditor.editRevision == snapshot.revision) {
                     saved
                 } else {
                     afterSaveEditor.note
@@ -863,8 +1055,102 @@ class NotesViewModel @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Flushes any pending edit for the currently opened note synchronously (suspending) under [saveMutex].
+     */
+    suspend fun flushPendingEditorSave(): NoteRecord? {
+        autosaveJob?.cancel()
+        val currentEditor = _uiState.value.editor
+        val pending = takePendingDirtySave(targetSessionId = currentEditor?.sessionId)
+            ?: currentEditor?.let { editor ->
+                val persistedRev = synchronized(persistenceLock) {
+                    persistedRevisionBySession[editor.sessionId] ?: 0L
+                }
+                val isTombstoned = synchronized(persistenceLock) {
+                    tombstonedNoteIds.contains(editor.note.id)
+                }
+                val shouldPersist = editor.isPersistedInDb || editor.note.hasAnyUserContent
+                if (!shouldPersist || isTombstoned) {
+                    null
+                } else if (editor.isPersistedInDb && editor.editRevision <= persistedRev) {
+                    return saveMutex.withLock { editor.note }
+                } else {
+                    PendingNoteSave(
+                        sessionId = editor.sessionId,
+                        note = editor.note,
+                        revision = editor.editRevision,
+                        requiresPersist = shouldPersist
+                    )
+                }
+            }
+        if (pending != null) {
+            return persistSnapshotLocked(pending)
+        }
+        return saveMutex.withLock {
+            val latest = _uiState.value.editor ?: return@withLock null
+            if (latest.isPersistedInDb) latest.note else null
+        }
+    }
+
+    internal suspend fun awaitPendingPersistenceForTesting() {
+        val jobsToJoin = synchronized(persistenceLock) {
+            buildList {
+                addAll(activePersistenceJobs)
+                clearDrainJob?.let { add(it) }
+            }
+        }
+        jobsToJoin.forEach { it.join() }
+    }
+
     override fun onCleared() {
         autosaveJob?.cancel()
+        val snapshotToFlush: PendingNoteSave?
+        val priorJobs: List<Job>
+        synchronized(persistenceLock) {
+            if (isViewModelCleared) {
+                super.onCleared()
+                return
+            }
+            isViewModelCleared = true
+            val current = pendingDirtySave
+            pendingDirtySave = null
+            snapshotToFlush = if (current != null &&
+                current.requiresPersist &&
+                !tombstonedNoteIds.contains(current.note.id) &&
+                current.revision > (persistedRevisionBySession[current.sessionId] ?: 0L)
+            ) {
+                current
+            } else {
+                null
+            }
+            priorJobs = activePersistenceJobs.toList()
+        }
+
+        if (snapshotToFlush == null && priorJobs.isEmpty()) {
+            persistenceScope.cancel()
+        } else {
+            val drainJob = persistenceScope.launch {
+                try {
+                    priorJobs.forEach { it.join() }
+                    if (snapshotToFlush != null) {
+                        persistSnapshotLocked(snapshotToFlush)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    DiagnosticRepository.log(
+                        severity = LogSeverity.ERROR,
+                        source = "NotesViewModel",
+                        description = "Lifecycle clear note flush failed (${t::class.java.simpleName})"
+                    )
+                } finally {
+                    persistenceScope.cancel()
+                }
+            }
+            synchronized(persistenceLock) {
+                clearDrainJob = drainJob
+            }
+        }
         super.onCleared()
     }
 

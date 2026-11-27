@@ -189,7 +189,7 @@ object DiagnosticRepository {
         }
         sb.append("Buffer Capacity: ").append(MAX_CAPACITY).append("\n")
         sb.append("Total Events: ").append(buffer.size).append("\n")
-        sb.append("Last Error: ").append(lastError ?: _lastFatalError.value ?: "None").append("\n")
+        sb.append("Last Error: ").append(lastError?.let { sanitize(it) } ?: _lastFatalError.value ?: "None").append("\n")
         sb.append("===========================================\n\n")
 
         for (event in buffer) {
@@ -210,8 +210,12 @@ object DiagnosticRepository {
         var s = raw
         // Mask API keys / tokens (e.g. key=..., token=..., secret=...)
         s = s.replace(Regex("(?i)(api[_-]?key|token|password|secret|auth|key)=([^&\\s]+)"), "$1=[REDACTED]")
-        // Mask exact high-precision decimal coordinate pairs like (37.7749292, -122.4194155)
-        s = s.replace(Regex("-?\\d+\\.\\d{5,},\\s*-?\\d+\\.\\d{5,}"), "[LAT/LNG_REDACTED]")
+        // Mask Bearer authorization tokens
+        s = s.replace(Regex("(?i)Bearer\\s+[A-Za-z0-9._~+/-]+=*"), "Bearer [REDACTED]")
+        // Mask URL query-parameter coordinates (e.g. lat=..., lon=..., lng=..., gscoord=...)
+        s = s.replace(Regex("(?i)\\b(lat|lng|lon|gscoord)=([^&\\s]+)"), "$1=[REDACTED]")
+        // Mask decimal latitude/longitude coordinate pairs (2+ decimal places)
+        s = s.replace(Regex("-?\\d{1,3}\\.\\d{2,},\\s*-?\\d{1,3}\\.\\d{2,}"), "[LAT/LNG_REDACTED]")
         return s
     }
 }
