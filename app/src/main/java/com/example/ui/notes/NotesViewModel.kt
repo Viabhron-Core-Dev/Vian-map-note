@@ -14,8 +14,8 @@ import com.example.data.notes.NoteType
 import com.example.data.notes.NotesRepository
 import com.example.diagnostics.DiagnosticRepository
 import com.example.diagnostics.LogSeverity
-import com.example.ui.habits.HabitsPlannedAddTarget
-import com.example.ui.habits.HabitsSection
+import com.example.ui.habits.HabitGridItem
+import com.example.ui.habits.HabitsAddDialogStep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -102,9 +102,9 @@ data class NotesWorkspaceUiState(
     val showBulkColorPicker: Boolean = false,
     val editor: NoteEditorUiState? = null,
     val isLoading: Boolean = true,
-    val habitsSection: HabitsSection = HabitsSection.HABITS,
-    val showHabitsLayoutPreview: Boolean = true,
-    val habitsPlannedAddDialogTarget: HabitsPlannedAddTarget? = null
+    val habitGridItems: List<HabitGridItem> = emptyList(),
+    val expandedCombinationHabitIds: Set<String> = emptySet(),
+    val habitsAddDialogStep: HabitsAddDialogStep? = null
 )
 
 sealed class NotesUiEvent {
@@ -197,37 +197,42 @@ class NotesViewModel @JvmOverloads constructor(
         _uiState.value = _uiState.value.copy(
             activeTab = tab,
             showAddChooser = false,
-            habitsPlannedAddDialogTarget = null
+            habitsAddDialogStep = null
         )
     }
 
-    fun selectHabitsSection(section: HabitsSection) {
-        _uiState.value = _uiState.value.copy(
-            habitsSection = section,
-            habitsPlannedAddDialogTarget = null
-        )
-    }
-
-    fun toggleHabitsLayoutPreview() {
+    fun toggleCombinationHabitExpanded(habitId: String) {
         val current = _uiState.value
-        _uiState.value = current.copy(showHabitsLayoutPreview = !current.showHabitsLayoutPreview)
+        val updated = if (habitId in current.expandedCombinationHabitIds) {
+            current.expandedCombinationHabitIds - habitId
+        } else {
+            current.expandedCombinationHabitIds + habitId
+        }
+        _uiState.value = current.copy(expandedCombinationHabitIds = updated)
     }
 
-    fun openHabitsPlannedAddDialog(target: HabitsPlannedAddTarget) {
+    fun openHabitsAddChooser() {
         _uiState.value = _uiState.value.copy(
-            habitsPlannedAddDialogTarget = target,
+            habitsAddDialogStep = HabitsAddDialogStep.CHOOSE_TYPE,
             showAddChooser = false
         )
     }
 
-    fun dismissHabitsPlannedAddDialog() {
-        _uiState.value = _uiState.value.copy(habitsPlannedAddDialogTarget = null)
+    fun selectHabitsAddChoice(step: HabitsAddDialogStep) {
+        _uiState.value = _uiState.value.copy(
+            habitsAddDialogStep = step,
+            showAddChooser = false
+        )
+    }
+
+    fun dismissHabitsAddDialog() {
+        _uiState.value = _uiState.value.copy(habitsAddDialogStep = null)
     }
 
     fun openAddChooser() {
         _uiState.value = _uiState.value.copy(
             showAddChooser = true,
-            habitsPlannedAddDialogTarget = null,
+            habitsAddDialogStep = null,
             isSelectionMode = false,
             selectedNoteIds = emptySet(),
             showBulkColorPicker = false

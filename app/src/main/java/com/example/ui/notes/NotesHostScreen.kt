@@ -52,8 +52,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.notes.NoteSortOrder
 import com.example.data.notes.NoteType
-import com.example.ui.habits.HabitsPlannedAddTarget
-import com.example.ui.habits.HabitsPlannedCreationDialog
+import com.example.ui.habits.HabitsAddChooserDialog
+import com.example.ui.habits.HabitsAddDialogStep
 import com.example.ui.habits.HabitsTabScreen
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -125,7 +125,7 @@ fun NotesHostScreen(
             }
             uiState.showBulkColorPicker -> notesViewModel.dismissBulkColorPicker()
             uiState.showAddChooser -> notesViewModel.dismissAddChooser()
-            uiState.habitsPlannedAddDialogTarget != null -> notesViewModel.dismissHabitsPlannedAddDialog()
+            uiState.habitsAddDialogStep != null -> notesViewModel.dismissHabitsAddDialog()
             uiState.isSelectionMode -> notesViewModel.exitSelectionMode()
             uiState.isSearchActive -> notesViewModel.toggleSearch(false)
             uiState.activeTab != NotesBottomTab.NOTES -> notesViewModel.selectBottomTab(NotesBottomTab.NOTES)
@@ -360,7 +360,7 @@ fun NotesHostScreen(
                     onSelectTab = { notesViewModel.selectBottomTab(it) },
                     onAddClick = {
                         if (uiState.activeTab == NotesBottomTab.HABITS) {
-                            notesViewModel.openHabitsPlannedAddDialog(HabitsPlannedAddTarget.CHOOSE_MODE)
+                            notesViewModel.openHabitsAddChooser()
                         } else {
                             notesViewModel.openAddChooser()
                         }
@@ -433,16 +433,10 @@ fun NotesHostScreen(
                 }
                 NotesBottomTab.HABITS -> {
                     HabitsTabScreen(
-                        selectedSection = uiState.habitsSection,
-                        showLayoutPreview = uiState.showHabitsLayoutPreview,
-                        onSelectSection = { notesViewModel.selectHabitsSection(it) },
-                        onToggleLayoutPreview = { notesViewModel.toggleHabitsLayoutPreview() },
-                        onRequestAddHabit = {
-                            notesViewModel.openHabitsPlannedAddDialog(HabitsPlannedAddTarget.HABIT)
-                        },
-                        onRequestAddTask = {
-                            notesViewModel.openHabitsPlannedAddDialog(HabitsPlannedAddTarget.TASK)
-                        },
+                        items = uiState.habitGridItems,
+                        expandedCombinationIds = uiState.expandedCombinationHabitIds,
+                        onToggleCombinationExpanded = { notesViewModel.toggleCombinationHabitExpanded(it) },
+                        onRequestAdd = { notesViewModel.openHabitsAddChooser() },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -465,11 +459,14 @@ fun NotesHostScreen(
         )
     }
 
-    val habitsAddTarget = uiState.habitsPlannedAddDialogTarget
-    if (habitsAddTarget != null) {
-        HabitsPlannedCreationDialog(
-            target = habitsAddTarget,
-            onDismiss = { notesViewModel.dismissHabitsPlannedAddDialog() }
+    val habitsDialogStep = uiState.habitsAddDialogStep
+    if (habitsDialogStep != null) {
+        HabitsAddChooserDialog(
+            step = habitsDialogStep,
+            onSelectNewHabit = { notesViewModel.selectHabitsAddChoice(HabitsAddDialogStep.HABIT_UNAVAILABLE) },
+            onSelectNewTask = { notesViewModel.selectHabitsAddChoice(HabitsAddDialogStep.TASK_UNAVAILABLE) },
+            onBackToChooser = { notesViewModel.selectHabitsAddChoice(HabitsAddDialogStep.CHOOSE_TYPE) },
+            onDismiss = { notesViewModel.dismissHabitsAddDialog() }
         )
     }
 

@@ -1,16 +1,20 @@
 package com.example.ui.habits
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,28 +23,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Repeat
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.TaskAlt
-import androidx.compose.material.icons.outlined.TrackChanges
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -49,29 +48,31 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.notes.NotesTealAccent
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.SkyBlueBorder
-import com.example.ui.theme.SkyBlueDim
 import com.example.ui.theme.SkyBlueLight
 import com.example.ui.theme.SkyBluePrimary
 import com.example.ui.theme.SurfaceBorderLight
@@ -81,432 +82,418 @@ import com.example.ui.theme.TextDarkMuted
 import com.example.ui.theme.TextDarkPrimary
 import com.example.ui.theme.TextDarkSecondary
 
-// Distinct warm amber accent tokens separating finite quota Tasks from recurring Sky Blue/Teal Habits.
-private val TaskAmberAccent = Color(0xFFB45309)
+private val DAY_COLUMN_WIDTH = 48.dp
+private val RIGHT_GRID_WIDTH = DAY_COLUMN_WIDTH * 4
+private val MIN_INFO_COLUMN_WIDTH = 168.dp
+private val MIN_GRID_WIDTH = MIN_INFO_COLUMN_WIDTH + RIGHT_GRID_WIDTH
+
+private val GridHeaderBg = Color(0xFFF5F7FA)
+private val GridDividerColor = Color(0xFFE2E8F0)
+private val GridSubRowBg = Color(0xFFF8FAFC)
+private val TodayColumnTint = Color(0x1400897B)
+private val CompletedCellTint = Color(0x1416A34A)
+private val CompletedCheckGreen = Color(0xFF16A34A)
+private val MissedCrossRed = Color(0x99DC2626)
+private val MeasurableOffTargetAmber = Color(0xFFB45309)
+private val TaskAmberAccent = Color(0xFFD97706)
 private val TaskAmberTrack = Color(0xFFFEF3C7)
-private val TaskAmberBorder = Color(0xFFFCD34D)
-private val HabitCompletedBg = Color(0xFFF0FDFA)
-private val HabitCompletedBorder = Color(0xFF99F6E4)
-private val HabitPausedBg = Color(0xFFF1F5F9)
-private val PreviewBannerBg = Color(0xFFF8FAFC)
+private val RingTrackColor = Color(0xFFE2E8F0)
 
 /**
- * Native Jetpack Compose UI foundation for the Habits workspace tab (Habits & Tasks).
+ * Unified native Jetpack Compose Habits & Tasks grid inspired by Loop Habit Tracker /
+ * the supplied Vian Helper PWA reference.
  *
- * Strictly UI-only in this stage:
- * - Zero database entities, zero persistence, zero scheduling engine, zero fake save flows.
- * - Real user records remain empty (0 saved items) with honest empty states and planned Add entry points.
- * - Representative Habit and Task rows are isolated in an explicitly badged, toggleable Design Preview
- *   section so layout hierarchy and visual states can be evaluated without polluting real user data.
+ * - Displays recurring Habits and finite Tasks together in one vertically scrolling grid.
+ * - Pinned 4-day date header (Today, Yesterday, 2 days ago, 3 days ago) aligned with all cells.
+ * - Supports inline expansion for Combination habits with exact parent-child column alignment.
+ * - Horizontally scrollable on narrow viewports (< 360dp) so columns and names never clip.
+ * - Renders an honest compact empty state when no saved records exist (never injects fixtures).
  */
 @Composable
 fun HabitsTabScreen(
-    selectedSection: HabitsSection,
-    showLayoutPreview: Boolean,
-    onSelectSection: (HabitsSection) -> Unit,
-    onToggleLayoutPreview: () -> Unit,
-    onRequestAddHabit: () -> Unit,
-    onRequestAddTask: () -> Unit,
+    items: List<HabitGridItem>,
+    dateColumns: List<HabitsDateColumn> = remember { buildRecentHabitDateColumns() },
+    expandedCombinationIds: Set<String> = emptySet(),
+    onToggleCombinationExpanded: (String) -> Unit = {},
+    onRequestAdd: () -> Unit = {},
+    onHabitCellClick: ((habitId: String, dateIso: String) -> Unit)? = null,
+    onSubHabitCellClick: ((habitId: String, subHabitId: String, dateIso: String) -> Unit)? = null,
+    onItemClick: ((itemId: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
+    val safeDateColumns = remember(dateColumns) {
+        if (dateColumns.size == 4) dateColumns else buildRecentHabitDateColumns()
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(SurfaceOffWhite)
-            .testTag("habits_tab_root"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(SurfaceWhite)
+            .testTag("habits_tab_root")
     ) {
-        // 1. Section Heading + Recurring vs Finite Switcher
-        item(key = "habits_header_and_switcher") {
-            HabitsHeaderAndSwitcher(
-                selectedSection = selectedSection,
-                onSelectSection = onSelectSection
-            )
-        }
+        val gridWidth = maxOf(maxWidth, MIN_GRID_WIDTH)
+        val horizontalScrollState = rememberScrollState()
 
-        // 2. Context-specific Overview Card (Daily Recurring Overview vs Finite Quota Overview)
-        item(key = "habits_overview_${selectedSection.name}") {
-            when (selectedSection) {
-                HabitsSection.HABITS -> HabitsDailyOverviewCard()
-                HabitsSection.TASKS -> TasksQuotaOverviewCard()
-            }
-        }
-
-        // 3. Real User List Section (Honest Empty State + Clear Planned Add Entry Point)
-        item(key = "habits_user_list_section_${selectedSection.name}") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionLabelRow(
-                    title = if (selectedSection == HabitsSection.HABITS) {
-                        stringResource(id = R.string.habits_list_section_title)
-                    } else {
-                        stringResource(id = R.string.tasks_list_section_title)
-                    },
-                    badgeText = stringResource(id = R.string.habits_saved_count_zero)
+        if (items.isEmpty()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(horizontalScrollState)
+                ) {
+                    Box(modifier = Modifier.width(gridWidth)) {
+                        HabitsDateHeaderRow(dateColumns = safeDateColumns)
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = GridDividerColor)
+                HabitsCompactEmptyState(
+                    onAddClick = onRequestAdd,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
                 )
-
-                when (selectedSection) {
-                    HabitsSection.HABITS -> HabitsEmptyStateCard(onAddHabitClick = onRequestAddHabit)
-                    HabitsSection.TASKS -> TasksEmptyStateCard(onAddTaskClick = onRequestAddTask)
-                }
             }
-        }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .horizontalScroll(horizontalScrollState)
+                    .testTag("habits_grid_horizontal_scroll")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(gridWidth)
+                        .fillMaxHeight()
+                ) {
+                    HabitsDateHeaderRow(dateColumns = safeDateColumns)
+                    HorizontalDivider(thickness = 1.dp, color = GridDividerColor)
 
-        // 4. Isolated Design-Only Layout Preview Header & Toggle
-        item(key = "habits_preview_header_${selectedSection.name}") {
-            LayoutPreviewHeaderCard(
-                selectedSection = selectedSection,
-                isExpanded = showLayoutPreview,
-                onToggle = onToggleLayoutPreview
-            )
-        }
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("habits_grid_list"),
+                        contentPadding = PaddingValues(bottom = 24.dp)
+                    ) {
+                        items.forEach { entry ->
+                            when (entry) {
+                                is HabitGridItem.HabitRow -> {
+                                    val isExpanded = entry.kind == HabitKind.COMBINATION &&
+                                        entry.id in expandedCombinationIds
 
-        // 5. Representative Design-Only Habit or Task Rows (only when preview is expanded)
-        if (showLayoutPreview) {
-            when (selectedSection) {
-                HabitsSection.HABITS -> {
-                    items(
-                        items = HabitsDesignPreviewFixtures.sampleHabits,
-                        key = { it.id }
-                    ) { sampleHabit ->
-                        PreviewHabitRowCard(item = sampleHabit)
+                                    item(key = "habit_${entry.id}") {
+                                        HabitGridRowItem(
+                                            item = entry,
+                                            dateColumns = safeDateColumns,
+                                            isExpanded = isExpanded,
+                                            onToggleExpand = { onToggleCombinationExpanded(entry.id) },
+                                            onItemClick = onItemClick,
+                                            onCellClick = onHabitCellClick
+                                        )
+                                        if (!isExpanded || entry.subHabits.isEmpty()) {
+                                            HorizontalDivider(
+                                                thickness = 0.75.dp,
+                                                color = GridDividerColor
+                                            )
+                                        }
+                                    }
+
+                                    if (isExpanded && entry.subHabits.isNotEmpty()) {
+                                        entry.subHabits.forEachIndexed { subIndex, sub ->
+                                            item(key = "sub_${entry.id}_${sub.id}") {
+                                                HorizontalDivider(
+                                                    thickness = 0.5.dp,
+                                                    color = GridDividerColor
+                                                )
+                                                SubHabitGridRowItem(
+                                                    parentId = entry.id,
+                                                    parentPaused = entry.isPaused,
+                                                    subHabit = sub,
+                                                    dateColumns = safeDateColumns,
+                                                    onSubCellClick = onSubHabitCellClick
+                                                )
+                                                if (subIndex == entry.subHabits.lastIndex) {
+                                                    HorizontalDivider(
+                                                        thickness = 0.75.dp,
+                                                        color = GridDividerColor
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                is HabitGridItem.TaskRow -> {
+                                    item(key = "task_${entry.id}") {
+                                        TaskGridRowItem(
+                                            item = entry,
+                                            onItemClick = onItemClick
+                                        )
+                                        HorizontalDivider(
+                                            thickness = 0.75.dp,
+                                            color = GridDividerColor
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                HabitsSection.TASKS -> {
-                    items(
-                        items = HabitsDesignPreviewFixtures.sampleTasks,
-                        key = { it.id }
-                    ) { sampleTask ->
-                        PreviewTaskRowCard(item = sampleTask)
-                    }
-                }
             }
-        }
-
-        // 6. Honest Product Direction Note (Leaves room for future stages without fake controls)
-        item(key = "habits_planned_roadmap_${selectedSection.name}") {
-            PlannedCapabilitiesSummaryCard(selectedSection = selectedSection)
         }
     }
 }
 
 @Composable
-private fun HabitsHeaderAndSwitcher(
-    selectedSection: HabitsSection,
-    onSelectSection: (HabitsSection) -> Unit
+private fun HabitsDateHeaderRow(
+    dateColumns: List<HabitsDateColumn>
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .background(GridHeaderBg)
+            .testTag("habits_date_header_row"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
             Text(
-                text = if (selectedSection == HabitsSection.HABITS) {
-                    stringResource(id = R.string.habits_heading_habits)
-                } else {
-                    stringResource(id = R.string.habits_heading_tasks)
-                },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                color = TextDarkPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("habits_section_heading")
-            )
-            Text(
-                text = if (selectedSection == HabitsSection.HABITS) {
-                    stringResource(id = R.string.habits_subheading_habits)
-                } else {
-                    stringResource(id = R.string.habits_subheading_tasks)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = TextDarkSecondary,
-                maxLines = 2,
+                text = stringResource(id = R.string.habits_grid_header_label),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+                color = TextDarkMuted,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = SurfaceWhite,
-            border = BorderStroke(1.dp, SurfaceBorderLight),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("habits_mode_switcher")
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SectionSwitchPill(
-                    label = stringResource(id = R.string.habits_switch_habits),
-                    subtitle = stringResource(id = R.string.habits_switch_habits_hint),
-                    icon = Icons.Outlined.Repeat,
-                    selected = selectedSection == HabitsSection.HABITS,
-                    accentColor = SkyBluePrimary,
-                    selectedContainerColor = SkyBlueLight,
-                    selectedContentColor = SkyBlueDim,
-                    testTag = "habits_switch_tab_habits",
-                    onClick = { onSelectSection(HabitsSection.HABITS) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                SectionSwitchPill(
-                    label = stringResource(id = R.string.habits_switch_tasks),
-                    subtitle = stringResource(id = R.string.habits_switch_tasks_hint),
-                    icon = Icons.Outlined.Flag,
-                    selected = selectedSection == HabitsSection.TASKS,
-                    accentColor = TaskAmberAccent,
-                    selectedContainerColor = TaskAmberTrack,
-                    selectedContentColor = TaskAmberAccent,
-                    testTag = "habits_switch_tab_tasks",
-                    onClick = { onSelectSection(HabitsSection.TASKS) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionSwitchPill(
-    label: String,
-    subtitle: String,
-    icon: ImageVector,
-    selected: Boolean,
-    accentColor: Color,
-    selectedContainerColor: Color,
-    selectedContentColor: Color,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val bgColor = if (selected) selectedContainerColor else Color.Transparent
-    val titleColor = if (selected) selectedContentColor else TextDarkSecondary
-    val subColor = if (selected) selectedContentColor.copy(alpha = 0.85f) else TextDarkMuted
-
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = bgColor,
-        border = if (selected) BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)) else null,
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .semantics { this.selected = selected }
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) accentColor else TextDarkMuted,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Column(horizontalAlignment = Alignment.Start) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                    ),
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    color = subColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HabitsDailyOverviewCard() {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceWhite,
-        border = BorderStroke(1.dp, SkyBlueBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("habits_daily_overview_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+        Row(modifier = Modifier.fillMaxHeight()) {
+            dateColumns.forEachIndexed { index, column ->
+                Box(
+                    modifier = Modifier
+                        .width(DAY_COLUMN_WIDTH)
+                        .fillMaxHeight()
+                        .background(if (column.isToday) TodayColumnTint else Color.Transparent)
+                        .semantics { this.selected = column.isToday }
+                        .testTag("habits_date_header_$index"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(SkyBlueLight),
-                        contentAlignment = Alignment.Center
+                            .align(Alignment.CenterStart)
+                            .width(0.5.dp)
+                            .fillMaxHeight()
+                            .background(GridDividerColor)
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Repeat,
-                            contentDescription = null,
-                            tint = SkyBluePrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
                         Text(
-                            text = stringResource(id = R.string.habits_overview_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = TextDarkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = column.dayOfWeekShort,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 12.sp,
+                            color = if (column.isToday) NotesTealAccent else TextDarkMuted,
+                            maxLines = 1
                         )
                         Text(
-                            text = stringResource(id = R.string.habits_overview_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextDarkSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            text = column.dayNumber,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 16.sp,
+                            color = if (column.isToday) NotesTealAccent else TextDarkPrimary,
+                            maxLines = 1
                         )
                     }
                 }
-            }
-
-            LinearProgressIndicator(
-                progress = { 0f },
-                color = NotesTealAccent,
-                trackColor = SkyBlueLight,
-                strokeCap = StrokeCap.Round,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-            )
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OverviewMetricChip(
-                    label = stringResource(id = R.string.habits_metric_completed),
-                    value = "0",
-                    accentColor = NotesTealAccent
-                )
-                OverviewMetricChip(
-                    label = stringResource(id = R.string.habits_metric_pending),
-                    value = "0",
-                    accentColor = SkyBluePrimary
-                )
-                OverviewMetricChip(
-                    label = stringResource(id = R.string.habits_metric_paused),
-                    value = "0",
-                    accentColor = TextDarkMuted
-                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TasksQuotaOverviewCard() {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceWhite,
-        border = BorderStroke(1.dp, TaskAmberBorder),
+private fun HabitGridRowItem(
+    item: HabitGridItem.HabitRow,
+    dateColumns: List<HabitsDateColumn>,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onItemClick: ((String) -> Unit)?,
+    onCellClick: ((habitId: String, dateIso: String) -> Unit)?
+) {
+    val isCombination = item.kind == HabitKind.COMBINATION
+    val pausedLabel = stringResource(id = R.string.habits_paused_label)
+    val secondaryText = remember(item, pausedLabel) {
+        buildHabitSecondarySummary(item, pausedLabel)
+    }
+
+    val ringColor = when {
+        item.isPaused -> TextDarkMuted
+        item.progressFraction >= 1f -> CompletedCheckGreen
+        else -> SkyBluePrimary
+    }
+
+    val infoClickModifier = when {
+        isCombination -> Modifier.clickable(
+            role = Role.Button,
+            onClick = onToggleExpand
+        )
+        onItemClick != null -> Modifier.clickable(
+            role = Role.Button,
+            onClick = { onItemClick(item.id) }
+        )
+        else -> Modifier
+    }
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("tasks_quota_overview_card")
+            .height(IntrinsicSize.Min)
+            .heightIn(min = 56.dp)
+            .background(if (item.isPaused) GridSubRowBg else SurfaceWhite)
+            .alpha(if (item.isPaused) 0.65f else 1f)
+            .testTag("habit_row_${item.id}"),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .then(infoClickModifier)
+                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            CompactProgressRing(
+                progress = if (item.isPaused) 0f else item.progressFraction,
+                activeColor = ringColor,
+                size = 26.dp,
+                strokeWidth = 2.75.dp,
+                centerIcon = if (item.isPaused) Icons.Outlined.PauseCircle else null
+            )
+
+            if (!item.icon.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = item.icon,
+                    fontSize = 15.sp,
+                    maxLines = 1
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(TaskAmberTrack),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Flag,
-                        contentDescription = null,
-                        tint = TaskAmberAccent,
-                        modifier = Modifier.size(20.dp)
+                    Text(
+                        text = item.name,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (item.isPaused) TextDarkSecondary else TextDarkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (item.isPaused) {
+                        Text(
+                            text = pausedLabel,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextDarkMuted,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(GridDividerColor)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                .testTag("habit_paused_badge_${item.id}")
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
+
+                if (secondaryText.isNotEmpty()) {
                     Text(
-                        text = stringResource(id = R.string.tasks_overview_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = TextDarkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = stringResource(id = R.string.tasks_overview_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextDarkSecondary,
+                        text = secondaryText,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = TextDarkMuted,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { 0f },
-                color = TaskAmberAccent,
-                trackColor = TaskAmberTrack,
-                strokeCap = StrokeCap.Round,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp))
-            )
+            if (isCombination) {
+                val expandCd = if (isExpanded) {
+                    stringResource(id = R.string.habits_combo_collapse_cd, item.name)
+                } else {
+                    stringResource(id = R.string.habits_combo_expand_cd, item.name)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = onToggleExpand
+                        )
+                        .semantics { contentDescription = expandCd }
+                        .testTag("habit_combo_toggle_${item.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = TextDarkSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OverviewMetricChip(
-                    label = stringResource(id = R.string.tasks_metric_active),
-                    value = "0",
-                    accentColor = TaskAmberAccent
-                )
-                OverviewMetricChip(
-                    label = stringResource(id = R.string.tasks_metric_completed),
-                    value = "0",
-                    accentColor = NotesTealAccent
-                )
-                OverviewMetricChip(
-                    label = stringResource(id = R.string.tasks_metric_deadlines),
-                    value = "0",
-                    accentColor = TextDarkSecondary
+        Row(modifier = Modifier.fillMaxHeight()) {
+            dateColumns.forEachIndexed { index, column ->
+                val rawState = item.dayCells.getOrNull(index)
+                    ?: if (column.isFuture) {
+                        HabitDayCellState.FutureDay
+                    } else if (item.isPaused) {
+                        HabitDayCellState.InactiveScheduled
+                    } else if (column.isToday) {
+                        HabitDayCellState.PendingToday
+                    } else {
+                        HabitDayCellState.InactiveScheduled
+                    }
+
+                val safeState = when {
+                    column.isFuture -> HabitDayCellState.FutureDay
+                    item.isPaused && rawState is HabitDayCellState.MissedPast -> HabitDayCellState.InactiveScheduled
+                    else -> rawState
+                }
+
+                HabitDayCell(
+                    itemName = item.name,
+                    dateColumn = column,
+                    cellState = safeState,
+                    testTag = "habit_cell_${item.id}_$index",
+                    onClick = if (isCombination) {
+                        onToggleExpand
+                    } else if (onCellClick != null && !item.isPaused && !column.isFuture) {
+                        { onCellClick(item.id, column.dateIso) }
+                    } else {
+                        null
+                    }
                 )
             }
         }
@@ -514,277 +501,417 @@ private fun TasksQuotaOverviewCard() {
 }
 
 @Composable
-private fun OverviewMetricChip(
-    label: String,
-    value: String,
-    accentColor: Color
+private fun SubHabitGridRowItem(
+    parentId: String,
+    parentPaused: Boolean,
+    subHabit: SubHabitGridRow,
+    dateColumns: List<HabitsDateColumn>,
+    onSubCellClick: ((habitId: String, subHabitId: String, dateIso: String) -> Unit)?
 ) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = SurfaceOffWhite,
-        border = BorderStroke(1.dp, SurfaceBorderLight)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(accentColor)
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = TextDarkPrimary
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = TextDarkSecondary
-            )
-        }
-    }
-}
+    val isPaused = parentPaused || subHabit.isPaused
+    val pausedLabel = stringResource(id = R.string.habits_paused_label)
 
-@Composable
-private fun SectionLabelRow(
-    title: String,
-    badgeText: String
-) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = TextDarkPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = badgeText,
-            style = MaterialTheme.typography.labelSmall,
-            color = TextDarkMuted
-        )
-    }
-}
-
-@Composable
-private fun HabitsEmptyStateCard(
-    onAddHabitClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceWhite,
-        border = BorderStroke(1.dp, SurfaceBorderLight),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("habits_empty_state")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(SkyBlueLight),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.TaskAlt,
-                    contentDescription = null,
-                    tint = SkyBluePrimary,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-            Text(
-                text = stringResource(id = R.string.habits_empty_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = TextDarkPrimary,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = stringResource(id = R.string.habits_empty_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = TextDarkSecondary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Button(
-                onClick = onAddHabitClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = NotesTealAccent,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("habits_add_habit_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(id = R.string.habits_action_add_habit),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TasksEmptyStateCard(
-    onAddTaskClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = SurfaceWhite,
-        border = BorderStroke(1.dp, SurfaceBorderLight),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("tasks_empty_state")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(TaskAmberTrack),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.TrackChanges,
-                    contentDescription = null,
-                    tint = TaskAmberAccent,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-            Text(
-                text = stringResource(id = R.string.tasks_empty_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = TextDarkPrimary,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = stringResource(id = R.string.tasks_empty_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = TextDarkSecondary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Button(
-                onClick = onAddTaskClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = TaskAmberAccent,
-                    contentColor = Color.White
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("tasks_add_task_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(id = R.string.tasks_action_add_task),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LayoutPreviewHeaderCard(
-    selectedSection: HabitsSection,
-    isExpanded: Boolean,
-    onToggle: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = PreviewBannerBg,
-        border = BorderStroke(1.dp, SurfaceBorderLight),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("habits_layout_preview_banner")
+            .height(IntrinsicSize.Min)
+            .heightIn(min = 48.dp)
+            .background(GridSubRowBg)
+            .alpha(if (isPaused) 0.6f else 1f)
+            .testTag("subhabit_row_${parentId}_${subHabit.id}"),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(SkyBluePrimary.copy(alpha = 0.45f))
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            CompactProgressRing(
+                progress = if (isPaused) 0f else subHabit.progressFraction,
+                activeColor = if (subHabit.progressFraction >= 1f) CompletedCheckGreen else SkyBluePrimary,
+                size = 20.dp,
+                strokeWidth = 2.25.dp,
+                centerIcon = null
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = subHabit.name,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = TextDarkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subMeta = listOfNotNull(
+                    subHabit.targetLabel?.takeIf { it.isNotBlank() },
+                    if (isPaused) pausedLabel else null
+                ).joinToString(" · ")
+                if (subMeta.isNotEmpty()) {
+                    Text(
+                        text = subMeta,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        color = TextDarkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Row(modifier = Modifier.fillMaxHeight()) {
+            dateColumns.forEachIndexed { index, column ->
+                val rawState = subHabit.dayCells.getOrNull(index)
+                    ?: if (column.isFuture) {
+                        HabitDayCellState.FutureDay
+                    } else if (isPaused) {
+                        HabitDayCellState.InactiveScheduled
+                    } else if (column.isToday) {
+                        HabitDayCellState.PendingToday
+                    } else {
+                        HabitDayCellState.InactiveScheduled
+                    }
+
+                val safeState = when {
+                    column.isFuture -> HabitDayCellState.FutureDay
+                    isPaused && rawState is HabitDayCellState.MissedPast -> HabitDayCellState.InactiveScheduled
+                    else -> rawState
+                }
+
+                HabitDayCell(
+                    itemName = subHabit.name,
+                    dateColumn = column,
+                    cellState = safeState,
+                    testTag = "subhabit_cell_${parentId}_${subHabit.id}_$index",
+                    onClick = if (onSubCellClick != null && !isPaused && !column.isFuture) {
+                        { onSubCellClick(parentId, subHabit.id, column.dateIso) }
+                    } else {
+                        null
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskGridRowItem(
+    item: HabitGridItem.TaskRow,
+    onItemClick: ((String) -> Unit)?
+) {
+    val isCompleted = item.status == TaskQuotaStatus.COMPLETED
+    val accentColor = if (isCompleted) NotesTealAccent else TaskAmberAccent
+    val trackColor = if (isCompleted) CompletedCellTint else TaskAmberTrack
+    val statusIcon = when (item.status) {
+        TaskQuotaStatus.COMPLETED -> Icons.Outlined.CheckCircle
+        TaskQuotaStatus.IN_PROGRESS -> Icons.Outlined.Flag
+        TaskQuotaStatus.NOT_STARTED -> Icons.Outlined.RadioButtonUnchecked
+    }
+
+    val rowClickModifier = if (onItemClick != null) {
+        Modifier.clickable(role = Role.Button, onClick = { onItemClick(item.id) })
+    } else {
+        Modifier
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .heightIn(min = 56.dp)
+            .background(SurfaceWhite)
+            .then(rowClickModifier)
+            .testTag("task_row_${item.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CompactProgressRing(
+                progress = item.progressFraction,
+                activeColor = accentColor,
+                size = 26.dp,
+                strokeWidth = 2.75.dp,
+                centerIcon = null
+            )
+
+            if (!item.icon.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = item.icon,
+                    fontSize = 15.sp,
+                    maxLines = 1
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = stringResource(id = R.string.habits_preview_banner_title),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    text = item.name,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = TextDarkPrimary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (selectedSection == HabitsSection.HABITS) {
-                        stringResource(id = R.string.habits_preview_banner_habits_desc)
-                    } else {
-                        stringResource(id = R.string.habits_preview_banner_tasks_desc)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
+                    text = item.formatCompactSummary(),
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
                     color = TextDarkSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            TextButton(
-                onClick = onToggle,
+        }
+
+        // Right slot matches exact 4-column width (192dp) while presenting finite quota status
+        // without recurring missed-day crosses or daily habit streak indicators.
+        Box(
+            modifier = Modifier
+                .width(RIGHT_GRID_WIDTH)
+                .fillMaxHeight()
+                .testTag("task_quota_zone_${item.id}"),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("habits_toggle_preview_button")
+                    .align(Alignment.CenterStart)
+                    .width(0.5.dp)
+                    .fillMaxHeight()
+                    .background(GridDividerColor)
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(
-                    imageVector = if (isExpanded) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = statusIcon,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = item.status.label,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("task_status_${item.id}")
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${item.progressPercent}%",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextDarkPrimary,
+                        maxLines = 1
+                    )
+                }
+
+                LinearProgressIndicator(
+                    progress = { item.progressFraction },
+                    color = accentColor,
+                    trackColor = trackColor,
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HabitDayCell(
+    itemName: String,
+    dateColumn: HabitsDateColumn,
+    cellState: HabitDayCellState,
+    testTag: String,
+    onClick: (() -> Unit)?
+) {
+    val dateDesc = "${dateColumn.dayOfWeekShort} ${dateColumn.dayNumber}"
+    val cellDescription = when (cellState) {
+        HabitDayCellState.CompletedCheck ->
+            stringResource(id = R.string.habits_cell_completed_cd, itemName, dateDesc)
+        HabitDayCellState.MissedPast ->
+            stringResource(id = R.string.habits_cell_missed_cd, itemName, dateDesc)
+        HabitDayCellState.PendingToday ->
+            stringResource(id = R.string.habits_cell_pending_cd, itemName, dateDesc)
+        HabitDayCellState.InactiveScheduled ->
+            stringResource(id = R.string.habits_cell_inactive_cd, itemName, dateDesc)
+        HabitDayCellState.FutureDay ->
+            stringResource(id = R.string.habits_cell_future_cd, itemName, dateDesc)
+        is HabitDayCellState.MeasurableValue -> if (cellState.meetsTarget) {
+            stringResource(
+                id = R.string.habits_cell_measurable_met_cd,
+                itemName,
+                dateDesc,
+                cellState.displayValue,
+                cellState.comparison.label
+            )
+        } else {
+            stringResource(
+                id = R.string.habits_cell_measurable_unmet_cd,
+                itemName,
+                dateDesc,
+                cellState.displayValue,
+                cellState.comparison.label
+            )
+        }
+        is HabitDayCellState.CombinationPartial ->
+            stringResource(id = R.string.habits_cell_combo_partial_cd, itemName, dateDesc, cellState.percent)
+    }
+
+    val cellBg = when {
+        cellState is HabitDayCellState.CompletedCheck -> CompletedCellTint
+        cellState is HabitDayCellState.MeasurableValue && cellState.meetsTarget -> CompletedCellTint
+        dateColumn.isToday -> TodayColumnTint
+        else -> Color.Transparent
+    }
+
+    val clickModifier = if (onClick != null) {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = Modifier
+            .width(DAY_COLUMN_WIDTH)
+            .fillMaxHeight()
+            .heightIn(min = 48.dp)
+            .background(cellBg)
+            .then(clickModifier)
+            .semantics(mergeDescendants = true) {
+                contentDescription = cellDescription
+            }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(0.5.dp)
+                .fillMaxHeight()
+                .background(GridDividerColor)
+        )
+
+        when (cellState) {
+            HabitDayCellState.CompletedCheck -> {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = CompletedCheckGreen,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            is HabitDayCellState.MeasurableValue -> {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                ) {
+                    Text(
+                        text = cellState.displayValue,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (cellState.meetsTarget) CompletedCheckGreen else MeasurableOffTargetAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (cellState.meetsTarget) "✓" else cellState.comparison.symbol,
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (cellState.meetsTarget) CompletedCheckGreen else MeasurableOffTargetAmber,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            is HabitDayCellState.CombinationPartial -> {
                 Text(
-                    text = if (isExpanded) {
-                        stringResource(id = R.string.habits_preview_hide)
-                    } else {
-                        stringResource(id = R.string.habits_preview_show)
-                    },
+                    text = "${cellState.percent}%",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NotesTealAccent,
+                    maxLines = 1
+                )
+            }
+
+            HabitDayCellState.MissedPast -> {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = null,
+                    tint = MissedCrossRed,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            HabitDayCellState.PendingToday -> {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .border(1.5.dp, TextDarkMuted.copy(alpha = 0.5f), CircleShape)
+                )
+            }
+
+            HabitDayCellState.InactiveScheduled -> {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(TextDarkMuted.copy(alpha = 0.35f))
+                )
+            }
+
+            HabitDayCellState.FutureDay -> {
+                Text(
+                    text = "—",
+                    fontSize = 11.sp,
+                    color = TextDarkMuted.copy(alpha = 0.35f),
                     maxLines = 1
                 )
             }
@@ -792,365 +919,118 @@ private fun LayoutPreviewHeaderCard(
     }
 }
 
-/**
- * Design-only representative Habit card showing visual distinction for Completed, Incomplete,
- * and Paused states across Yes/No, Measurable, and Combination habit kinds.
- * Strictly non-interactive preview card (does not pretend to log completions).
- */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PreviewHabitRowCard(item: PreviewHabitItem) {
-    val isPaused = item.status == HabitPreviewStatus.PAUSED
-    val isCompleted = item.status == HabitPreviewStatus.COMPLETED
-
-    val containerColor = when (item.status) {
-        HabitPreviewStatus.COMPLETED -> HabitCompletedBg
-        HabitPreviewStatus.INCOMPLETE -> SurfaceWhite
-        HabitPreviewStatus.PAUSED -> HabitPausedBg
-    }
-    val borderColor = when (item.status) {
-        HabitPreviewStatus.COMPLETED -> HabitCompletedBorder
-        HabitPreviewStatus.INCOMPLETE -> SurfaceBorderLight
-        HabitPreviewStatus.PAUSED -> SurfaceBorderLight
-    }
-    val statusBadgeBg = when (item.status) {
-        HabitPreviewStatus.COMPLETED -> NotesTealAccent.copy(alpha = 0.14f)
-        HabitPreviewStatus.INCOMPLETE -> SkyBlueLight
-        HabitPreviewStatus.PAUSED -> Color(0xFFE2E8F0)
-    }
-    val statusBadgeText = when (item.status) {
-        HabitPreviewStatus.COMPLETED -> NotesTealAccent
-        HabitPreviewStatus.INCOMPLETE -> SkyBlueDim
-        HabitPreviewStatus.PAUSED -> TextDarkSecondary
-    }
-    val statusIcon = when (item.status) {
-        HabitPreviewStatus.COMPLETED -> Icons.Filled.CheckCircle
-        HabitPreviewStatus.INCOMPLETE -> Icons.Outlined.RadioButtonUnchecked
-        HabitPreviewStatus.PAUSED -> Icons.Outlined.PauseCircle
-    }
-    val statusIconTint = when (item.status) {
-        HabitPreviewStatus.COMPLETED -> NotesTealAccent
-        HabitPreviewStatus.INCOMPLETE -> SkyBluePrimary
-        HabitPreviewStatus.PAUSED -> TextDarkMuted
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("habit_preview_card_${item.id}")
+private fun CompactProgressRing(
+    progress: Float,
+    activeColor: Color,
+    size: Dp,
+    strokeWidth: Dp,
+    centerIcon: ImageVector?
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (isPaused) 0.72f else 1f)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    imageVector = statusIcon,
-                    contentDescription = item.status.label,
-                    tint = statusIconTint,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                textDecoration = if (isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                            ),
-                            color = if (isCompleted) TextDarkSecondary else TextDarkPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        StatusPillBadge(
-                            text = item.status.label,
-                            backgroundColor = statusBadgeBg,
-                            textColor = statusBadgeText,
-                            testTag = "habit_preview_status_${item.id}"
-                        )
-                    }
-
-                    Text(
-                        text = item.targetSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextDarkSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            if (item.kind != HabitKindLabel.YES_NO && !isPaused && item.progressFraction != null) {
-                LinearProgressIndicator(
-                    progress = { item.progressFraction.coerceIn(0f, 1f) },
-                    color = if (isCompleted) NotesTealAccent else SkyBluePrimary,
-                    trackColor = SkyBlueLight,
-                    strokeCap = StrokeCap.Round,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                )
-            }
-
-            if (item.subHabitSummaries.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    item.subHabitSummaries.forEachIndexed { idx, subLabel ->
-                        val isFirstDone = idx == 0
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isFirstDone) HabitCompletedBg else SurfaceOffWhite,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isFirstDone) HabitCompletedBorder else SurfaceBorderLight
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (isFirstDone) {
-                                    Icon(
-                                        imageVector = Icons.Default.Check,
-                                        contentDescription = null,
-                                        tint = NotesTealAccent,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
-                                Text(
-                                    text = subLabel,
-                                    fontSize = 11.sp,
-                                    color = if (isFirstDone) NotesTealAccent else TextDarkSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MetadataChip(
-                    icon = Icons.Outlined.Layers,
-                    text = item.kind.label
-                )
-                MetadataChip(
-                    icon = Icons.Outlined.Schedule,
-                    text = item.scheduleLabel
-                )
-                MetadataChip(
-                    icon = Icons.Outlined.Info,
-                    text = stringResource(id = R.string.habits_preview_sample_chip)
-                )
-            }
-
-            if (item.noteHint != null) {
-                Text(
-                    text = item.noteHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextDarkMuted
-                )
-            }
-        }
-    }
-}
-
-/**
- * Design-only representative Task card illustrating finite quota progress and deadline presentation,
- * visually distinguished from recurring Habits via warm Amber quota chrome.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PreviewTaskRowCard(item: PreviewTaskItem) {
-    val isCompleted = item.status == TaskPreviewStatus.COMPLETED
-    val containerColor = if (isCompleted) HabitCompletedBg else SurfaceWhite
-    val borderColor = if (isCompleted) HabitCompletedBorder else TaskAmberBorder.copy(alpha = 0.7f)
-    val accentColor = if (isCompleted) NotesTealAccent else TaskAmberAccent
-    val trackColor = if (isCompleted) HabitCompletedBorder.copy(alpha = 0.45f) else TaskAmberTrack
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("task_preview_card_${item.id}")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isCompleted) NotesTealAccent.copy(alpha = 0.14f) else TaskAmberTrack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isCompleted) Icons.Filled.CheckCircle else Icons.Outlined.Flag,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = TextDarkPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        StatusPillBadge(
-                            text = "${item.progressPercent}%",
-                            backgroundColor = if (isCompleted) NotesTealAccent.copy(alpha = 0.14f) else TaskAmberTrack,
-                            textColor = accentColor,
-                            testTag = "task_preview_percent_${item.id}"
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(
-                            id = R.string.tasks_quota_progress_format,
-                            item.completedUnits,
-                            item.totalQuota,
-                            item.unitLabel
-                        ),
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = TextDarkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            LinearProgressIndicator(
-                progress = { item.progressFraction },
-                color = accentColor,
-                trackColor = trackColor,
-                strokeCap = StrokeCap.Round,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(4.dp))
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokePx = strokeWidth.toPx()
+            drawArc(
+                color = RingTrackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
             )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                MetadataChip(
-                    icon = Icons.Outlined.Event,
-                    text = item.deadlineLabel
-                )
-                MetadataChip(
-                    icon = Icons.Outlined.TrackChanges,
-                    text = stringResource(id = R.string.tasks_finite_quota_chip)
-                )
-                MetadataChip(
-                    icon = Icons.Outlined.Info,
-                    text = stringResource(id = R.string.habits_preview_sample_chip)
+            if (clamped > 0f) {
+                drawArc(
+                    color = activeColor,
+                    startAngle = -90f,
+                    sweepAngle = 360f * clamped,
+                    useCenter = false,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
                 )
             }
+        }
+        if (centerIcon != null) {
+            Icon(
+                imageVector = centerIcon,
+                contentDescription = null,
+                tint = activeColor,
+                modifier = Modifier.size(size * 0.62f)
+            )
         }
     }
 }
 
-@Composable
-private fun StatusPillBadge(
-    text: String,
-    backgroundColor: Color,
-    textColor: Color,
-    testTag: String
-) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = backgroundColor,
-        modifier = Modifier.testTag(testTag)
-    ) {
-        Text(
-            text = text,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = textColor,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
+private fun buildHabitSecondarySummary(
+    item: HabitGridItem.HabitRow,
+    pausedLabel: String
+): String {
+    val parts = mutableListOf<String>()
+    if (item.scheduleSummary.isNotBlank()) {
+        parts.add(item.scheduleSummary)
     }
+    if (!item.targetSummary.isNullOrBlank()) {
+        parts.add(item.targetSummary)
+    }
+    if (item.tags.isNotEmpty()) {
+        parts.add(item.tags.joinToString(" ") { "#$it" })
+    }
+    if (parts.isEmpty() && item.isPaused) {
+        parts.add(pausedLabel)
+    }
+    return parts.joinToString(" · ")
 }
 
 @Composable
-private fun MetadataChip(
-    icon: ImageVector,
-    text: String
+private fun HabitsCompactEmptyState(
+    onAddClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = SurfaceOffWhite,
-        border = BorderStroke(1.dp, SurfaceBorderLight)
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 28.dp)
+            .testTag("habits_empty_state"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Icon(
+            imageVector = Icons.Outlined.CheckCircle,
+            contentDescription = null,
+            tint = NotesTealAccent,
+            modifier = Modifier.size(36.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = stringResource(id = R.string.habits_empty_title),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = TextDarkPrimary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = stringResource(id = R.string.habits_empty_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = TextDarkSecondary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        FilledTonalButton(
+            onClick = onAddClick,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("habits_empty_add_button")
         ) {
             Icon(
-                imageVector = icon,
+                imageVector = Icons.Default.Add,
                 contentDescription = null,
-                tint = TextDarkMuted,
-                modifier = Modifier.size(13.dp)
+                modifier = Modifier.size(18.dp)
             )
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = text,
-                fontSize = 11.sp,
-                color = TextDarkSecondary,
+                text = stringResource(id = R.string.habits_empty_add_action),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1158,88 +1038,67 @@ private fun MetadataChip(
     }
 }
 
-@Composable
-private fun PlannedCapabilitiesSummaryCard(
-    selectedSection: HabitsSection
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SurfaceWhite,
-        border = BorderStroke(1.dp, SurfaceBorderLight),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("habits_planned_capabilities_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = stringResource(id = R.string.habits_planned_roadmap_title),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = TextDarkPrimary
-            )
-            HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
-            Text(
-                text = if (selectedSection == HabitsSection.HABITS) {
-                    stringResource(id = R.string.habits_planned_roadmap_habits_body)
-                } else {
-                    stringResource(id = R.string.habits_planned_roadmap_tasks_body)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = TextDarkSecondary
-            )
-        }
-    }
-}
-
 /**
- * Honest Material 3 dialog explaining that Habit and Task creation, local persistence,
- * and scheduling are planned for the next stage (no fake forms or fake saves).
+ * Clean chooser allowing selection between New Habit and New Task, then honestly
+ * disclosing that creation/persistence is planned for the next stage (zero fake saves).
  */
 @Composable
-fun HabitsPlannedCreationDialog(
-    target: HabitsPlannedAddTarget,
+fun HabitsAddChooserDialog(
+    step: HabitsAddDialogStep,
+    onSelectNewHabit: () -> Unit,
+    onSelectNewTask: () -> Unit,
+    onBackToChooser: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val titleRes = when (target) {
-        HabitsPlannedAddTarget.HABIT -> R.string.habits_planned_add_habit_title
-        HabitsPlannedAddTarget.TASK -> R.string.habits_planned_add_task_title
-        HabitsPlannedAddTarget.CHOOSE_MODE -> R.string.habits_planned_add_choose_title
-    }
-    val bodyRes = when (target) {
-        HabitsPlannedAddTarget.HABIT -> R.string.habits_planned_add_habit_body
-        HabitsPlannedAddTarget.TASK -> R.string.habits_planned_add_task_body
-        HabitsPlannedAddTarget.CHOOSE_MODE -> R.string.habits_planned_add_choose_body
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("habits_planned_add_dialog"),
+        modifier = Modifier.testTag("habits_add_chooser_dialog"),
         title = {
+            val titleRes = when (step) {
+                HabitsAddDialogStep.CHOOSE_TYPE -> R.string.habits_add_chooser_title
+                HabitsAddDialogStep.HABIT_UNAVAILABLE -> R.string.habits_add_habit_unavailable_title
+                HabitsAddDialogStep.TASK_UNAVAILABLE -> R.string.habits_add_task_unavailable_title
+            }
             Text(text = stringResource(id = titleRes))
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(id = bodyRes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextDarkSecondary
-                )
-                if (target == HabitsPlannedAddTarget.CHOOSE_MODE) {
-                    PlannedPurposeRow(
-                        icon = Icons.Outlined.Repeat,
-                        tint = SkyBluePrimary,
-                        bg = SkyBlueLight,
-                        title = stringResource(id = R.string.habits_planned_option_habit_title),
-                        subtitle = stringResource(id = R.string.habits_planned_option_habit_desc)
+            when (step) {
+                HabitsAddDialogStep.CHOOSE_TYPE -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HabitsAddOptionRow(
+                            icon = Icons.Outlined.Repeat,
+                            tint = SkyBluePrimary,
+                            bg = SkyBlueLight,
+                            title = stringResource(id = R.string.habits_add_option_habit_title),
+                            subtitle = stringResource(id = R.string.habits_add_option_habit_desc),
+                            testTag = "habits_choose_new_habit",
+                            onClick = onSelectNewHabit
+                        )
+                        HabitsAddOptionRow(
+                            icon = Icons.Outlined.Flag,
+                            tint = TaskAmberAccent,
+                            bg = TaskAmberTrack,
+                            title = stringResource(id = R.string.habits_add_option_task_title),
+                            subtitle = stringResource(id = R.string.habits_add_option_task_desc),
+                            testTag = "habits_choose_new_task",
+                            onClick = onSelectNewTask
+                        )
+                    }
+                }
+
+                HabitsAddDialogStep.HABIT_UNAVAILABLE -> {
+                    Text(
+                        text = stringResource(id = R.string.habits_add_habit_unavailable_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextDarkSecondary
                     )
-                    PlannedPurposeRow(
-                        icon = Icons.Outlined.Flag,
-                        tint = TaskAmberAccent,
-                        bg = TaskAmberTrack,
-                        title = stringResource(id = R.string.habits_planned_option_task_title),
-                        subtitle = stringResource(id = R.string.habits_planned_option_task_desc)
+                }
+
+                HabitsAddDialogStep.TASK_UNAVAILABLE -> {
+                    Text(
+                        text = stringResource(id = R.string.habits_add_task_unavailable_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextDarkSecondary
                     )
                 }
             }
@@ -1249,30 +1108,55 @@ fun HabitsPlannedCreationDialog(
                 onClick = onDismiss,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .testTag("habits_planned_add_dismiss")
+                    .testTag("habits_add_dismiss_button")
             ) {
-                Text(text = stringResource(id = R.string.notes_action_ok))
+                val labelRes = if (step == HabitsAddDialogStep.CHOOSE_TYPE) {
+                    R.string.notes_action_cancel
+                } else {
+                    R.string.notes_action_ok
+                }
+                Text(text = stringResource(id = labelRes))
             }
+        },
+        dismissButton = if (step != HabitsAddDialogStep.CHOOSE_TYPE) {
+            {
+                TextButton(
+                    onClick = onBackToChooser,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("habits_add_back_button")
+                ) {
+                    Text(text = stringResource(id = R.string.habits_action_back))
+                }
+            }
+        } else {
+            null
         }
     )
 }
 
 @Composable
-private fun PlannedPurposeRow(
+private fun HabitsAddOptionRow(
     icon: ImageVector,
     tint: Color,
     bg: Color,
     title: String,
-    subtitle: String
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit
 ) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = SurfaceOffWhite,
         border = BorderStroke(1.dp, SurfaceBorderLight),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -1306,47 +1190,120 @@ private fun PlannedPurposeRow(
     }
 }
 
-@Preview(showBackground = true, widthDp = 360, heightDp = 760)
+// Isolated Compose @Preview fixtures ONLY — never referenced by production user state.
+private object HabitsGridPreviewOnlySamples {
+    val dates = listOf(
+        HabitsDateColumn("2026-11-28", "SAT", "28", isToday = true),
+        HabitsDateColumn("2026-11-27", "FRI", "27", isToday = false),
+        HabitsDateColumn("2026-11-26", "THU", "26", isToday = false),
+        HabitsDateColumn("2026-11-25", "WED", "25", isToday = false)
+    )
+
+    val items: List<HabitGridItem> = listOf(
+        HabitGridItem.HabitRow(
+            id = "prev_yesno",
+            name = "Morning Walk",
+            icon = "🚶",
+            kind = HabitKind.YES_NO,
+            scheduleSummary = "Daily",
+            tags = listOf("health"),
+            progressFraction = 0.75f,
+            dayCells = listOf(
+                HabitDayCellState.CompletedCheck,
+                HabitDayCellState.CompletedCheck,
+                HabitDayCellState.MissedPast,
+                HabitDayCellState.CompletedCheck
+            )
+        ),
+        HabitGridItem.HabitRow(
+            id = "prev_measurable",
+            name = "Drink Water",
+            icon = "💧",
+            kind = HabitKind.MEASURABLE,
+            scheduleSummary = "Daily",
+            targetSummary = HabitTargetComparison.AT_LEAST.formatCompactRule(8.0, "glasses"),
+            targetComparison = HabitTargetComparison.AT_LEAST,
+            progressFraction = 0.625f,
+            dayCells = listOf(
+                HabitDayCellState.MeasurableValue(5.0, "5", false, HabitTargetComparison.AT_LEAST),
+                HabitDayCellState.MeasurableValue(8.0, "8", true, HabitTargetComparison.AT_LEAST),
+                HabitDayCellState.MeasurableValue(9.0, "9", true, HabitTargetComparison.AT_LEAST),
+                HabitDayCellState.MissedPast
+            )
+        ),
+        HabitGridItem.HabitRow(
+            id = "prev_combo",
+            name = "Evening Wind-Down",
+            icon = "🌙",
+            kind = HabitKind.COMBINATION,
+            scheduleSummary = "Mon, Wed, Fri",
+            progressFraction = 0.5f,
+            dayCells = listOf(
+                HabitDayCellState.CombinationPartial(50),
+                HabitDayCellState.CompletedCheck,
+                HabitDayCellState.InactiveScheduled,
+                HabitDayCellState.CompletedCheck
+            ),
+            subHabits = listOf(
+                SubHabitGridRow(
+                    id = "sub_read",
+                    name = "Read 20 min",
+                    kind = HabitKind.MEASURABLE,
+                    targetLabel = "≥ 20 min",
+                    progressFraction = 1f,
+                    dayCells = listOf(
+                        HabitDayCellState.MeasurableValue(25.0, "25", true, HabitTargetComparison.AT_LEAST),
+                        HabitDayCellState.MeasurableValue(20.0, "20", true, HabitTargetComparison.AT_LEAST),
+                        HabitDayCellState.InactiveScheduled,
+                        HabitDayCellState.MeasurableValue(30.0, "30", true, HabitTargetComparison.AT_LEAST)
+                    )
+                ),
+                SubHabitGridRow(
+                    id = "sub_stretch",
+                    name = "Stretch",
+                    kind = HabitKind.YES_NO,
+                    progressFraction = 0f,
+                    dayCells = listOf(
+                        HabitDayCellState.PendingToday,
+                        HabitDayCellState.CompletedCheck,
+                        HabitDayCellState.InactiveScheduled,
+                        HabitDayCellState.CompletedCheck
+                    )
+                )
+            )
+        ),
+        HabitGridItem.TaskRow(
+            id = "prev_task_chapters",
+            name = "Read 12 Chapters",
+            icon = "📘",
+            completedUnits = 7,
+            totalQuota = 12,
+            unitLabel = "chapters",
+            deadlineLabel = "Due in 9 days",
+            status = TaskQuotaStatus.IN_PROGRESS
+        )
+    )
+}
+
+@Preview(showBackground = true, widthDp = 360, heightDp = 640)
 @Composable
-private fun HabitsTabPreviewHabits() {
+private fun HabitsUnifiedGridPopulatedPreview() {
     MyApplicationTheme {
         HabitsTabScreen(
-            selectedSection = HabitsSection.HABITS,
-            showLayoutPreview = true,
-            onSelectSection = {},
-            onToggleLayoutPreview = {},
-            onRequestAddHabit = {},
-            onRequestAddTask = {}
+            items = HabitsGridPreviewOnlySamples.items,
+            dateColumns = HabitsGridPreviewOnlySamples.dates,
+            expandedCombinationIds = setOf("prev_combo")
         )
     }
 }
 
-@Preview(showBackground = true, widthDp = 360, heightDp = 760)
+@Preview(showBackground = true, widthDp = 320, heightDp = 600)
 @Composable
-private fun HabitsTabPreviewTasks() {
+private fun HabitsUnifiedGridEmptySmallPreview() {
     MyApplicationTheme {
         HabitsTabScreen(
-            selectedSection = HabitsSection.TASKS,
-            showLayoutPreview = true,
-            onSelectSection = {},
-            onToggleLayoutPreview = {},
-            onRequestAddHabit = {},
-            onRequestAddTask = {}
-        )
-    }
-}
-
-@Preview(showBackground = true, widthDp = 320, heightDp = 640)
-@Composable
-private fun HabitsTabPreviewSmallScreenEmpty() {
-    MyApplicationTheme {
-        HabitsTabScreen(
-            selectedSection = HabitsSection.HABITS,
-            showLayoutPreview = false,
-            onSelectSection = {},
-            onToggleLayoutPreview = {},
-            onRequestAddHabit = {},
-            onRequestAddTask = {}
+            items = emptyList(),
+            dateColumns = HabitsGridPreviewOnlySamples.dates
         )
     }
 }

@@ -1,162 +1,266 @@
 package com.example.ui.habits
 
+import java.text.DecimalFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
 /**
- * Top-level section switcher inside the Habits tab.
- * Keeps recurring Habits clearly distinct from finite quota-based Tasks.
+ * Represents one of the four date columns in the unified Habits & Tasks grid:
+ * Today, Yesterday, 2 days ago, and 3 days ago.
  */
-enum class HabitsSection(val label: String) {
-    HABITS("Habits"),
-    TASKS("Tasks")
+data class HabitsDateColumn(
+    val dateIso: String,
+    val dayOfWeekShort: String,
+    val dayNumber: String,
+    val isToday: Boolean,
+    val isFuture: Boolean = false
+)
+
+/**
+ * Generates the four recent date columns ordered [Today, Yesterday, Day-2, Day-3],
+ * matching the PWA Loop-Habit grid layout without UTC midnight day-shift bugs.
+ */
+fun buildRecentHabitDateColumns(
+    referenceMillis: Long = System.currentTimeMillis(),
+    locale: Locale = Locale.getDefault()
+): List<HabitsDateColumn> {
+    val isoFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val weekdayFormatter = SimpleDateFormat("EEE", locale)
+    val dayNumFormatter = SimpleDateFormat("d", locale)
+
+    val baseCal = Calendar.getInstance().apply {
+        timeInMillis = referenceMillis
+        set(Calendar.HOUR_OF_DAY, 12)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+
+    return (0 until 4).map { offsetDays ->
+        val dayCal = (baseCal.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, -offsetDays)
+        }
+        val date: Date = dayCal.time
+        HabitsDateColumn(
+            dateIso = isoFormatter.format(date),
+            dayOfWeekShort = weekdayFormatter.format(date).uppercase(locale),
+            dayNumber = dayNumFormatter.format(date),
+            isToday = offsetDays == 0,
+            isFuture = false
+        )
+    }
 }
 
 /**
- * Planned habit types reflected in the UI foundation hierarchy.
- * Mirrors the product direction (Yes/No, Measurable, Combination) without implementing
- * a persistence or scheduling engine in this stage.
+ * Recurring habit structural types supported by the unified grid UI model.
  */
-enum class HabitKindLabel(val label: String) {
-    YES_NO("Yes / No"),
-    MEASURABLE("Measurable"),
-    COMBINATION("Combination")
+enum class HabitKind {
+    YES_NO,
+    MEASURABLE,
+    COMBINATION
 }
 
 /**
- * Visual states demonstrated in isolated design-only Habit preview rows.
+ * Target comparison modes for measurable habits.
+ * Explicitly separates At Least, At Most, and Exactly instead of treating all targets as >=.
  */
-enum class HabitPreviewStatus(val label: String) {
-    COMPLETED("Completed"),
-    INCOMPLETE("Pending"),
-    PAUSED("Paused")
+enum class HabitTargetComparison(
+    val label: String,
+    val symbol: String
+) {
+    AT_LEAST("At least", "≥"),
+    AT_MOST("At most", "≤"),
+    EXACTLY("Exactly", "=");
+
+    fun isTargetMet(recordedValue: Double, targetValue: Double): Boolean = when (this) {
+        AT_LEAST -> recordedValue >= targetValue - 1e-6
+        AT_MOST -> recordedValue <= targetValue + 1e-6
+        EXACTLY -> abs(recordedValue - targetValue) <= 1e-6
+    }
+
+    fun formatCompactRule(targetValue: Double, unit: String): String {
+        val formattedTarget = formatHabitNumber(targetValue)
+        val suffix = if (unit.isBlank()) "" else " $unit"
+        return "$label $formattedTarget$suffix"
+    }
 }
 
 /**
- * Visual states demonstrated in isolated design-only Task preview rows.
+ * Formats whole numbers cleanly without trailing ".0" while keeping decimals readable.
  */
-enum class TaskPreviewStatus(val label: String) {
-    IN_PROGRESS("In progress"),
+fun formatHabitNumber(value: Double): String {
+    val formatter = DecimalFormat("#.##")
+    return formatter.format(value)
+}
+
+/**
+ * Explicit visual and semantic states for a recurring habit's date cell.
+ * Paused, inactive, and future states are strictly separated from MissedPast.
+ */
+sealed class HabitDayCellState {
+    data object CompletedCheck : HabitDayCellState()
+
+    data class MeasurableValue(
+        val value: Double,
+        val displayValue: String,
+        val meetsTarget: Boolean,
+        val comparison: HabitTargetComparison
+    ) : HabitDayCellState()
+
+    data class CombinationPartial(
+        val percent: Int
+    ) : HabitDayCellState()
+
+    data object MissedPast : HabitDayCellState()
+    data object PendingToday : HabitDayCellState()
+    data object InactiveScheduled : HabitDayCellState()
+    data object FutureDay : HabitDayCellState()
+}
+
+/**
+ * Pure UI helper resolving a date cell's visual state while enforcing that
+ * paused, unscheduled/inactive, and future days are never marked as missed.
+ */
+fun resolveHabitDayCellState(
+    kind: HabitKind,
+    isScheduledOnDate: Boolean,
+    isPaused: Boolean,
+    isToday: Boolean,
+    isFuture: Boolean,
+    isCompleted: Boolean = false,
+    recordedValue: Double? = null,
+    targetValue: Double? = null,
+    targetComparison: HabitTargetComparison = HabitTargetComparison.AT_LEAST,
+    combinationPercent: Int? = null
+): HabitDayCellState {
+    if (isFuture) return HabitDayCellState.FutureDay
+    if (isPaused || !isScheduledOnDate) return HabitDayCellState.InactiveScheduled
+
+    return when (kind) {
+        HabitKind.YES_NO -> when {
+            isCompleted -> HabitDayCellState.CompletedCheck
+            isToday -> HabitDayCellState.PendingToday
+            else -> HabitDayCellState.MissedPast
+        }
+
+        HabitKind.MEASURABLE -> {
+            if (recordedValue != null) {
+                val met = if (targetValue != null) {
+                    targetComparison.isTargetMet(recordedValue, targetValue)
+                } else {
+                    recordedValue > 0.0
+                }
+                HabitDayCellState.MeasurableValue(
+                    value = recordedValue,
+                    displayValue = formatHabitNumber(recordedValue),
+                    meetsTarget = met,
+                    comparison = targetComparison
+                )
+            } else if (isToday) {
+                HabitDayCellState.PendingToday
+            } else {
+                HabitDayCellState.MissedPast
+            }
+        }
+
+        HabitKind.COMBINATION -> {
+            val pct = combinationPercent?.coerceIn(0, 100) ?: 0
+            when {
+                pct >= 100 -> HabitDayCellState.CompletedCheck
+                pct > 0 -> HabitDayCellState.CombinationPartial(pct)
+                isToday -> HabitDayCellState.PendingToday
+                else -> HabitDayCellState.MissedPast
+            }
+        }
+    }
+}
+
+/**
+ * Finite Task lifecycle states (separate from recurring habit daily streaks).
+ */
+enum class TaskQuotaStatus(val label: String) {
     NOT_STARTED("Not started"),
+    IN_PROGRESS("In progress"),
     COMPLETED("Completed")
 }
 
 /**
- * UI-only dialog descriptor for honest planned Add Habit / Add Task entry points.
+ * Indented sub-habit row displayed inline beneath an expanded Combination habit.
+ * Its [dayCells] align 1:1 with the parent grid's four date columns.
  */
-enum class HabitsPlannedAddTarget {
-    CHOOSE_MODE,
-    HABIT,
-    TASK
-}
-
-/**
- * Strictly isolated preview-only model demonstrating the intended Habit card hierarchy.
- * Never persisted to Room or mixed with real user data.
- */
-data class PreviewHabitItem(
+data class SubHabitGridRow(
     val id: String,
-    val title: String,
-    val kind: HabitKindLabel,
-    val scheduleLabel: String,
-    val targetSummary: String,
-    val progressFraction: Float?,
-    val status: HabitPreviewStatus,
-    val subHabitSummaries: List<String> = emptyList(),
-    val noteHint: String? = null
+    val name: String,
+    val kind: HabitKind = HabitKind.YES_NO,
+    val targetLabel: String? = null,
+    val isPaused: Boolean = false,
+    val progressFraction: Float = 0f,
+    val dayCells: List<HabitDayCellState> = emptyList()
 )
 
 /**
- * Strictly isolated preview-only model demonstrating the intended finite Task card hierarchy.
- * Never persisted to Room or mixed with real user data.
+ * Unified row model allowing both recurring Habits and finite Tasks to render
+ * in a single vertically scrolling grid without conflating their semantics.
  */
-data class PreviewTaskItem(
-    val id: String,
-    val title: String,
-    val completedUnits: Int,
-    val totalQuota: Int,
-    val unitLabel: String,
-    val deadlineLabel: String,
-    val status: TaskPreviewStatus,
-    val noteHint: String? = null
-) {
-    val progressFraction: Float
-        get() = if (totalQuota <= 0) 0f else (completedUnits.toFloat() / totalQuota.toFloat()).coerceIn(0f, 1f)
+sealed interface HabitGridItem {
+    val id: String
+    val name: String
+    val icon: String?
 
-    val progressPercent: Int
-        get() = (progressFraction * 100f).toInt()
+    data class HabitRow(
+        override val id: String,
+        override val name: String,
+        override val icon: String? = null,
+        val kind: HabitKind,
+        val scheduleSummary: String,
+        val targetSummary: String? = null,
+        val targetComparison: HabitTargetComparison? = null,
+        val tags: List<String> = emptyList(),
+        val isPaused: Boolean = false,
+        val progressFraction: Float = 0f,
+        val dayCells: List<HabitDayCellState> = emptyList(),
+        val subHabits: List<SubHabitGridRow> = emptyList()
+    ) : HabitGridItem
+
+    data class TaskRow(
+        override val id: String,
+        override val name: String,
+        override val icon: String? = null,
+        val completedUnits: Int,
+        val totalQuota: Int,
+        val unitLabel: String,
+        val deadlineLabel: String? = null,
+        val status: TaskQuotaStatus
+    ) : HabitGridItem {
+        val progressFraction: Float
+            get() = if (totalQuota <= 0) 0f else (completedUnits.toFloat() / totalQuota.toFloat()).coerceIn(0f, 1f)
+
+        val progressPercent: Int
+            get() = (progressFraction * 100f).toInt()
+
+        fun formatCompactSummary(): String {
+            val quotaText = if (unitLabel.isBlank()) {
+                "$completedUnits / $totalQuota"
+            } else {
+                "$completedUnits / $totalQuota $unitLabel"
+            }
+            return if (!deadlineLabel.isNullOrBlank()) {
+                "$quotaText · $deadlineLabel"
+            } else {
+                quotaText
+            }
+        }
+    }
 }
 
 /**
- * Read-only, design-only fixtures used solely inside the explicitly badged Layout Preview
- * section and Compose @Preview functions. Never treated as real user records.
+ * Honest UI-only Add chooser steps while Habit/Task persistence is out of scope.
  */
-internal object HabitsDesignPreviewFixtures {
-    val sampleHabits: List<PreviewHabitItem> = listOf(
-        PreviewHabitItem(
-            id = "preview_habit_completed",
-            title = "Morning Walk",
-            kind = HabitKindLabel.YES_NO,
-            scheduleLabel = "Daily",
-            targetSummary = "Done for today",
-            progressFraction = 1f,
-            status = HabitPreviewStatus.COMPLETED
-        ),
-        PreviewHabitItem(
-            id = "preview_habit_measurable",
-            title = "Drink Water",
-            kind = HabitKindLabel.MEASURABLE,
-            scheduleLabel = "Daily",
-            targetSummary = "At least 8 glasses • 5 / 8 today",
-            progressFraction = 5f / 8f,
-            status = HabitPreviewStatus.INCOMPLETE
-        ),
-        PreviewHabitItem(
-            id = "preview_habit_combination",
-            title = "Evening Wind-Down",
-            kind = HabitKindLabel.COMBINATION,
-            scheduleLabel = "Mon, Wed, Fri",
-            targetSummary = "1 / 3 routine steps done",
-            progressFraction = 1f / 3f,
-            status = HabitPreviewStatus.INCOMPLETE,
-            subHabitSummaries = listOf("Read 20 min", "Stretch", "Journal")
-        ),
-        PreviewHabitItem(
-            id = "preview_habit_paused",
-            title = "Long Run",
-            kind = HabitKindLabel.MEASURABLE,
-            scheduleLabel = "Weekly (schedule paused)",
-            targetSummary = "At least 10 km • Paused",
-            progressFraction = 0f,
-            status = HabitPreviewStatus.PAUSED,
-            noteHint = "Paused habits stay visible without counting against active progress."
-        )
-    )
-
-    val sampleTasks: List<PreviewTaskItem> = listOf(
-        PreviewTaskItem(
-            id = "preview_task_reading",
-            title = "Read 12 Chapters",
-            completedUnits = 7,
-            totalQuota = 12,
-            unitLabel = "chapters",
-            deadlineLabel = "Due in 9 days",
-            status = TaskPreviewStatus.IN_PROGRESS
-        ),
-        PreviewTaskItem(
-            id = "preview_task_lessons",
-            title = "Complete 5 Lessons",
-            completedUnits = 1,
-            totalQuota = 5,
-            unitLabel = "lessons",
-            deadlineLabel = "Deadline: Dec 15",
-            status = TaskPreviewStatus.IN_PROGRESS
-        ),
-        PreviewTaskItem(
-            id = "preview_task_exercises",
-            title = "Finish 20 Exercises",
-            completedUnits = 20,
-            totalQuota = 20,
-            unitLabel = "exercises",
-            deadlineLabel = "Quota reached",
-            status = TaskPreviewStatus.COMPLETED
-        )
-    )
+enum class HabitsAddDialogStep {
+    CHOOSE_TYPE,
+    HABIT_UNAVAILABLE,
+    TASK_UNAVAILABLE
 }

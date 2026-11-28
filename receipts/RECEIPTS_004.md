@@ -93,3 +93,40 @@
   - `HabitsTabScreen.kt` (1,352 lines) should be split into focused card/dialog/preview files in `com.example.ui.habits` when Stage 2 (real persistence/forms/scheduling) begins.
   - Perform on-device visual/touch QA on the built `app-debug.apk` and confirm the next GitHub Actions run passes on `ubuntu-latest`.
 
+---
+
+### Entry 2026-11-28T12:35:00-08:00 — Habits & Tasks Unified PWA Grid Redesign
+* **Summary**: Redesign the Habits tab inside the Notes workspace into a compact Loop-Habit / Vian Helper PWA-inspired unified 4-day grid combining recurring Habits and finite Tasks in one scrolling list, remove obsolete switcher/overview/preview/roadmap cards, keep Room DB v4 and unrelated tabs untouched, clean sensitive regenerated files, and verify compile, tests, lint, and APK build.
+* **Exact files touched**:
+  - `app/src/main/java/com/example/ui/habits/HabitsTabModels.kt` (replaced switcher/preview models with `HabitsDateColumn`, `buildRecentHabitDateColumns`, `HabitKind`, `HabitTargetComparison` [`AT_LEAST`/`AT_MOST`/`EXACTLY`], `HabitDayCellState`, `resolveHabitDayCellState`, `TaskQuotaStatus`, `SubHabitGridRow`, `HabitGridItem.HabitRow`, `HabitGridItem.TaskRow`, and `HabitsAddDialogStep`)
+  - `app/src/main/java/com/example/ui/habits/HabitsTabScreen.kt` (redesigned into pinned 4-day date header + compact unified `LazyColumn` grid inside a shared horizontal-scroll container for `< 360dp` screens; flat rows with circular progress rings, non-color-only day states, inline Combination sub-habit expansion aligned column-for-column with parent rows, Amber finite quota/deadline Task rows without recurring missed-day crosses, compact unified empty state, honest `HabitsAddChooserDialog`, and strictly private `@Preview` fixtures)
+  - `app/src/main/java/com/example/ui/notes/NotesViewModel.kt` (removed obsolete `habitsSection`/`showHabitsLayoutPreview`; added `habitGridItems`, `expandedCombinationHabitIds`, `habitsAddDialogStep`, and handlers)
+  - `app/src/main/java/com/example/ui/notes/NotesHostScreen.kt` (wired `NotesBottomTab.HABITS` to redesigned `HabitsTabScreen`, routed central `+` on Habits to `openHabitsAddChooser()`, rendered `HabitsAddChooserDialog`, and updated `BackHandler`; left Notes, Expense, Calendar, TopAppBar, and 5-slot bottom bar untouched)
+  - `app/src/main/res/values/strings.xml` (removed obsolete Habits switcher/overview/preview/roadmap strings; added unified grid & honest Add chooser strings)
+  - `app/src/test/java/com/example/HabitsTabFoundationTest.kt` (updated and expanded from 6 to 9 unit & Compose UI tests covering all 13 redesign verification criteria)
+  - `gradlew` (restored `+x` execute permission after container restart)
+  - `BLUEPRINT.md`, `receipts/RECEIPTS_004.md` (updated phase status, ledger, and receipts log)
+  - Removed container-regenerated `./debug.keystore`, `./debug.keystore.base64`, and `./.env` without reading or printing contents; preserved `./.gradle/` local cache (excluded by `.gitignore`)
+* **What was actually done**:
+  - Completed mandatory repository/security preflight against GitHub `Viabhron-Core-Dev/Vian-map-note` `main` (`5724c5ff10f354eb26439e5e1cb87bc5ea49897b`), removed sensitive regenerated files, confirmed `.gitignore` excludes `.gradle`, `.env`, `debug.keystore`, `debug.keystore.base64`, and confirmed `app/build.gradle.kts` reads signing credentials strictly from environment variables.
+  - Replaced the card/switcher Habits UI with the compact unified 4-day PWA-style native Compose grid supporting Yes/No, Measurable (`At least`/`At most`/`Exactly`), inline Combination sub-habit expansion, and Amber finite-quota Tasks in one list, with an honest empty state and honest `New Habit`/`New Task` chooser dialog (no fake saves, no Room/schema/migration changes).
+  - Caught and fixed two `assertContentDescriptionContains(..., substring = true)` Compose test assertions during verification and re-ran the full test/lint/APK suite cleanly.
+* **How it was verified**:
+  - `JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+    * `ExampleUnitTest`: 69/69 passed (`0` failures, `0` errors, `0` skipped)
+    * `HabitsTabFoundationTest`: 9/9 passed (`0` failures, `0` errors, `0` skipped)
+    * `MapActivationSeamTest`: 34/34 passed (`0` failures, `0` errors, `0` skipped)
+    * `NotesStage1Test`: 26/26 passed (`0` failures, `0` errors, `0` skipped)
+    * `PoiCategoryHighlightTest`: 8/8 passed (`0` failures, `0` errors, `0` skipped)
+    * Total: **146/146 unit & Compose UI tests passed**.
+    * `:app:lintDebug`: `0` errors (57 pre-existing warnings; `0` issues in modified Habits/Notes files).
+    * `:app:assembleDebug`: `app/build/outputs/apk/debug/app-debug.apk` (73 MB).
+  - Container applet compilation (`compile_applet`): Executed after final edits, followed by post-build security scan confirming zero `.keystore`, `.base64`, `.jks`, `.p12`, or `.env` files remain on disk.
+  - **Not verified in this container**: Local Git branch/commit creation (`.git` directory is absent in this AI Studio container), physical Android device visual/touch QA, and live GitHub Actions workflow execution.
+* **Deviations from request**:
+  - Could not create a local Git feature branch or run `git status` inside the container because `.git` does not exist in Google AI Studio's workspace container; export via AI Studio GitHub settings to a feature branch instead of pushing directly to `main`.
+* **Known issues / follow-up**:
+  - Habit/Task creation, Room persistence, scheduling engine, detail views, and cell check-in persistence remain deliberately unimplemented (next stage).
+  - Perform physical-device QA on `app-debug.apk` (narrow screens, large font scale, pinned date header, empty state, and bottom-bar tab transitions).
+
+
