@@ -129,4 +129,18 @@
   - Habit/Task creation, Room persistence, scheduling engine, detail views, and cell check-in persistence remain deliberately unimplemented (next stage).
   - Perform physical-device QA on `app-debug.apk` (narrow screens, large font scale, pinned date header, empty state, and bottom-bar tab transitions).
 
+---
 
+### Entry 2026-11-28T12:47:00-08:00 — Post-Preview Security Artifact Cleanup
+* **Summary**: Delete AI Studio preview-regenerated `./debug.keystore` and `./.build-outputs/app-debug.apk` without reading contents, preserve `./.gradle/`, verify removal and `.gitignore` exclusions, and make no code changes.
+* **Exact files touched**:
+  - `debug.keystore` (deleted without reading)
+  - `.build-outputs/app-debug.apk` (deleted)
+  - `receipts/RECEIPTS_004.md` (appended this entry)
+* **What was actually done**:
+  - Removed `./debug.keystore` and `./.build-outputs/app-debug.apk` via `rm -f` without inspecting keystore contents.
+  - Verified both paths no longer exist (`No such file or directory`), confirmed zero `.keystore`, `.jks`, `.p12`, `.base64`, `.env`, or `local.properties` files remain on disk, confirmed `./.gradle/` remains intact, and verified `.gitignore` excludes `.gradle`, `.build-outputs/`, `.env`, `.env.*`, `debug.keystore`, `debug.keystore.base64`, `*.keystore`, and `*.apk`.
+  - Made zero source-code, resource, Gradle, or build changes.
+* **How it was verified**: Local filesystem scan and `.gitignore` inspection only (no build or test run executed, per instruction not to make code changes and to avoid regenerating `debug.keystore`).
+* **Deviations from request**: None (only appended this mandatory Receipts log entry).
+* **Known issues / follow-up**: Triggering AI Studio's preview/dev-server launcher or `compile_applet` again will regenerate `./debug.keystore` and `./.build-outputs/app-debug.apk`; re-verify they are absent before exporting to GitHub.
