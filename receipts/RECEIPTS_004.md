@@ -54,3 +54,42 @@
   - `remix-vian-helper.zip` (9.56 MB unrelated Vite/React web prototype) remains in workspace root; remove manually or instruct deletion if you no longer want it tracked in the Android repo.
   - Historical Room schemas `1.json`–`3.json` do not exist (intentionally not fabricated); future Room schema changes (`v5+`) should keep `exportSchema = true` and add `MigrationTestHelper` tests against `4.json`+.
   - After pushing to GitHub, confirm the first GitHub Actions workflow run passes cleanly on `ubuntu-latest` and run on-device QA on the built `app-debug.apk`.
+
+---
+
+### Entry 2026-11-28T00:40:00-08:00 — Habits Tab UI Foundation Verification, Test Fix & Build/Preview Recovery
+* **Summary**: Resolve preview/build startup issue (`./gradlew` missing execute permission + container restart cleanup), verify the Habits Tab UI Foundation (`HabitsTabModels.kt`, `HabitsTabScreen.kt`, `NotesViewModel.kt`, `NotesHostScreen.kt`, `strings.xml`, `NotesStage1Test.kt`, `HabitsTabFoundationTest.kt`), fix two compact-viewport scroll assertions in `HabitsTabFoundationTest.kt`, remove container-regenerated keystore/env files, and complete full Gradle compile/test/lint/APK + `compile_applet` verification.
+* **Exact files touched**:
+  - `app/src/main/java/com/example/ui/habits/HabitsTabModels.kt` (created earlier, verified in this turn: UI-only enums, preview models, and isolated `HabitsDesignPreviewFixtures`)
+  - `app/src/main/java/com/example/ui/habits/HabitsTabScreen.kt` (created earlier, verified in this turn: native Compose Habits/Tasks UI foundation with switcher, Sky Blue vs Amber overview cards, honest empty states, collapsible isolated layout preview, `HabitsPlannedCreationDialog`, and `@Preview` composables)
+  - `app/src/main/java/com/example/ui/notes/NotesViewModel.kt` (modified earlier, verified in this turn: added UI-only `habitsSection`, `showHabitsLayoutPreview`, `habitsPlannedAddDialogTarget`, and state handlers)
+  - `app/src/main/java/com/example/ui/notes/NotesHostScreen.kt` (modified earlier, verified in this turn: wired `NotesBottomTab.HABITS` to `HabitsTabScreen`, routed central `+` on Habits to `HabitsPlannedCreationDialog(CHOOSE_MODE)`, and updated `BackHandler`)
+  - `app/src/main/res/values/strings.xml` (modified earlier, verified in this turn: added Habits/Tasks UI foundation string resources)
+  - `app/src/test/java/com/example/NotesStage1Test.kt` (modified earlier, verified in this turn: updated `notes_15` and `notes_19` to assert `habits_tab_root`)
+  - `app/src/test/java/com/example/HabitsTabFoundationTest.kt` (created earlier; updated `habits_01` and `habits_04` in this turn to call `performScrollToNode` on `habits_tab_root` `LazyColumn` for off-fold empty state cards, planned add buttons, and top switcher tabs in Robolectric's compact viewport)
+  - `gradlew` (restored `+x` execute permission lost across container restart)
+  - `BLUEPRINT.md`, `receipts/RECEIPTS_004.md` (updated phase status, ledger, and audit receipt)
+  - Deleted container-regenerated `./debug.keystore`, `./debug.keystore.base64`, and `./.env` (zero credential values read or logged)
+* **What was actually done**:
+  - Diagnosed `./gradlew` `Permission denied` (`-rw-r--r--` after container restart) and restored executable bit (`chmod +x gradlew`).
+  - Removed container-regenerated `./debug.keystore`, `./debug.keystore.base64`, and `./.env` per Credential Immunity & Security Scan rules.
+  - Executed full offline Robolectric unit test suite + Android Lint + Debug APK assembly; diagnosed 2 compact-viewport `LazyColumn` scroll failures in `HabitsTabFoundationTest.kt` (`habits_01` line 115 and `habits_04` line 229), added `performScrollToNode` calls without weakening any assertions, and re-ran the complete verification suite to green.
+  - Confirmed Room DB v4, Notes tab, Expense/Calendar placeholders, 5-slot concave bottom bar, Map/AB-1 activation boundary, and Memory Palace remain completely intact.
+* **How it was verified**:
+  - `JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+    * `ExampleUnitTest`: 69/69 passed (`0` failures, `0` errors, `0` skipped)
+    * `HabitsTabFoundationTest`: 6/6 passed (`0` failures, `0` errors, `0` skipped)
+    * `MapActivationSeamTest`: 34/34 passed (`0` failures, `0` errors, `0` skipped)
+    * `NotesStage1Test`: 26/26 passed (`0` failures, `0` errors, `0` skipped)
+    * `PoiCategoryHighlightTest`: 8/8 passed (`0` failures, `0` errors, `0` skipped)
+    * Total: **143/143 unit tests passed**.
+    * `:app:lintDebug`: `0` errors (57 pre-existing non-blocking warnings; `0` new warnings in Habits files).
+    * `:app:assembleDebug`: built `app/build/outputs/apk/debug/app-debug.apk` (73 MB).
+  - Container applet compilation (`compile_applet`): Executed after all edits, followed by a post-build workspace security scan confirming zero `.keystore`, `.base64`, `.jks`, `.p12`, `.env`, or hardcoded signing credentials remain.
+  - **Not verified in this container**: Physical Android device / emulator visual & touch QA (320dp/font-scale visual check, live screen transitions) and live GitHub Actions workflow run.
+* **Deviations from request**:
+  - In addition to restoring `./gradlew` execute permissions and verifying `compile_applet` for the preview/dev server, completed the pending Habits Tab UI Foundation verification (`HabitsTabFoundationTest.kt` scroll fix, full Gradle test/lint/APK run, security cleanup, and Blueprint/Receipts sync) that had been interrupted by the earlier container crash.
+* **Known issues / follow-up**:
+  - `HabitsTabScreen.kt` (1,352 lines) should be split into focused card/dialog/preview files in `com.example.ui.habits` when Stage 2 (real persistence/forms/scheduling) begins.
+  - Perform on-device visual/touch QA on the built `app-debug.apk` and confirm the next GitHub Actions run passes on `ubuntu-latest`.
+

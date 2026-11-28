@@ -112,10 +112,16 @@ class HabitsTabFoundationTest {
         composeTestRule.onNodeWithTag("habits_switch_tab_tasks").assertIsNotSelected()
         composeTestRule.onNodeWithText("Recurring Habits").assertIsDisplayed()
         composeTestRule.onNodeWithTag("habits_daily_overview_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("habits_empty_state"))
         composeTestRule.onNodeWithTag("habits_empty_state").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("habits_add_habit_button"))
         composeTestRule.onNodeWithTag("habits_add_habit_button").assertIsDisplayed()
 
         // Switch to Tasks section
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("habits_switch_tab_tasks"))
         composeTestRule.onNodeWithTag("habits_switch_tab_tasks").performClick()
         composeTestRule.waitForIdle()
 
@@ -124,10 +130,16 @@ class HabitsTabFoundationTest {
         composeTestRule.onNodeWithTag("habits_switch_tab_habits").assertIsNotSelected()
         composeTestRule.onNodeWithText("Finite Tasks").assertIsDisplayed()
         composeTestRule.onNodeWithTag("tasks_quota_overview_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("tasks_empty_state"))
         composeTestRule.onNodeWithTag("tasks_empty_state").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("tasks_add_task_button"))
         composeTestRule.onNodeWithTag("tasks_add_task_button").assertIsDisplayed()
 
         // Switch back to Habits section
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("habits_switch_tab_habits"))
         composeTestRule.onNodeWithTag("habits_switch_tab_habits").performClick()
         composeTestRule.waitForIdle()
         assertEquals(HabitsSection.HABITS, vm.uiState.value.habitsSection)
@@ -226,6 +238,8 @@ class HabitsTabFoundationTest {
         composeTestRule.waitForIdle()
 
         // 1. In-screen Add Habit button opens honest planned notice
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("habits_add_habit_button"))
         composeTestRule.onNodeWithTag("habits_add_habit_button").performClick()
         composeTestRule.waitForIdle()
         assertEquals(HabitsPlannedAddTarget.HABIT, vm.uiState.value.habitsPlannedAddDialogTarget)
@@ -236,7 +250,12 @@ class HabitsTabFoundationTest {
         assertNull(vm.uiState.value.habitsPlannedAddDialogTarget)
 
         // 2. Switch to Tasks -> Add Task button opens honest planned notice
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("habits_switch_tab_tasks"))
         composeTestRule.onNodeWithTag("habits_switch_tab_tasks").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habits_tab_root")
+            .performScrollToNode(hasTestTag("tasks_add_task_button"))
         composeTestRule.onNodeWithTag("tasks_add_task_button").performClick()
         composeTestRule.waitForIdle()
         assertEquals(HabitsPlannedAddTarget.TASK, vm.uiState.value.habitsPlannedAddDialogTarget)
