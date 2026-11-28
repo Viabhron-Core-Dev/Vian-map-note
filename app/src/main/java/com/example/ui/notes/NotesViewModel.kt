@@ -14,6 +14,8 @@ import com.example.data.notes.NoteType
 import com.example.data.notes.NotesRepository
 import com.example.diagnostics.DiagnosticRepository
 import com.example.diagnostics.LogSeverity
+import com.example.ui.habits.HabitsPlannedAddTarget
+import com.example.ui.habits.HabitsSection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -99,7 +101,10 @@ data class NotesWorkspaceUiState(
     val showAddChooser: Boolean = false,
     val showBulkColorPicker: Boolean = false,
     val editor: NoteEditorUiState? = null,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    val habitsSection: HabitsSection = HabitsSection.HABITS,
+    val showHabitsLayoutPreview: Boolean = true,
+    val habitsPlannedAddDialogTarget: HabitsPlannedAddTarget? = null
 )
 
 sealed class NotesUiEvent {
@@ -191,13 +196,38 @@ class NotesViewModel @JvmOverloads constructor(
     fun selectBottomTab(tab: NotesBottomTab) {
         _uiState.value = _uiState.value.copy(
             activeTab = tab,
+            showAddChooser = false,
+            habitsPlannedAddDialogTarget = null
+        )
+    }
+
+    fun selectHabitsSection(section: HabitsSection) {
+        _uiState.value = _uiState.value.copy(
+            habitsSection = section,
+            habitsPlannedAddDialogTarget = null
+        )
+    }
+
+    fun toggleHabitsLayoutPreview() {
+        val current = _uiState.value
+        _uiState.value = current.copy(showHabitsLayoutPreview = !current.showHabitsLayoutPreview)
+    }
+
+    fun openHabitsPlannedAddDialog(target: HabitsPlannedAddTarget) {
+        _uiState.value = _uiState.value.copy(
+            habitsPlannedAddDialogTarget = target,
             showAddChooser = false
         )
+    }
+
+    fun dismissHabitsPlannedAddDialog() {
+        _uiState.value = _uiState.value.copy(habitsPlannedAddDialogTarget = null)
     }
 
     fun openAddChooser() {
         _uiState.value = _uiState.value.copy(
             showAddChooser = true,
+            habitsPlannedAddDialogTarget = null,
             isSelectionMode = false,
             selectedNoteIds = emptySet(),
             showBulkColorPicker = false

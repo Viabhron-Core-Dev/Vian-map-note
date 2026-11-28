@@ -52,6 +52,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.notes.NoteSortOrder
 import com.example.data.notes.NoteType
+import com.example.ui.habits.HabitsPlannedAddTarget
+import com.example.ui.habits.HabitsPlannedCreationDialog
+import com.example.ui.habits.HabitsTabScreen
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -122,6 +125,7 @@ fun NotesHostScreen(
             }
             uiState.showBulkColorPicker -> notesViewModel.dismissBulkColorPicker()
             uiState.showAddChooser -> notesViewModel.dismissAddChooser()
+            uiState.habitsPlannedAddDialogTarget != null -> notesViewModel.dismissHabitsPlannedAddDialog()
             uiState.isSelectionMode -> notesViewModel.exitSelectionMode()
             uiState.isSearchActive -> notesViewModel.toggleSearch(false)
             uiState.activeTab != NotesBottomTab.NOTES -> notesViewModel.selectBottomTab(NotesBottomTab.NOTES)
@@ -354,7 +358,13 @@ fun NotesHostScreen(
                 NotesFiveSlotBottomBar(
                     activeTab = uiState.activeTab,
                     onSelectTab = { notesViewModel.selectBottomTab(it) },
-                    onAddClick = { notesViewModel.openAddChooser() }
+                    onAddClick = {
+                        if (uiState.activeTab == NotesBottomTab.HABITS) {
+                            notesViewModel.openHabitsPlannedAddDialog(HabitsPlannedAddTarget.CHOOSE_MODE)
+                        } else {
+                            notesViewModel.openAddChooser()
+                        }
+                    }
                 )
             }
         }
@@ -421,7 +431,21 @@ fun NotesHostScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                NotesBottomTab.HABITS,
+                NotesBottomTab.HABITS -> {
+                    HabitsTabScreen(
+                        selectedSection = uiState.habitsSection,
+                        showLayoutPreview = uiState.showHabitsLayoutPreview,
+                        onSelectSection = { notesViewModel.selectHabitsSection(it) },
+                        onToggleLayoutPreview = { notesViewModel.toggleHabitsLayoutPreview() },
+                        onRequestAddHabit = {
+                            notesViewModel.openHabitsPlannedAddDialog(HabitsPlannedAddTarget.HABIT)
+                        },
+                        onRequestAddTask = {
+                            notesViewModel.openHabitsPlannedAddDialog(HabitsPlannedAddTarget.TASK)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 NotesBottomTab.EXPENSE,
                 NotesBottomTab.CALENDAR -> {
                     NotesStage2PlaceholderContent(
@@ -438,6 +462,14 @@ fun NotesHostScreen(
             onCreateTextNote = { notesViewModel.createNewNote(NoteType.TEXT) },
             onCreateChecklist = { notesViewModel.createNewNote(NoteType.CHECKLIST) },
             onDismiss = { notesViewModel.dismissAddChooser() }
+        )
+    }
+
+    val habitsAddTarget = uiState.habitsPlannedAddDialogTarget
+    if (habitsAddTarget != null) {
+        HabitsPlannedCreationDialog(
+            target = habitsAddTarget,
+            onDismiss = { notesViewModel.dismissHabitsPlannedAddDialog() }
         )
     }
 

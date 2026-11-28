@@ -735,9 +735,9 @@ class NotesStage1Test {
         assertEquals(0, sdkInitCalls.get())
         composeTestRule.onNodeWithTag("notes_workspace_screen").assertIsDisplayed()
 
-        // Switch through honest Stage-2 placeholder tabs
+        // Switch through Habits foundation and remaining Stage-2 placeholder tabs
         composeTestRule.onNodeWithTag("notes_bottom_nav_habits").performClick()
-        composeTestRule.onNodeWithTag("notes_stage2_placeholder_habits").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habits_tab_root").assertIsDisplayed()
         composeTestRule.onNodeWithTag("notes_bottom_nav_expense").performClick()
         composeTestRule.onNodeWithTag("notes_stage2_placeholder_expense").assertIsDisplayed()
         composeTestRule.onNodeWithTag("notes_bottom_nav_calendar").performClick()
@@ -973,7 +973,7 @@ class NotesStage1Test {
         composeTestRule.onNodeWithTag("notes_bottom_nav_habits").performClick()
         composeTestRule.onNodeWithTag("notes_bottom_nav_habits").assertIsSelected()
         composeTestRule.onNodeWithTag("notes_bottom_nav_notes").assertIsNotSelected()
-        composeTestRule.onNodeWithTag("notes_stage2_placeholder_habits").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habits_tab_root").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("notes_bottom_nav_expense").performClick()
         composeTestRule.onNodeWithTag("notes_bottom_nav_expense").assertIsSelected()
