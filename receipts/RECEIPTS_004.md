@@ -144,3 +144,61 @@
 * **How it was verified**: Local filesystem scan and `.gitignore` inspection only (no build or test run executed, per instruction not to make code changes and to avoid regenerating `debug.keystore`).
 * **Deviations from request**: None (only appended this mandatory Receipts log entry).
 * **Known issues / follow-up**: Triggering AI Studio's preview/dev-server launcher or `compile_applet` again will regenerate `./debug.keystore` and `./.build-outputs/app-debug.apk`; re-verify they are absent before exporting to GitHub.
+
+---
+
+### Entry 2026-11-29T13:02:00-08:00 — Habits & Tasks Functional Implementation (Persistence, Tracking, History & Statistics)
+* **Summary**: Implement full Room v5 persistence, scheduling, revision-aware history, native creation/edit/management flows, live 4-day grid tracking, and native Compose Canvas detail/statistics/charts behind the approved Habits & Tasks unified 4-day grid without redesigning the grid or altering unrelated modules.
+* **Exact files touched**:
+  - Created:
+    * `app/src/main/java/com/example/data/db/HabitsEntities.kt` (5 Room entities: `HabitItemEntity`, `HabitSubItemEntity`, `HabitConfigRevisionEntity`, `HabitRecordEntity`, `TaskProgressLogEntity`, `HabitBundleRelation`, and `HabitsDao` using `@Upsert` for mutable rows and `@Insert(onConflict = OnConflictStrategy.ABORT)` for append-only revisions/logs)
+    * `app/src/main/java/com/example/data/habits/HabitsDomainModels.kt` (domain models, `HabitLocalCalendar` ISO Mon–Sun week & timezone utilities, input validation, and JSON codecs)
+    * `app/src/main/java/com/example/data/habits/HabitsAnalyticsEngine.kt` (revision-aware schedule/target evaluation, Weekly Target non-missed semantics, daily/weekly streak & completion-rate engine with `"Insufficient history"` guard, Combination rollup, finite Task quota/progress analytics without habit streaks, and grid-row projection)
+    * `app/src/main/java/com/example/data/habits/HabitsRepository.kt` (observable Room flows, CRUD, atomic append-only config revisions, check-ins, measurable entries, task progress increments, pause/resume, archive/restore, soft-delete preserving history, reorder, and privacy-safe diagnostics)
+    * `app/src/main/java/com/example/ui/habits/HabitsViewModel.kt` (focused Habits state holder, in-flight check-in race guard, editor/prompt/archive/reorder/delete/detail state and events)
+    * `app/src/main/java/com/example/ui/habits/HabitsEditorDialogs.kt` (`HabitEditorDialog`, `TaskEditorDialog`, `MeasurableInputDialog`, `TaskProgressDialog`, `HabitsArchivedDialog`, `HabitsReorderDialog`, `HabitDeleteConfirmDialog`)
+    * `app/src/main/java/com/example/ui/habits/HabitsDetailScreen.kt` (native Compose `Canvas` Habit & Task detail, history, sub-habit breakdown, period selector, KPI cards, daily/weekly/measurable/cumulative task charts)
+    * `app/schemas/com.example.data.db.AppDatabase/5.json` (genuine KSP-generated Room v5 schema, 56,519 bytes, 17 tables; `4.json` untouched at 33,396 bytes)
+    * `app/src/test/java/com/example/HabitsFunctionalTest.kt` (9 comprehensive tests covering v4->v5 migration, `ON DELETE RESTRICT`, reopen persistence, revision-aware history, archive/restore, soft-delete, combination rollup & removed children, race safety, reorder, weekly Mon–Sun target & week streaks, custom weekdays/specific dates/timezones/future guard, paused windows & `"Insufficient history"`, measurable comparisons & task quota lifecycle, and Log Keeper privacy canary)
+  - Modified:
+    * `app/src/main/java/com/example/data/db/AppDatabaseContract.kt` (`CURRENT_VERSION = 5`)
+    * `app/src/main/java/com/example/data/db/AppDatabase.kt` (registered 5 Habits entities, exposed `habitsDao()`, added explicit non-destructive `MIGRATION_4_5`, preserved `.fallbackToDestructiveMigration(false)` and `MIGRATION_1_2`/`2_3`/`3_4`)
+    * `app/src/main/java/com/example/ui/habits/HabitsTabModels.kt` (added `HabitDayCellState.WeeklyOpen`, optional `isArchived` flag, and helper formatting updates)
+    * `app/src/main/java/com/example/ui/habits/HabitsTabScreen.kt` (wired live cell clicks, task progress zone clicks, item detail clicks, loading/error states, and `WeeklyOpen` rendering while keeping approved 4-day grid layout intact)
+    * `app/src/main/java/com/example/ui/notes/NotesViewModel.kt` (removed temporary UI-only placeholder Habits grid/chooser state so `HabitsViewModel` owns Habits logic)
+    * `app/src/main/java/com/example/ui/notes/NotesHostScreen.kt` (integrated `HabitsViewModel`, `HabitsDetailScreen`, `HabitsFunctionalOverlays`, Habits overflow menu Archive/Reorder actions, `ON_RESUME` date refresh, `BackHandler` delegation, and stale snackbar dismissal when opening detail)
+    * `app/src/main/res/values/strings.xml` (added native Habits editor, tracking, management, detail, and chart string resources)
+    * `app/src/test/java/com/example/ExampleUnitTest.kt` (updated v1->v5, v2->v5 migration tests and `test69` exported `5.json` 17-table verification)
+    * `app/src/test/java/com/example/NotesStage1Test.kt` (updated v3->v5 migration test)
+    * `app/src/test/java/com/example/MapActivationSeamTest.kt` (aligned constructor/DB version expectations where needed)
+    * `app/src/test/java/com/example/HabitsTabFoundationTest.kt` (updated tests for live `HabitsViewModel`/`HabitsRepository` and added `habits_10` end-to-end check-in, measurable dialog, task progress, Habit Detail, and Task Detail UI flow)
+    * `BLUEPRINT.md`, `receipts/RECEIPTS_004.md` (updated Phase Habits-2 status, ledger, and audit receipt)
+  - Deleted (post-build security hygiene, zero contents read/logged):
+    * `debug.keystore`, `debug.keystore.base64`, `.env`, `.build-outputs/app-debug.apk` (container-regenerated artifacts removed; `.gradle/` preserved intact)
+* **What was actually done**:
+  - Audited existing Room v4 schema, Notes/Habits UI foundation, and `/remix-vian-helper.zip` behavioral reference without copying PWA architecture or its weekly-treated-as-daily bug.
+  - Built normalized Room v5 schema with `MIGRATION_4_5`, `ON DELETE RESTRICT` foreign keys, `@Upsert` in-place updates (fixing an initial SQLite `ON DELETE RESTRICT` constraint conflict encountered when `@Insert(REPLACE)` attempted row replacement), and append-only `habit_config_revisions` so edits/pauses/archives never mutate or distort historical records.
+  - Implemented `HabitsAnalyticsEngine` and `HabitsRepository` supporting Yes/No, Measurable (`At least`/`At most`/`Exactly`), Combination (ordered children + derived parent progress + removed-child history), finite Tasks (quota, optional deadline, dated progress increments, zero habit streaks), and all 4 schedule types (Daily, Weekly Target ISO Mon–Sun with `WEEKLY_OPEN` non-missed unselected days, Custom Weekdays, Specific Dates).
+  - Connected `HabitsViewModel` to the approved 4-day unified grid in `HabitsTabScreen` and `NotesHostScreen`, built all native creation/edit/check-in/archive/reorder/delete dialogs plus native Compose `Canvas` Detail/History/Charts screen, and fixed a stale-snackbar/viewport click interception in `NotesHostScreen` + `habits_10`.
+* **How it was verified**:
+  - Local Gradle build, unit/UI tests, Android Lint, and Debug APK assembly (offline Robolectric):
+    `chmod +x gradlew && JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL` (4m 22s):
+    * `ExampleUnitTest`: 69 passed, 0 failed, 0 errors, 0 skipped (includes v1->v5, v2->v5 migrations & `5.json` 17-table verification)
+    * `HabitsFunctionalTest`: 9 passed, 0 failed, 0 errors, 0 skipped (includes v4->v5 migration preserving Map + Notes data, `ON DELETE RESTRICT`, persistence, scheduling, analytics, and privacy canary)
+    * `HabitsTabFoundationTest`: 10 passed, 0 failed, 0 errors, 0 skipped
+    * `MapActivationSeamTest`: 34 passed, 0 failed, 0 errors, 0 skipped
+    * `NotesStage1Test`: 26 passed, 0 failed, 0 errors, 0 skipped (includes v3->v5 migration)
+    * `PoiCategoryHighlightTest`: 8 passed, 0 failed, 0 errors, 0 skipped
+    * Total: **156/156 passed**, 0 failures, 0 errors, 0 skipped.
+    * `:app:lintDebug`: **0 errors**, 59 total warnings across repo (**0 warnings** in any Habits Kotlin file; 2 non-blocking warnings in newly added `strings.xml` lines 130 `TypographyDashes` and 157 `PluralsCandidate`).
+    * `:app:assembleDebug`: produced `app/build/outputs/apk/debug/app-debug.apk` (76,364,462 bytes / 72.83 MiB).
+  - Applet compilation (`compile_applet`): `Build succeeded - the applet is compiled`.
+  - Security scan: confirmed zero `.keystore`, `.jks`, `.p12`, `.base64`, `.env`, `local.properties`, stray `.apk`/`.aab` outside `app/build/`, or hardcoded secrets; `.gitignore` exclusions and env-only `signingConfigs` verified; `.gradle/` intact.
+  - **Not tested / unverified in this container**: Physical Android device or emulator visual/touch QA, real OS process death/restart restoration, system clock/timezone/midnight rollover on live device, and Git CLI status/branching (`.git` directory is absent in container).
+* **Deviations from request**:
+  - Reminders/notifications remain explicitly deferred per Section 1 scope boundary.
+  - Local Git diff/branching could not run because `.git` is absent in the AI Studio workspace container.
+* **Known issues / follow-up**:
+  - 2 minor non-blocking Lint warnings in `strings.xml` (line 130 `TypographyDashes`, line 157 `PluralsCandidate`) can be tidied in a future polish pass if desired.
+  - Physical-device manual QA on `app-debug.apk` and GitHub export/CI run on `ubuntu-latest` remain pending.
+

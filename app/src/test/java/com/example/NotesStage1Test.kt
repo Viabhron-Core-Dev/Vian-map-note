@@ -147,7 +147,7 @@ class NotesStage1Test {
 
     @Test
     fun notes_01_migrationV3ToV4PreservesAllTenV3TablesAndValidatesNotesSchema() : Unit = runBlocking {
-        assertEquals(4, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(5, AppDatabaseContract.CURRENT_VERSION)
         val dbName = "test_migration_v3_v4_${System.nanoTime()}.db"
         val dbFile = context.getDatabasePath(dbName)
         dbFile.parentFile?.mkdirs()
@@ -187,7 +187,12 @@ class NotesStage1Test {
         sqliteV3.close()
 
         val migrated = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 

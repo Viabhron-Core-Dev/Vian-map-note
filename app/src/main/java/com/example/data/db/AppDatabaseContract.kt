@@ -10,9 +10,9 @@ package com.example.data.db
  */
 object AppDatabaseContract {
     const val DATABASE_NAME = "map_app_master.db"
-    const val CURRENT_VERSION = 4
+    const val CURRENT_VERSION = 5
 
-    // Active shared tables (v4):
+    // Active shared tables (v5):
     // - retained_tiles
     // - osm_pois, osm_buildings, osm_regions, osm_roads
     // - routing_graph_tiles
@@ -22,4 +22,9 @@ object AppDatabaseContract {
     // - saved_areas (Persistent offline Area Details snapshots, separate from tile caches)
     // - notes (Standalone Notes workspace notes)
     // - note_checklist_items (Normalized checklist items linked to notes via FK cascade)
+    // - habits (Recurring Habits and Finite Tasks)
+    // - habit_sub_habits (Ordered Combination sub-habits with ON DELETE RESTRICT FK)
+    // - habit_config_revisions (Append-only schedule/target/status snapshots for historical accuracy)
+    // - habit_records (Unique-keyed dated Yes/No, Measurable, and Sub-habit check-in records)
+    // - task_progress_logs (Append-only dated finite Task quota progress increments)
 }

@@ -14,7 +14,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,11 +52,22 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.data.habits.HabitMode
 import com.example.data.notes.NoteSortOrder
 import com.example.data.notes.NoteType
+import com.example.ui.habits.HabitDeleteConfirmDialog
+import com.example.ui.habits.HabitEditorDialog
 import com.example.ui.habits.HabitsAddChooserDialog
 import com.example.ui.habits.HabitsAddDialogStep
+import com.example.ui.habits.HabitsArchivedDialog
+import com.example.ui.habits.HabitsDetailScreen
+import com.example.ui.habits.HabitsReorderDialog
 import com.example.ui.habits.HabitsTabScreen
+import com.example.ui.habits.HabitsUiEvent
+import com.example.ui.habits.HabitsViewModel
+import com.example.ui.habits.MeasurableInputDialog
+import com.example.ui.habits.TaskEditorDialog
+import com.example.ui.habits.TaskProgressDialog
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -67,9 +80,11 @@ import kotlinx.coroutines.launch
 fun NotesHostScreen(
     onReturnToMap: () -> Unit,
     modifier: Modifier = Modifier,
-    notesViewModel: NotesViewModel = viewModel()
+    notesViewModel: NotesViewModel = viewModel(),
+    habitsViewModel: HabitsViewModel = viewModel()
 ) {
     val uiState by notesViewModel.uiState.collectAsStateWithLifecycle()
+    val habitsUiState by habitsViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -78,10 +93,12 @@ fun NotesHostScreen(
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
 
-    DisposableEffect(lifecycleOwner, notesViewModel) {
+    DisposableEffect(lifecycleOwner, notesViewModel, habitsViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 notesViewModel.flushPendingSaveAsync()
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                habitsViewModel.refreshDateWindow()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -112,7 +129,28 @@ fun NotesHostScreen(
         }
     }
 
+    LaunchedEffect(habitsViewModel) {
+        habitsViewModel.events.collectLatest { event ->
+            when (event) {
+                is HabitsUiEvent.ShowMessage -> {
+                    snackbarHostState.showSnackbar(event.message)
+                }
+            }
+        }
+    }
+
     val openedEditor = uiState.editor
+    val openedHabitDetail = if (uiState.activeTab == NotesBottomTab.HABITS) {
+        habitsUiState.openedDetailItem
+    } else {
+        null
+    }
+
+    LaunchedEffect(openedHabitDetail?.id) {
+        if (openedHabitDetail != null) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
 
     BackHandler {
         when {
@@ -123,9 +161,9 @@ fun NotesHostScreen(
                     else -> notesViewModel.onEditorBackPressed()
                 }
             }
+            uiState.activeTab == NotesBottomTab.HABITS && habitsViewModel.handleBackPress() -> Unit
             uiState.showBulkColorPicker -> notesViewModel.dismissBulkColorPicker()
             uiState.showAddChooser -> notesViewModel.dismissAddChooser()
-            uiState.habitsAddDialogStep != null -> notesViewModel.dismissHabitsAddDialog()
             uiState.isSelectionMode -> notesViewModel.exitSelectionMode()
             uiState.isSearchActive -> notesViewModel.toggleSearch(false)
             uiState.activeTab != NotesBottomTab.NOTES -> notesViewModel.selectBottomTab(NotesBottomTab.NOTES)
@@ -164,6 +202,46 @@ fun NotesHostScreen(
                 onBuildShareIntent = { notesViewModel.buildShareIntentForOpenedNote() }
             )
         }
+        return
+    }
+
+    if (openedHabitDetail != null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag("notes_workspace_screen")
+        ) {
+            HabitsDetailScreen(
+                item = openedHabitDetail,
+                todayIso = habitsUiState.todayIso,
+                selectedPeriod = habitsUiState.selectedStatsPeriod,
+                habitAnalytics = habitsUiState.openedHabitAnalytics,
+                taskAnalytics = habitsUiState.openedTaskAnalytics,
+                onBack = { habitsViewModel.closeDetail() },
+                onEdit = {
+                    if (openedHabitDetail.mode == HabitMode.TASK) {
+                        habitsViewModel.openEditTaskForm(openedHabitDetail.id)
+                    } else {
+                        habitsViewModel.openEditHabitForm(openedHabitDetail.id)
+                    }
+                },
+                onPause = { habitsViewModel.pauseItem(openedHabitDetail.id) },
+                onResume = { habitsViewModel.resumeItem(openedHabitDetail.id) },
+                onArchive = { habitsViewModel.archiveItem(openedHabitDetail.id) },
+                onRestore = { habitsViewModel.restoreArchivedItem(openedHabitDetail.id) },
+                onDeleteRequest = { habitsViewModel.requestDeleteConfirmation(openedHabitDetail.id) },
+                onSelectPeriod = { habitsViewModel.setStatsPeriod(it) },
+                onHabitDateAction = { dateIso -> habitsViewModel.onHabitCellClick(openedHabitDetail.id, dateIso) },
+                onSubHabitDateAction = { subId, dateIso ->
+                    habitsViewModel.onSubHabitCellClick(openedHabitDetail.id, subId, dateIso)
+                },
+                onLogTaskProgress = { habitsViewModel.openTaskProgressPrompt(openedHabitDetail.id) }
+            )
+        }
+        HabitsFunctionalOverlays(
+            habitsUiState = habitsUiState,
+            habitsViewModel = habitsViewModel
+        )
         return
     }
 
@@ -326,6 +404,39 @@ fun NotesHostScreen(
                                         modifier = Modifier.testTag("notes_menu_select_notes")
                                     )
                                 }
+                                if (uiState.activeTab == NotesBottomTab.HABITS) {
+                                    if (habitsUiState.activeItems.size > 1) {
+                                        DropdownMenuItem(
+                                            text = { Text(text = stringResource(id = R.string.habits_menu_reorder)) },
+                                            leadingIcon = {
+                                                Icon(imageVector = Icons.Outlined.SwapVert, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                overflowMenuExpanded = false
+                                                habitsViewModel.openReorderDialog()
+                                            },
+                                            modifier = Modifier.testTag("habits_menu_reorder")
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(
+                                                    id = R.string.habits_menu_archived,
+                                                    habitsUiState.archivedItems.size
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(imageVector = Icons.Outlined.Archive, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            overflowMenuExpanded = false
+                                            habitsViewModel.openArchivedDialog()
+                                        },
+                                        modifier = Modifier.testTag("habits_menu_archived")
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(text = stringResource(id = R.string.notes_return_to_map)) },
                                     leadingIcon = {
@@ -360,7 +471,7 @@ fun NotesHostScreen(
                     onSelectTab = { notesViewModel.selectBottomTab(it) },
                     onAddClick = {
                         if (uiState.activeTab == NotesBottomTab.HABITS) {
-                            notesViewModel.openHabitsAddChooser()
+                            habitsViewModel.openAddChooser()
                         } else {
                             notesViewModel.openAddChooser()
                         }
@@ -433,10 +544,21 @@ fun NotesHostScreen(
                 }
                 NotesBottomTab.HABITS -> {
                     HabitsTabScreen(
-                        items = uiState.habitGridItems,
-                        expandedCombinationIds = uiState.expandedCombinationHabitIds,
-                        onToggleCombinationExpanded = { notesViewModel.toggleCombinationHabitExpanded(it) },
-                        onRequestAdd = { notesViewModel.openHabitsAddChooser() },
+                        items = habitsUiState.gridItems,
+                        dateColumns = habitsUiState.dateColumns,
+                        expandedCombinationIds = habitsUiState.expandedCombinationIds,
+                        onToggleCombinationExpanded = { habitsViewModel.toggleCombinationExpanded(it) },
+                        onRequestAdd = { habitsViewModel.openAddChooser() },
+                        onHabitCellClick = { habitId, dateIso ->
+                            habitsViewModel.onHabitCellClick(habitId, dateIso)
+                        },
+                        onSubHabitCellClick = { habitId, subHabitId, dateIso ->
+                            habitsViewModel.onSubHabitCellClick(habitId, subHabitId, dateIso)
+                        },
+                        onItemClick = { itemId -> habitsViewModel.openDetail(itemId) },
+                        onTaskProgressClick = { taskId -> habitsViewModel.openTaskProgressPrompt(taskId) },
+                        isLoading = habitsUiState.isLoading,
+                        errorMessage = habitsUiState.errorMessage,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -459,14 +581,10 @@ fun NotesHostScreen(
         )
     }
 
-    val habitsDialogStep = uiState.habitsAddDialogStep
-    if (habitsDialogStep != null) {
-        HabitsAddChooserDialog(
-            step = habitsDialogStep,
-            onSelectNewHabit = { notesViewModel.selectHabitsAddChoice(HabitsAddDialogStep.HABIT_UNAVAILABLE) },
-            onSelectNewTask = { notesViewModel.selectHabitsAddChoice(HabitsAddDialogStep.TASK_UNAVAILABLE) },
-            onBackToChooser = { notesViewModel.selectHabitsAddChoice(HabitsAddDialogStep.CHOOSE_TYPE) },
-            onDismiss = { notesViewModel.dismissHabitsAddDialog() }
+    if (uiState.activeTab == NotesBottomTab.HABITS) {
+        HabitsFunctionalOverlays(
+            habitsUiState = habitsUiState,
+            habitsViewModel = habitsViewModel
         )
     }
 
@@ -476,6 +594,90 @@ fun NotesHostScreen(
             onSelectColor = { notesViewModel.applyBulkColor(it) },
             onDismiss = { notesViewModel.dismissBulkColorPicker() },
             testTag = "notes_bulk_color_dialog"
+        )
+    }
+}
+
+@Composable
+private fun HabitsFunctionalOverlays(
+    habitsUiState: com.example.ui.habits.HabitsWorkspaceUiState,
+    habitsViewModel: HabitsViewModel
+) {
+    if (habitsUiState.showAddChooser) {
+        HabitsAddChooserDialog(
+            step = HabitsAddDialogStep.CHOOSE_TYPE,
+            onSelectNewHabit = { habitsViewModel.openCreateHabitForm() },
+            onSelectNewTask = { habitsViewModel.openCreateTaskForm() },
+            onBackToChooser = {},
+            onDismiss = { habitsViewModel.dismissAddChooser() }
+        )
+    }
+
+    habitsUiState.habitEditor?.let { form ->
+        HabitEditorDialog(
+            state = form,
+            todayIso = habitsUiState.todayIso,
+            onUpdate = { habitsViewModel.updateHabitEditor(it) },
+            onSave = { habitsViewModel.saveHabitEditor() },
+            onDismiss = { habitsViewModel.dismissHabitEditor() }
+        )
+    }
+
+    habitsUiState.taskEditor?.let { form ->
+        TaskEditorDialog(
+            state = form,
+            todayIso = habitsUiState.todayIso,
+            onUpdate = { habitsViewModel.updateTaskEditor(it) },
+            onSave = { habitsViewModel.saveTaskEditor() },
+            onDismiss = { habitsViewModel.dismissTaskEditor() }
+        )
+    }
+
+    habitsUiState.measurablePrompt?.let { prompt ->
+        MeasurableInputDialog(
+            state = prompt,
+            onValueChange = { habitsViewModel.updateMeasurablePromptValue(it) },
+            onSave = { habitsViewModel.submitMeasurablePrompt() },
+            onClear = { habitsViewModel.clearMeasurablePromptRecord() },
+            onDismiss = { habitsViewModel.dismissMeasurablePrompt() }
+        )
+    }
+
+    habitsUiState.taskProgressPrompt?.let { prompt ->
+        TaskProgressDialog(
+            state = prompt,
+            onUpdate = { habitsViewModel.updateTaskProgressPrompt(it) },
+            onSave = { habitsViewModel.submitTaskProgressPrompt() },
+            onDismiss = { habitsViewModel.dismissTaskProgressPrompt() }
+        )
+    }
+
+    if (habitsUiState.showArchivedDialog) {
+        HabitsArchivedDialog(
+            archivedItems = habitsUiState.archivedItems,
+            onRestore = { habitsViewModel.restoreArchivedItem(it) },
+            onOpenDetail = { itemId ->
+                habitsViewModel.dismissArchivedDialog()
+                habitsViewModel.openDetail(itemId)
+            },
+            onDismiss = { habitsViewModel.dismissArchivedDialog() }
+        )
+    }
+
+    if (habitsUiState.showReorderDialog) {
+        HabitsReorderDialog(
+            items = habitsUiState.activeItems,
+            onMoveUp = { habitsViewModel.moveItemByOffset(it, -1) },
+            onMoveDown = { habitsViewModel.moveItemByOffset(it, 1) },
+            onDismiss = { habitsViewModel.dismissReorderDialog() }
+        )
+    }
+
+    habitsUiState.deleteConfirmItem?.let { item ->
+        HabitDeleteConfirmDialog(
+            itemName = item.name,
+            onConfirmDelete = { habitsViewModel.confirmDeleteItem() },
+            onDismiss = { habitsViewModel.dismissDeleteConfirmation() }
         )
     }
 }

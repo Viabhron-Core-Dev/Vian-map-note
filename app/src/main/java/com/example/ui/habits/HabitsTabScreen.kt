@@ -119,6 +119,9 @@ fun HabitsTabScreen(
     onHabitCellClick: ((habitId: String, dateIso: String) -> Unit)? = null,
     onSubHabitCellClick: ((habitId: String, subHabitId: String, dateIso: String) -> Unit)? = null,
     onItemClick: ((itemId: String) -> Unit)? = null,
+    onTaskProgressClick: ((taskId: String) -> Unit)? = null,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
     val safeDateColumns = remember(dateColumns) {
@@ -134,7 +137,7 @@ fun HabitsTabScreen(
         val gridWidth = maxOf(maxWidth, MIN_GRID_WIDTH)
         val horizontalScrollState = rememberScrollState()
 
-        if (items.isEmpty()) {
+        if (isLoading && items.isEmpty()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
@@ -146,6 +149,43 @@ fun HabitsTabScreen(
                     }
                 }
                 HorizontalDivider(thickness = 1.dp, color = GridDividerColor)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .testTag("habits_loading_state"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.habits_loading_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextDarkSecondary
+                    )
+                }
+            }
+        } else if (items.isEmpty()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(horizontalScrollState)
+                ) {
+                    Box(modifier = Modifier.width(gridWidth)) {
+                        HabitsDateHeaderRow(dateColumns = safeDateColumns)
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = GridDividerColor)
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("habits_error_banner")
+                    )
+                }
                 HabitsCompactEmptyState(
                     onAddClick = onRequestAdd,
                     modifier = Modifier
@@ -167,6 +207,17 @@ fun HabitsTabScreen(
                 ) {
                     HabitsDateHeaderRow(dateColumns = safeDateColumns)
                     HorizontalDivider(thickness = 1.dp, color = GridDividerColor)
+                    if (!errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = errorMessage,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("habits_error_banner")
+                        )
+                    }
 
                     LazyColumn(
                         modifier = Modifier
@@ -227,7 +278,8 @@ fun HabitsTabScreen(
                                     item(key = "task_${entry.id}") {
                                         TaskGridRowItem(
                                             item = entry,
-                                            onItemClick = onItemClick
+                                            onItemClick = onItemClick,
+                                            onTaskProgressClick = onTaskProgressClick
                                         )
                                         HorizontalDivider(
                                             thickness = 0.75.dp,
@@ -341,13 +393,13 @@ private fun HabitGridRowItem(
     }
 
     val infoClickModifier = when {
-        isCombination -> Modifier.clickable(
-            role = Role.Button,
-            onClick = onToggleExpand
-        )
         onItemClick != null -> Modifier.clickable(
             role = Role.Button,
             onClick = { onItemClick(item.id) }
+        )
+        isCombination -> Modifier.clickable(
+            role = Role.Button,
+            onClick = onToggleExpand
         )
         else -> Modifier
     }
@@ -609,10 +661,15 @@ private fun SubHabitGridRowItem(
 @Composable
 private fun TaskGridRowItem(
     item: HabitGridItem.TaskRow,
-    onItemClick: ((String) -> Unit)?
+    onItemClick: ((String) -> Unit)?,
+    onTaskProgressClick: ((String) -> Unit)? = null
 ) {
     val isCompleted = item.status == TaskQuotaStatus.COMPLETED
-    val accentColor = if (isCompleted) NotesTealAccent else TaskAmberAccent
+    val accentColor = when {
+        item.isPaused -> TextDarkMuted
+        isCompleted -> NotesTealAccent
+        else -> TaskAmberAccent
+    }
     val trackColor = if (isCompleted) CompletedCellTint else TaskAmberTrack
     val statusIcon = when (item.status) {
         TaskQuotaStatus.COMPLETED -> Icons.Outlined.CheckCircle
@@ -620,10 +677,18 @@ private fun TaskGridRowItem(
         TaskQuotaStatus.NOT_STARTED -> Icons.Outlined.RadioButtonUnchecked
     }
 
-    val rowClickModifier = if (onItemClick != null) {
+    val infoClickModifier = if (onItemClick != null) {
         Modifier.clickable(role = Role.Button, onClick = { onItemClick(item.id) })
     } else {
         Modifier
+    }
+
+    val quotaClickModifier = when {
+        onTaskProgressClick != null && !item.isPaused && !item.isArchived ->
+            Modifier.clickable(role = Role.Button, onClick = { onTaskProgressClick(item.id) })
+        onItemClick != null ->
+            Modifier.clickable(role = Role.Button, onClick = { onItemClick(item.id) })
+        else -> Modifier
     }
 
     Row(
@@ -631,8 +696,8 @@ private fun TaskGridRowItem(
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .heightIn(min = 56.dp)
-            .background(SurfaceWhite)
-            .then(rowClickModifier)
+            .background(if (item.isPaused) GridSubRowBg else SurfaceWhite)
+            .alpha(if (item.isPaused) 0.65f else 1f)
             .testTag("task_row_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -640,6 +705,7 @@ private fun TaskGridRowItem(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .then(infoClickModifier)
                 .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -648,7 +714,7 @@ private fun TaskGridRowItem(
                 activeColor = accentColor,
                 size = 26.dp,
                 strokeWidth = 2.75.dp,
-                centerIcon = null
+                centerIcon = if (item.isPaused) Icons.Outlined.PauseCircle else null
             )
 
             if (!item.icon.isNullOrBlank()) {
@@ -692,6 +758,7 @@ private fun TaskGridRowItem(
             modifier = Modifier
                 .width(RIGHT_GRID_WIDTH)
                 .fillMaxHeight()
+                .then(quotaClickModifier)
                 .testTag("task_quota_zone_${item.id}"),
             contentAlignment = Alignment.Center
         ) {

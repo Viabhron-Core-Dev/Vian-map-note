@@ -14,8 +14,6 @@ import com.example.data.notes.NoteType
 import com.example.data.notes.NotesRepository
 import com.example.diagnostics.DiagnosticRepository
 import com.example.diagnostics.LogSeverity
-import com.example.ui.habits.HabitGridItem
-import com.example.ui.habits.HabitsAddDialogStep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -101,10 +99,7 @@ data class NotesWorkspaceUiState(
     val showAddChooser: Boolean = false,
     val showBulkColorPicker: Boolean = false,
     val editor: NoteEditorUiState? = null,
-    val isLoading: Boolean = true,
-    val habitGridItems: List<HabitGridItem> = emptyList(),
-    val expandedCombinationHabitIds: Set<String> = emptySet(),
-    val habitsAddDialogStep: HabitsAddDialogStep? = null
+    val isLoading: Boolean = true
 )
 
 sealed class NotesUiEvent {
@@ -196,43 +191,13 @@ class NotesViewModel @JvmOverloads constructor(
     fun selectBottomTab(tab: NotesBottomTab) {
         _uiState.value = _uiState.value.copy(
             activeTab = tab,
-            showAddChooser = false,
-            habitsAddDialogStep = null
-        )
-    }
-
-    fun toggleCombinationHabitExpanded(habitId: String) {
-        val current = _uiState.value
-        val updated = if (habitId in current.expandedCombinationHabitIds) {
-            current.expandedCombinationHabitIds - habitId
-        } else {
-            current.expandedCombinationHabitIds + habitId
-        }
-        _uiState.value = current.copy(expandedCombinationHabitIds = updated)
-    }
-
-    fun openHabitsAddChooser() {
-        _uiState.value = _uiState.value.copy(
-            habitsAddDialogStep = HabitsAddDialogStep.CHOOSE_TYPE,
             showAddChooser = false
         )
-    }
-
-    fun selectHabitsAddChoice(step: HabitsAddDialogStep) {
-        _uiState.value = _uiState.value.copy(
-            habitsAddDialogStep = step,
-            showAddChooser = false
-        )
-    }
-
-    fun dismissHabitsAddDialog() {
-        _uiState.value = _uiState.value.copy(habitsAddDialogStep = null)
     }
 
     fun openAddChooser() {
         _uiState.value = _uiState.value.copy(
             showAddChooser = true,
-            habitsAddDialogStep = null,
             isSelectionMode = false,
             selectedNoteIds = emptySet(),
             showBulkColorPicker = false

@@ -1672,9 +1672,14 @@ class ExampleUnitTest {
         )
         sqliteDb.close()
 
-        // 2. Open with Room + MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4 (v1 -> v4 schema validation runs automatically)
+        // 2. Open with Room + MIGRATION_1_2..MIGRATION_4_5 (v1 -> v5 schema validation runs automatically)
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -2336,7 +2341,12 @@ class ExampleUnitTest {
         sqliteV2.close()
 
         val migratedV3 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -3174,7 +3184,12 @@ class ExampleUnitTest {
             "route_waypoints",
             "saved_areas",
             "notes",
-            "note_checklist_items"
+            "note_checklist_items",
+            "habits",
+            "habit_sub_habits",
+            "habit_config_revisions",
+            "habit_records",
+            "task_progress_logs"
         )
         assertEquals(expectedTables, tableNames)
     }

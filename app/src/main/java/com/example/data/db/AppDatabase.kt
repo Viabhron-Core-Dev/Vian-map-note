@@ -619,7 +619,12 @@ interface SavedAreaDao {
         RouteWaypointEntity::class,
         SavedAreaEntity::class,
         NoteEntity::class,
-        NoteChecklistItemEntity::class
+        NoteChecklistItemEntity::class,
+        HabitEntity::class,
+        HabitSubHabitEntity::class,
+        HabitConfigRevisionEntity::class,
+        HabitRecordEntity::class,
+        TaskProgressLogEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
     exportSchema = true
@@ -635,6 +640,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun savedRouteDao(): SavedRouteDao
     abstract fun savedAreaDao(): SavedAreaDao
     abstract fun notesDao(): NotesDao
+    abstract fun habitsDao(): HabitsDao
 
     companion object {
         @Volatile
@@ -795,6 +801,175 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habits` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `icon` TEXT,
+                        `notes` TEXT NOT NULL,
+                        `mode` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `deletedAt` INTEGER,
+                        `sortOrder` INTEGER NOT NULL,
+                        `scheduleType` TEXT NOT NULL,
+                        `weeklyTargetCount` INTEGER,
+                        `customWeekdaysMask` INTEGER NOT NULL,
+                        `specificDatesCsv` TEXT NOT NULL,
+                        `targetComparison` TEXT,
+                        `targetValue` REAL,
+                        `targetUnit` TEXT NOT NULL,
+                        `taskTotalQuota` INTEGER,
+                        `taskUnit` TEXT NOT NULL,
+                        `taskDeadlineIso` TEXT,
+                        `taskCompletedAt` INTEGER,
+                        `pausedAt` INTEGER,
+                        `archivedAt` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habits_isDeleted_status_sortOrder` ON `habits` (`isDeleted`, `status`, `sortOrder`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habits_mode_status` ON `habits` (`mode`, `status`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habit_sub_habits` (
+                        `id` TEXT NOT NULL,
+                        `parentHabitId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `scheduleType` TEXT NOT NULL,
+                        `weeklyTargetCount` INTEGER,
+                        `customWeekdaysMask` INTEGER NOT NULL,
+                        `specificDatesCsv` TEXT NOT NULL,
+                        `targetComparison` TEXT,
+                        `targetValue` REAL,
+                        `targetUnit` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`parentHabitId`) REFERENCES `habits`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_sub_habits_parentHabitId` ON `habit_sub_habits` (`parentHabitId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_sub_habits_parentHabitId_sortOrder` ON `habit_sub_habits` (`parentHabitId`, `sortOrder`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habit_config_revisions` (
+                        `id` TEXT NOT NULL,
+                        `habitId` TEXT NOT NULL,
+                        `subHabitId` TEXT,
+                        `effectiveFromDateIso` TEXT NOT NULL,
+                        `effectiveFromEpochMs` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `scheduleType` TEXT NOT NULL,
+                        `weeklyTargetCount` INTEGER,
+                        `customWeekdaysMask` INTEGER NOT NULL,
+                        `specificDatesCsv` TEXT NOT NULL,
+                        `targetComparison` TEXT,
+                        `targetValue` REAL,
+                        `targetUnit` TEXT NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`habitId`) REFERENCES `habits`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                        FOREIGN KEY(`subHabitId`) REFERENCES `habit_sub_habits`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_config_revisions_habitId` ON `habit_config_revisions` (`habitId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_config_revisions_subHabitId` ON `habit_config_revisions` (`subHabitId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_config_revisions_habitId_subHabitId_effectiveFromDateIso_effectiveFromEpochMs` ON `habit_config_revisions` (`habitId`, `subHabitId`, `effectiveFromDateIso`, `effectiveFromEpochMs`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `habit_records` (
+                        `id` TEXT NOT NULL,
+                        `recordKey` TEXT NOT NULL,
+                        `habitId` TEXT NOT NULL,
+                        `subHabitId` TEXT,
+                        `dateIso` TEXT NOT NULL,
+                        `recordKind` TEXT NOT NULL,
+                        `isCompleted` INTEGER,
+                        `numericValue` REAL,
+                        `snapshotTargetComparison` TEXT,
+                        `snapshotTargetValue` REAL,
+                        `snapshotTargetUnit` TEXT NOT NULL,
+                        `recordedAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`habitId`) REFERENCES `habits`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT,
+                        FOREIGN KEY(`subHabitId`) REFERENCES `habit_sub_habits`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_habit_records_recordKey` ON `habit_records` (`recordKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_records_habitId` ON `habit_records` (`habitId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_records_subHabitId` ON `habit_records` (`subHabitId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_records_habitId_dateIso` ON `habit_records` (`habitId`, `dateIso`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_habit_records_dateIso` ON `habit_records` (`dateIso`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `task_progress_logs` (
+                        `id` TEXT NOT NULL,
+                        `habitId` TEXT NOT NULL,
+                        `dateIso` TEXT NOT NULL,
+                        `deltaUnits` INTEGER NOT NULL,
+                        `resultingTotalUnits` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `recordedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`habitId`) REFERENCES `habits`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_task_progress_logs_habitId` ON `task_progress_logs` (`habitId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_task_progress_logs_habitId_recordedAt` ON `task_progress_logs` (`habitId`, `recordedAt`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_task_progress_logs_habitId_dateIso` ON `task_progress_logs` (`habitId`, `dateIso`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -802,7 +977,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     AppDatabaseContract.DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(false)
                     .build().also { instance = it }
             }

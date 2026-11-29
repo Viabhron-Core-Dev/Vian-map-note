@@ -5,6 +5,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 
 /**
@@ -25,13 +26,20 @@ data class HabitsDateColumn(
  */
 fun buildRecentHabitDateColumns(
     referenceMillis: Long = System.currentTimeMillis(),
-    locale: Locale = Locale.getDefault()
+    locale: Locale = Locale.getDefault(),
+    timeZone: TimeZone = TimeZone.getDefault()
 ): List<HabitsDateColumn> {
-    val isoFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    val weekdayFormatter = SimpleDateFormat("EEE", locale)
-    val dayNumFormatter = SimpleDateFormat("d", locale)
+    val isoFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        this.timeZone = timeZone
+    }
+    val weekdayFormatter = SimpleDateFormat("EEE", locale).apply {
+        this.timeZone = timeZone
+    }
+    val dayNumFormatter = SimpleDateFormat("d", locale).apply {
+        this.timeZone = timeZone
+    }
 
-    val baseCal = Calendar.getInstance().apply {
+    val baseCal = Calendar.getInstance(timeZone, locale).apply {
         timeInMillis = referenceMillis
         set(Calendar.HOUR_OF_DAY, 12)
         set(Calendar.MINUTE, 0)
@@ -220,6 +228,7 @@ sealed interface HabitGridItem {
         val targetComparison: HabitTargetComparison? = null,
         val tags: List<String> = emptyList(),
         val isPaused: Boolean = false,
+        val isArchived: Boolean = false,
         val progressFraction: Float = 0f,
         val dayCells: List<HabitDayCellState> = emptyList(),
         val subHabits: List<SubHabitGridRow> = emptyList()
@@ -233,7 +242,9 @@ sealed interface HabitGridItem {
         val totalQuota: Int,
         val unitLabel: String,
         val deadlineLabel: String? = null,
-        val status: TaskQuotaStatus
+        val status: TaskQuotaStatus,
+        val isPaused: Boolean = false,
+        val isArchived: Boolean = false
     ) : HabitGridItem {
         val progressFraction: Float
             get() = if (totalQuota <= 0) 0f else (completedUnits.toFloat() / totalQuota.toFloat()).coerceIn(0f, 1f)
@@ -257,7 +268,7 @@ sealed interface HabitGridItem {
 }
 
 /**
- * Honest UI-only Add chooser steps while Habit/Task persistence is out of scope.
+ * Chooser steps for initiating New Habit vs New Task creation.
  */
 enum class HabitsAddDialogStep {
     CHOOSE_TYPE,

@@ -280,13 +280,15 @@ class MapActivationSeamTest {
         assertTrue(fieldTypeNames.any { it.contains("MapActivationBoundary") })
 
         assertEquals("map_app_master.db", AppDatabaseContract.DATABASE_NAME)
-        assertEquals(4, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(5, AppDatabaseContract.CURRENT_VERSION)
         assertEquals(1, AppDatabase.MIGRATION_1_2.startVersion)
         assertEquals(2, AppDatabase.MIGRATION_1_2.endVersion)
         assertEquals(2, AppDatabase.MIGRATION_2_3.startVersion)
         assertEquals(3, AppDatabase.MIGRATION_2_3.endVersion)
         assertEquals(3, AppDatabase.MIGRATION_3_4.startVersion)
         assertEquals(4, AppDatabase.MIGRATION_3_4.endVersion)
+        assertEquals(4, AppDatabase.MIGRATION_4_5.startVersion)
+        assertEquals(5, AppDatabase.MIGRATION_4_5.endVersion)
     }
 
     @Test
@@ -400,7 +402,7 @@ class MapActivationSeamTest {
         assertNotNull(report)
         assertTrue(report.perSource.isNotEmpty())
         assertEquals("map_app_master.db", AppDatabaseContract.DATABASE_NAME)
-        assertEquals(4, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(5, AppDatabaseContract.CURRENT_VERSION)
     }
 
     @Test

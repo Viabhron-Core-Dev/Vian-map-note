@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import android.os.Looper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -24,19 +25,28 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
+import com.example.data.habits.HabitDraft
+import com.example.data.habits.HabitLocalCalendar
+import com.example.data.habits.HabitMeasurableConfig
+import com.example.data.habits.HabitScheduleConfig
+import com.example.data.habits.HabitScheduleType
+import com.example.data.habits.HabitsRepository
+import com.example.data.habits.TaskDraft
 import com.example.data.notes.NotesRepository
 import com.example.ui.habits.HabitDayCellState
 import com.example.ui.habits.HabitGridItem
 import com.example.ui.habits.HabitKind
 import com.example.ui.habits.HabitTargetComparison
-import com.example.ui.habits.HabitsAddDialogStep
 import com.example.ui.habits.HabitsDateColumn
 import com.example.ui.habits.HabitsTabScreen
+import com.example.ui.habits.HabitsViewModel
 import com.example.ui.habits.SubHabitGridRow
 import com.example.ui.habits.TaskQuotaStatus
 import com.example.ui.habits.buildRecentHabitDateColumns
@@ -49,6 +59,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -56,8 +67,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
@@ -73,7 +87,12 @@ class HabitsTabFoundationTest {
     private lateinit var context: Context
     private lateinit var db: AppDatabase
     private lateinit var repository: NotesRepository
+    private lateinit var habitsRepository: HabitsRepository
     private val trackedViewModels = mutableListOf<NotesViewModel>()
+
+    private val testTimeZone: TimeZone = TimeZone.getTimeZone("UTC")
+    private val fixedReferenceMillis: Long =
+        requireNotNull(HabitLocalCalendar.parseIsoToLocalNoonCalendar("2026-11-28", testTimeZone)).timeInMillis
 
     private val testDates = listOf(
         HabitsDateColumn("2026-11-28", "SAT", "28", isToday = true, isFuture = false),
@@ -90,6 +109,11 @@ class HabitsTabFoundationTest {
             .allowMainThreadQueries()
             .build()
         repository = NotesRepository(db.notesDao())
+        habitsRepository = HabitsRepository(
+            dao = db.habitsDao(),
+            clock = { fixedReferenceMillis },
+            timeZoneProvider = { testTimeZone }
+        )
         trackedViewModels.clear()
     }
 
@@ -111,18 +135,45 @@ class HabitsTabFoundationTest {
         autosaveDebounceMs = 50L
     ).also { trackedViewModels.add(it) }
 
+    private fun createHabitsViewModel(): HabitsViewModel = HabitsViewModel(
+        application = app,
+        repository = habitsRepository,
+        clock = { fixedReferenceMillis },
+        timeZoneProvider = { testTimeZone }
+    )
+
+    private fun awaitCondition(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        val mainLooperShadow = Shadows.shadowOf(Looper.getMainLooper())
+        while (System.currentTimeMillis() < deadline) {
+            mainLooperShadow.idle()
+            composeTestRule.waitForIdle()
+            if (condition()) return
+            mainLooperShadow.idleFor(25L, TimeUnit.MILLISECONDS)
+            Thread.sleep(15L)
+        }
+        mainLooperShadow.idle()
+        composeTestRule.waitForIdle()
+        assertTrue("Condition was not satisfied within ${timeoutMs}ms", condition())
+    }
+
     @Test
     fun habits_01_liveEmptyStateRendersUnifiedGridHeaderWithoutOldSwitcherOrFakeSamples() {
         val vm = createViewModel()
+        val habitsVm = createHabitsViewModel()
         composeTestRule.setContent {
             MyApplicationTheme {
-                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+                NotesHostScreen(
+                    onReturnToMap = {},
+                    notesViewModel = vm,
+                    habitsViewModel = habitsVm
+                )
             }
         }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("notes_bottom_nav_habits").performClick()
-        composeTestRule.waitForIdle()
+        awaitCondition { !habitsVm.uiState.value.isLoading }
 
         composeTestRule.onNodeWithTag("habits_tab_root").assertIsDisplayed()
         composeTestRule.onNodeWithTag("habits_date_header_row").assertIsDisplayed()
@@ -145,7 +196,7 @@ class HabitsTabFoundationTest {
         assertEquals(0, composeTestRule.onAllNodesWithTag("habits_planned_capabilities_card").fetchSemanticsNodes().size)
 
         // No sample items were injected into real user state
-        assertTrue(vm.uiState.value.habitGridItems.isEmpty())
+        assertTrue(habitsVm.uiState.value.gridItems.isEmpty())
         assertTrue(vm.uiState.value.allActiveNotes.isEmpty())
     }
 
@@ -596,55 +647,64 @@ class HabitsTabFoundationTest {
     }
 
     @Test
-    fun habits_07_addChooserOffersNewHabitAndNewTaskHonestlyWithoutCreatingFakeRecords() {
+    fun habits_07_addChooserOpensRealHabitAndTaskFormsAndPersistsCreatedItems() {
         val vm = createViewModel()
+        val habitsVm = createHabitsViewModel()
         composeTestRule.setContent {
             MyApplicationTheme {
-                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+                NotesHostScreen(
+                    onReturnToMap = {},
+                    notesViewModel = vm,
+                    habitsViewModel = habitsVm
+                )
             }
         }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("notes_bottom_nav_habits").performClick()
-        composeTestRule.waitForIdle()
+        awaitCondition { !habitsVm.uiState.value.isLoading }
 
         // 1. Empty-state Add button opens chooser with New Habit & New Task
         composeTestRule.onNodeWithTag("habits_empty_add_button").performClick()
         composeTestRule.waitForIdle()
-        assertEquals(HabitsAddDialogStep.CHOOSE_TYPE, vm.uiState.value.habitsAddDialogStep)
+        assertTrue(habitsVm.uiState.value.showAddChooser)
         composeTestRule.onNodeWithTag("habits_add_chooser_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("habits_choose_new_habit").assertIsDisplayed()
         composeTestRule.onNodeWithTag("habits_choose_new_task").assertIsDisplayed()
 
-        // 2. Selecting New Habit shows honest unavailable notice & creates NO fake record
+        // 2. Selecting New Habit opens real HabitEditorDialog and saves persistently
         composeTestRule.onNodeWithTag("habits_choose_new_habit").performClick()
         composeTestRule.waitForIdle()
-        assertEquals(HabitsAddDialogStep.HABIT_UNAVAILABLE, vm.uiState.value.habitsAddDialogStep)
-        composeTestRule.onNodeWithText("New Habit — Not Enabled Yet").assertIsDisplayed()
-        assertTrue(vm.uiState.value.habitGridItems.isEmpty())
-
-        // 3. Back returns to chooser -> Selecting New Task shows honest notice & creates NO fake record
-        composeTestRule.onNodeWithTag("habits_add_back_button").performClick()
+        composeTestRule.onNodeWithTag("habit_editor_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habit_form_name_input").performTextInput("Evening Stretch")
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("habits_choose_new_task").performClick()
-        composeTestRule.waitForIdle()
-        assertEquals(HabitsAddDialogStep.TASK_UNAVAILABLE, vm.uiState.value.habitsAddDialogStep)
-        composeTestRule.onNodeWithText("New Task — Not Enabled Yet").assertIsDisplayed()
-        assertTrue(vm.uiState.value.habitGridItems.isEmpty())
+        composeTestRule.onNodeWithTag("habit_form_save_button").performClick()
+        awaitCondition {
+            habitsVm.uiState.value.habitEditor == null && habitsVm.uiState.value.gridItems.size == 1
+        }
+        composeTestRule.onNodeWithText("Evening Stretch").assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("habits_add_dismiss_button").performClick()
-        composeTestRule.waitForIdle()
-        assertNull(vm.uiState.value.habitsAddDialogStep)
-
-        // 4. Central + FAB while on Habits opens Habits chooser (not New Note)
+        // 3. Central + FAB while on Habits opens Habits chooser -> New Task opens TaskEditorDialog
         composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("habits_add_chooser_dialog").assertIsDisplayed()
         assertEquals(0, composeTestRule.onAllNodesWithTag("notes_add_chooser_dialog").fetchSemanticsNodes().size)
-        composeTestRule.onNodeWithTag("habits_add_dismiss_button").performClick()
-        composeTestRule.waitForIdle()
 
-        // 5. Switching to Notes restores standard NoteAddChooserDialog on central +
+        composeTestRule.onNodeWithTag("habits_choose_new_task").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("task_editor_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("task_form_name_input").performTextInput("Read Kotlin Book")
+        composeTestRule.onNodeWithTag("task_form_quota_input").performTextClearance()
+        composeTestRule.onNodeWithTag("task_form_quota_input").performTextInput("12")
+        composeTestRule.onNodeWithTag("task_form_unit_input").performTextInput("chapters")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("task_form_save_button").performClick()
+        awaitCondition {
+            habitsVm.uiState.value.taskEditor == null && habitsVm.uiState.value.gridItems.size == 2
+        }
+        composeTestRule.onNodeWithText("Read Kotlin Book").assertIsDisplayed()
+
+        // 4. Switching to Notes restores standard NoteAddChooserDialog on central +
         composeTestRule.onNodeWithTag("notes_bottom_nav_notes").performClick()
         composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
         composeTestRule.waitForIdle()
@@ -735,9 +795,14 @@ class HabitsTabFoundationTest {
     @Test
     fun habits_09_navigationAcrossNotesHabitsExpenseAndCalendarRemainsIntact() {
         val vm = createViewModel()
+        val habitsVm = createHabitsViewModel()
         composeTestRule.setContent {
             MyApplicationTheme {
-                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+                NotesHostScreen(
+                    onReturnToMap = {},
+                    notesViewModel = vm,
+                    habitsViewModel = habitsVm
+                )
             }
         }
         composeTestRule.waitForIdle()
@@ -757,5 +822,122 @@ class HabitsTabFoundationTest {
         composeTestRule.onNodeWithTag("notes_bottom_nav_notes").performClick()
         assertEquals(NotesBottomTab.NOTES, vm.uiState.value.activeTab)
         composeTestRule.onNodeWithTag("notes_empty_state").assertIsDisplayed()
+    }
+
+    @Test
+    fun habits_10_gridCheckInMeasurableDialogTaskProgressAndDetailViewsWorkEndToEnd() {
+        val yesNoId: String
+        val measurableId: String
+        val taskId: String
+        runBlocking {
+            yesNoId = habitsRepository.createHabit(
+                HabitDraft(
+                    name = "Meditate",
+                    kind = HabitKind.YES_NO,
+                    schedule = HabitScheduleConfig(HabitScheduleType.DAILY)
+                )
+            ).getOrThrow().id
+            measurableId = habitsRepository.createHabit(
+                HabitDraft(
+                    name = "Coffee Cap",
+                    kind = HabitKind.MEASURABLE,
+                    schedule = HabitScheduleConfig(HabitScheduleType.DAILY),
+                    measurable = HabitMeasurableConfig(
+                        comparison = HabitTargetComparison.AT_MOST,
+                        targetValue = 2.0,
+                        unit = "cups"
+                    )
+                )
+            ).getOrThrow().id
+            taskId = habitsRepository.createTask(
+                TaskDraft(
+                    name = "Finish Exercises",
+                    totalQuota = 10,
+                    unit = "sets"
+                )
+            ).getOrThrow().id
+        }
+
+        val vm = createViewModel()
+        val habitsVm = createHabitsViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                Box(modifier = Modifier.width(400.dp).height(640.dp)) {
+                    NotesHostScreen(
+                        onReturnToMap = {},
+                        notesViewModel = vm,
+                        habitsViewModel = habitsVm
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("notes_bottom_nav_habits").performClick()
+        awaitCondition { habitsVm.uiState.value.gridItems.size == 3 }
+
+        // 1. Toggle Yes/No habit today cell -> Completed
+        composeTestRule.onNodeWithTag("habit_cell_${yesNoId}_0").performClick()
+        awaitCondition {
+            val row = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>()
+                .firstOrNull { it.id == yesNoId }
+            row?.dayCells?.firstOrNull() == HabitDayCellState.CompletedCheck
+        }
+        composeTestRule.onNodeWithTag("habit_cell_${yesNoId}_0")
+            .assertContentDescriptionContains("Completed", substring = true)
+
+        // 2. Tap Measurable cell -> opens MeasurableInputDialog -> save 1 cup -> target met (At most)
+        composeTestRule.onNodeWithTag("habit_cell_${measurableId}_0").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("measurable_input_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("measurable_value_input").performTextInput("1")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("measurable_save_button").performClick()
+        awaitCondition {
+            habitsVm.uiState.value.measurablePrompt == null &&
+                habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>()
+                    .firstOrNull { it.id == measurableId }
+                    ?.dayCells?.firstOrNull() is HabitDayCellState.MeasurableValue
+        }
+        composeTestRule.onNodeWithTag("habit_cell_${measurableId}_0")
+            .assertContentDescriptionContains("target met (At most)", substring = true)
+
+        // 3. Tap Task quota zone -> opens TaskProgressDialog -> tap +2 -> save -> updates to 2/10
+        composeTestRule.onNodeWithTag("task_quota_zone_$taskId").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("task_progress_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("task_progress_quick_2").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("task_progress_save_button").performClick()
+        awaitCondition {
+            habitsVm.uiState.value.taskProgressPrompt == null &&
+                habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.TaskRow>()
+                    .firstOrNull { it.id == taskId }?.completedUnits == 2
+        }
+
+        // 4. Open Habit Detail -> verifies stats KPIs & native charts, then Back to grid
+        composeTestRule.onNodeWithText("Meditate").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habits_detail_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habit_stat_current_streak").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habit_stat_completion_rate").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habit_detail_list")
+            .performScrollToNode(hasTestTag("habit_daily_trend_chart"))
+        composeTestRule.onNodeWithTag("habit_daily_trend_chart").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habits_detail_back_button").performClick()
+        composeTestRule.waitForIdle()
+        assertNull(habitsVm.uiState.value.openedDetailItemId)
+
+        // 5. Open Task Detail -> verifies remaining quota & cumulative progress chart, NO habit streaks
+        composeTestRule.onNodeWithText("Finish Exercises").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(taskId, habitsVm.uiState.value.openedDetailItemId)
+        composeTestRule.onNodeWithTag("habits_detail_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("task_detail_quota_text").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("task_stat_remaining").assertIsDisplayed()
+        assertEquals(0, composeTestRule.onAllNodesWithTag("habit_stat_current_streak").fetchSemanticsNodes().size)
+        assertNotNull(habitsVm.uiState.value.openedTaskAnalytics)
+        composeTestRule.onNodeWithTag("task_detail_list")
+            .performScrollToNode(hasTestTag("task_progress_chart"))
+        composeTestRule.onNodeWithTag("task_progress_chart").assertIsDisplayed()
     }
 }
