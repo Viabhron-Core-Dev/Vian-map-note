@@ -1672,13 +1672,14 @@ class ExampleUnitTest {
         )
         sqliteDb.close()
 
-        // 2. Open with Room + MIGRATION_1_2..MIGRATION_4_5 (v1 -> v5 schema validation runs automatically)
+        // 2. Open with Room + MIGRATION_1_2..MIGRATION_5_6 (v1 -> v6 schema validation runs automatically)
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(
                 AppDatabase.MIGRATION_1_2,
                 AppDatabase.MIGRATION_2_3,
                 AppDatabase.MIGRATION_3_4,
-                AppDatabase.MIGRATION_4_5
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -2345,7 +2346,8 @@ class ExampleUnitTest {
                 AppDatabase.MIGRATION_1_2,
                 AppDatabase.MIGRATION_2_3,
                 AppDatabase.MIGRATION_3_4,
-                AppDatabase.MIGRATION_4_5
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -3192,5 +3194,30 @@ class ExampleUnitTest {
             "task_progress_logs"
         )
         assertEquals(expectedTables, tableNames)
+
+        // Verify authentic historical schema exports (v4, v5) remain intact and v6 habit_records contains note column
+        for (historicalVersion in listOf(4, 5)) {
+            val histPath = "schemas/com.example.data.db.AppDatabase/$historicalVersion.json"
+            val histFile = File(histPath).takeIf { it.exists() } ?: File("app/$histPath")
+            assertTrue("Historical Room schema v$historicalVersion must remain intact", histFile.exists())
+            assertEquals(historicalVersion, org.json.JSONObject(histFile.readText()).getJSONObject("database").getInt("version"))
+        }
+
+        var habitRecordsNoteField: org.json.JSONObject? = null
+        for (i in 0 until entities.length()) {
+            val entity = entities.getJSONObject(i)
+            if (entity.getString("tableName") == "habit_records") {
+                val fields = entity.getJSONArray("fields")
+                for (j in 0 until fields.length()) {
+                    val f = fields.getJSONObject(j)
+                    if (f.getString("columnName") == "note") {
+                        habitRecordsNoteField = f
+                    }
+                }
+            }
+        }
+        assertNotNull("Room v6 habit_records entity must export the non-null note column", habitRecordsNoteField)
+        assertTrue(habitRecordsNoteField!!.getBoolean("notNull"))
+        assertEquals("''", habitRecordsNoteField.optString("defaultValue"))
     }
 }

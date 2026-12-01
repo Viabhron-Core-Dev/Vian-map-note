@@ -35,7 +35,8 @@ data class EvaluatedHabitDay(
     val measurableOnDate: HabitMeasurableConfig?,
     val recordedValue: Double? = null,
     val recordedUnit: String = "",
-    val combinationPercent: Int? = null
+    val combinationPercent: Int? = null,
+    val dailyNote: String = ""
 )
 
 enum class HabitStreakUnit(val singular: String, val plural: String) {
@@ -221,6 +222,12 @@ object HabitsAnalyticsEngine {
         val isFuture = dateIso > todayIso
         val isToday = dateIso == todayIso
         val record = recordsByDate[dateIso]
+        val dailyNote = record?.note.orEmpty()
+        val hasLogValue = when (kind) {
+            HabitKind.YES_NO -> record?.isCompleted != null
+            HabitKind.MEASURABLE -> record?.numericValue != null
+            HabitKind.COMBINATION -> false
+        }
 
         val config = resolveEffectiveConfig(
             revisions = revisions,
@@ -255,7 +262,8 @@ object HabitsAnalyticsEngine {
                 isEligibleForDailyRate = false,
                 statusOnDate = fallbackStatus,
                 scheduleOnDate = fallbackSchedule,
-                measurableOnDate = fallbackMeasurable
+                measurableOnDate = fallbackMeasurable,
+                dailyNote = dailyNote
             )
         }
 
@@ -269,7 +277,8 @@ object HabitsAnalyticsEngine {
                 config = config,
                 kind = kind,
                 measurableOnDate = measurableOnDate,
-                record = record
+                record = record,
+                hasLogValue = hasLogValue
             )
         }
 
@@ -280,7 +289,8 @@ object HabitsAnalyticsEngine {
                 config = config,
                 kind = kind,
                 measurableOnDate = measurableOnDate,
-                record = record
+                record = record,
+                hasLogValue = hasLogValue
             )
         }
 
@@ -289,7 +299,7 @@ object HabitsAnalyticsEngine {
 
         if (!scheduled) {
             // If a user logged on an unscheduled day, preserve and show it without marking unlogged days missed
-            if (record != null) {
+            if (record != null && hasLogValue) {
                 return evaluateLoggedRecord(
                     kind = kind,
                     dateIso = dateIso,
@@ -307,11 +317,12 @@ object HabitsAnalyticsEngine {
                 isEligibleForDailyRate = false,
                 statusOnDate = config.status,
                 scheduleOnDate = config.schedule,
-                measurableOnDate = measurableOnDate
+                measurableOnDate = measurableOnDate,
+                dailyNote = dailyNote
             )
         }
 
-        if (record != null) {
+        if (record != null && hasLogValue) {
             return evaluateLoggedRecord(
                 kind = kind,
                 dateIso = dateIso,
@@ -322,7 +333,7 @@ object HabitsAnalyticsEngine {
             )
         }
 
-        // No record exists on an active scheduled day
+        // No completion/numeric value exists on an active scheduled day (note-only records stay uncompleted)
         return when {
             isToday -> EvaluatedHabitDay(
                 dateIso = dateIso,
@@ -332,7 +343,8 @@ object HabitsAnalyticsEngine {
                 isEligibleForDailyRate = false, // Today without a record yet is not failed
                 statusOnDate = config.status,
                 scheduleOnDate = config.schedule,
-                measurableOnDate = measurableOnDate
+                measurableOnDate = measurableOnDate,
+                dailyNote = dailyNote
             )
             isWeekly -> EvaluatedHabitDay(
                 dateIso = dateIso,
@@ -342,7 +354,8 @@ object HabitsAnalyticsEngine {
                 isEligibleForDailyRate = false, // Weekly targets are evaluated by week, never daily miss
                 statusOnDate = config.status,
                 scheduleOnDate = config.schedule,
-                measurableOnDate = measurableOnDate
+                measurableOnDate = measurableOnDate,
+                dailyNote = dailyNote
             )
             else -> EvaluatedHabitDay(
                 dateIso = dateIso,
@@ -352,7 +365,8 @@ object HabitsAnalyticsEngine {
                 isEligibleForDailyRate = true,
                 statusOnDate = config.status,
                 scheduleOnDate = config.schedule,
-                measurableOnDate = measurableOnDate
+                measurableOnDate = measurableOnDate,
+                dailyNote = dailyNote
             )
         }
     }
@@ -377,9 +391,10 @@ object HabitsAnalyticsEngine {
         config: HabitConfigSnapshot,
         kind: HabitKind,
         measurableOnDate: HabitMeasurableConfig?,
-        record: HabitRecordModel?
+        record: HabitRecordModel?,
+        hasLogValue: Boolean
     ): EvaluatedHabitDay {
-        if (record != null) {
+        if (record != null && hasLogValue) {
             val logged = evaluateLoggedRecord(
                 kind = kind,
                 dateIso = dateIso,
@@ -398,7 +413,8 @@ object HabitsAnalyticsEngine {
             isEligibleForDailyRate = false,
             statusOnDate = config.status,
             scheduleOnDate = config.schedule,
-            measurableOnDate = measurableOnDate
+            measurableOnDate = measurableOnDate,
+            dailyNote = record?.note.orEmpty()
         )
     }
 
@@ -422,7 +438,8 @@ object HabitsAnalyticsEngine {
                         isEligibleForDailyRate = eligibleForDailyRate,
                         statusOnDate = config.status,
                         scheduleOnDate = config.schedule,
-                        measurableOnDate = null
+                        measurableOnDate = null,
+                        dailyNote = record.note
                     )
                 } else {
                     EvaluatedHabitDay(
@@ -441,7 +458,8 @@ object HabitsAnalyticsEngine {
                         isEligibleForDailyRate = eligibleForDailyRate,
                         statusOnDate = config.status,
                         scheduleOnDate = config.schedule,
-                        measurableOnDate = null
+                        measurableOnDate = null,
+                        dailyNote = record.note
                     )
                 }
             }
@@ -470,7 +488,8 @@ object HabitsAnalyticsEngine {
                         scheduleOnDate = config.schedule,
                         measurableOnDate = measurableOnDate,
                         recordedValue = value,
-                        recordedUnit = measurableOnDate?.unit ?: record.snapshotTargetUnit
+                        recordedUnit = measurableOnDate?.unit ?: record.snapshotTargetUnit,
+                        dailyNote = record.note
                     )
                 } else {
                     EvaluatedHabitDay(
@@ -481,7 +500,8 @@ object HabitsAnalyticsEngine {
                         isEligibleForDailyRate = eligibleForDailyRate,
                         statusOnDate = config.status,
                         scheduleOnDate = config.schedule,
-                        measurableOnDate = measurableOnDate
+                        measurableOnDate = measurableOnDate,
+                        dailyNote = record.note
                     )
                 }
             }
@@ -494,7 +514,8 @@ object HabitsAnalyticsEngine {
                 isEligibleForDailyRate = false,
                 statusOnDate = config.status,
                 scheduleOnDate = config.schedule,
-                measurableOnDate = null
+                measurableOnDate = null,
+                dailyNote = record.note
             )
         }
     }
@@ -753,6 +774,10 @@ object HabitsAnalyticsEngine {
                 isCompleted = status == TaskQuotaStatus.COMPLETED,
                 timeZone = timeZone
             )
+            val unitsByDate = item.taskLogs
+                .groupBy { it.dateIso }
+                .mapValues { (_, logs) -> logs.sumOf { it.deltaUnits } }
+            val dailyUnits = dateColumns.map { col -> unitsByDate[col.dateIso] ?: 0 }
             return HabitGridItem.TaskRow(
                 id = item.id,
                 name = item.name,
@@ -763,7 +788,8 @@ object HabitsAnalyticsEngine {
                 deadlineLabel = deadlineLabel,
                 status = status,
                 isPaused = item.status == HabitStatus.PAUSED,
-                isArchived = item.status == HabitStatus.ARCHIVED
+                isArchived = item.status == HabitStatus.ARCHIVED,
+                dailyUnits = dailyUnits
             )
         }
 
@@ -812,7 +838,8 @@ object HabitsAnalyticsEngine {
                             isEligibleForDailyRate = false,
                             statusOnDate = item.status,
                             scheduleOnDate = sub.schedule,
-                            measurableOnDate = sub.measurable
+                            measurableOnDate = sub.measurable,
+                            dailyNote = recordsBySub[sub.id]?.get(col.dateIso)?.note.orEmpty()
                         )
                     } else {
                         evaluateSingleLeafDay(
@@ -853,7 +880,8 @@ object HabitsAnalyticsEngine {
                     }?.formatCompactSummary(),
                     isPaused = sub.status == HabitStatus.PAUSED,
                     progressFraction = subProgress,
-                    dayCells = subEvals.map { it.cellState }
+                    dayCells = subEvals.map { it.cellState },
+                    dayHasNotes = subEvals.map { it.dailyNote.isNotBlank() }
                 )
             }
         } else {
@@ -882,6 +910,7 @@ object HabitsAnalyticsEngine {
             isArchived = item.status == HabitStatus.ARCHIVED,
             progressFraction = ringProgress,
             dayCells = evaluatedColumns.map { it.cellState },
+            dayHasNotes = evaluatedColumns.map { it.dailyNote.isNotBlank() },
             subHabits = subRows
         )
     }

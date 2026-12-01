@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
@@ -38,6 +40,7 @@ import com.example.data.habits.HabitMeasurableConfig
 import com.example.data.habits.HabitScheduleConfig
 import com.example.data.habits.HabitScheduleType
 import com.example.data.habits.HabitsRepository
+import com.example.data.habits.SubHabitDraft
 import com.example.data.habits.TaskDraft
 import com.example.data.notes.NotesRepository
 import com.example.ui.habits.HabitDayCellState
@@ -590,7 +593,8 @@ class HabitsTabFoundationTest {
                 totalQuota = 12,
                 unitLabel = "chapters",
                 deadlineLabel = "Due in 9 days",
-                status = TaskQuotaStatus.IN_PROGRESS
+                status = TaskQuotaStatus.IN_PROGRESS,
+                dailyUnits = listOf(2, 0, 3, 2)
             ),
             HabitGridItem.TaskRow(
                 id = "t_lessons",
@@ -599,7 +603,8 @@ class HabitsTabFoundationTest {
                 totalQuota = 5,
                 unitLabel = "lessons",
                 deadlineLabel = "Due Dec 15",
-                status = TaskQuotaStatus.NOT_STARTED
+                status = TaskQuotaStatus.NOT_STARTED,
+                dailyUnits = listOf(0, 0, 0, 0)
             ),
             HabitGridItem.TaskRow(
                 id = "t_exercises",
@@ -608,7 +613,8 @@ class HabitsTabFoundationTest {
                 totalQuota = 20,
                 unitLabel = "exercises",
                 deadlineLabel = "Quota reached",
-                status = TaskQuotaStatus.COMPLETED
+                status = TaskQuotaStatus.COMPLETED,
+                dailyUnits = listOf(4, 6, 5, 5)
             )
         )
 
@@ -631,15 +637,33 @@ class HabitsTabFoundationTest {
         composeTestRule.onNodeWithText("0 / 5 lessons · Due Dec 15").assertIsDisplayed()
         composeTestRule.onNodeWithText("Not started").assertIsDisplayed()
 
+        composeTestRule.onNodeWithTag("habits_grid_list")
+            .performScrollToNode(hasTestTag("task_card_t_exercises"))
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("20 / 20 exercises · Quota reached").assertIsDisplayed()
         composeTestRule.onNodeWithText("Completed").assertIsDisplayed()
 
-        // Task right quota zone aligns with the 4 date columns' outer boundaries
-        val firstHeader = composeTestRule.onNodeWithTag("habits_date_header_0").getUnclippedBoundsInRoot()
-        val lastHeader = composeTestRule.onNodeWithTag("habits_date_header_3").getUnclippedBoundsInRoot()
-        val taskQuotaZone = composeTestRule.onNodeWithTag("task_quota_zone_t_chapters").getUnclippedBoundsInRoot()
-        assertTrue(abs((firstHeader.left - taskQuotaZone.left).value) <= 1f)
-        assertTrue(abs((lastHeader.right - taskQuotaZone.right).value) <= 1f)
+        composeTestRule.onNodeWithTag("habits_grid_list")
+            .performScrollToNode(hasTestTag("task_card_t_chapters"))
+        composeTestRule.waitForIdle()
+
+        // Task renders 4 date cells aligned pixel-for-pixel with the 4 date header columns
+        for (i in 0 until 4) {
+            val headerBounds = composeTestRule.onNodeWithTag("habits_date_header_$i").getUnclippedBoundsInRoot()
+            val taskCellBounds = composeTestRule.onNodeWithTag("task_cell_t_chapters_$i").getUnclippedBoundsInRoot()
+            assertTrue(
+                "Task column $i left misaligned: header=${headerBounds.left}, cell=${taskCellBounds.left}",
+                abs((headerBounds.left - taskCellBounds.left).value) <= 1f
+            )
+            assertTrue(
+                "Task column $i right misaligned: header=${headerBounds.right}, cell=${taskCellBounds.right}",
+                abs((headerBounds.right - taskCellBounds.right).value) <= 1f
+            )
+        }
+        composeTestRule.onNodeWithTag("task_cell_t_chapters_0")
+            .assertContentDescriptionContains("+2 logged", substring = true)
+        composeTestRule.onNodeWithTag("task_cell_t_chapters_1")
+            .assertContentDescriptionContains("no progress logged", substring = true)
 
         // Tasks do NOT render recurring daily habit cells or missed-day crosses
         assertEquals(0, composeTestRule.onAllNodesWithTag("habit_cell_t_chapters_0").fetchSemanticsNodes().size)
@@ -885,37 +909,58 @@ class HabitsTabFoundationTest {
         composeTestRule.onNodeWithTag("habit_cell_${yesNoId}_0")
             .assertContentDescriptionContains("Completed", substring = true)
 
-        // 2. Tap Measurable cell -> opens MeasurableInputDialog -> save 1 cup -> target met (At most)
+        // 2. Tap Measurable cell -> atomic +1 (1 cup, target met); long-press -> opens MeasurableInputDialog -> set 3 (not met)
         composeTestRule.onNodeWithTag("habit_cell_${measurableId}_0").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("measurable_input_dialog").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("measurable_value_input").performTextInput("1")
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("measurable_save_button").performClick()
         awaitCondition {
-            habitsVm.uiState.value.measurablePrompt == null &&
-                habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>()
-                    .firstOrNull { it.id == measurableId }
-                    ?.dayCells?.firstOrNull() is HabitDayCellState.MeasurableValue
+            val cell = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>()
+                .firstOrNull { it.id == measurableId }
+                ?.dayCells?.firstOrNull() as? HabitDayCellState.MeasurableValue
+            cell?.value == 1.0 && cell.meetsTarget
         }
         composeTestRule.onNodeWithTag("habit_cell_${measurableId}_0")
             .assertContentDescriptionContains("target met (At most)", substring = true)
 
-        // 3. Tap Task quota zone -> opens TaskProgressDialog -> tap +2 -> save -> updates to 2/10
-        composeTestRule.onNodeWithTag("task_quota_zone_$taskId").performClick()
+        composeTestRule.onNodeWithTag("habit_cell_${measurableId}_0").performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("measurable_input_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("measurable_value_input").performTextClearance()
+        composeTestRule.onNodeWithTag("measurable_value_input").performTextInput("3")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("measurable_save_button").performClick()
+        awaitCondition {
+            val cell = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>()
+                .firstOrNull { it.id == measurableId }
+                ?.dayCells?.firstOrNull() as? HabitDayCellState.MeasurableValue
+            habitsVm.uiState.value.measurablePrompt == null && cell?.value == 3.0 && !cell.meetsTarget
+        }
+        composeTestRule.onNodeWithTag("habit_cell_${measurableId}_0")
+            .assertContentDescriptionContains("target not met (At most)", substring = true)
+
+        // 3. Tap Task today cell -> +1; long-press yesterday cell -> TaskProgressDialog scoped to 2026-11-27 -> +2 -> total 3/10
+        composeTestRule.onNodeWithTag("task_cell_${taskId}_0").performClick()
+        awaitCondition {
+            val row = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.TaskRow>()
+                .firstOrNull { it.id == taskId }
+            row?.completedUnits == 1 && row.dailyUnits == listOf(1, 0, 0, 0)
+        }
+        composeTestRule.onNodeWithTag("task_cell_${taskId}_1").performTouchInput { longClick() }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("task_progress_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("task_progress_date_label").assertIsDisplayed()
+        assertEquals("2026-11-27", habitsVm.uiState.value.taskProgressPrompt?.dateIso)
         composeTestRule.onNodeWithTag("task_progress_quick_2").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("task_progress_save_button").performClick()
         awaitCondition {
+            val row = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.TaskRow>()
+                .firstOrNull { it.id == taskId }
             habitsVm.uiState.value.taskProgressPrompt == null &&
-                habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.TaskRow>()
-                    .firstOrNull { it.id == taskId }?.completedUnits == 2
+                row?.completedUnits == 3 &&
+                row.dailyUnits == listOf(1, 2, 0, 0)
         }
 
         // 4. Open Habit Detail -> verifies stats KPIs & native charts, then Back to grid
-        composeTestRule.onNodeWithText("Meditate").performClick()
+        composeTestRule.onNodeWithTag("habit_info_$yesNoId").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("habits_detail_screen").assertIsDisplayed()
         composeTestRule.onNodeWithTag("habit_stat_current_streak").assertIsDisplayed()
@@ -928,7 +973,7 @@ class HabitsTabFoundationTest {
         assertNull(habitsVm.uiState.value.openedDetailItemId)
 
         // 5. Open Task Detail -> verifies remaining quota & cumulative progress chart, NO habit streaks
-        composeTestRule.onNodeWithText("Finish Exercises").performClick()
+        composeTestRule.onNodeWithTag("task_info_$taskId").performClick()
         composeTestRule.waitForIdle()
         assertEquals(taskId, habitsVm.uiState.value.openedDetailItemId)
         composeTestRule.onNodeWithTag("habits_detail_screen").assertIsDisplayed()
@@ -939,5 +984,264 @@ class HabitsTabFoundationTest {
         composeTestRule.onNodeWithTag("task_detail_list")
             .performScrollToNode(hasTestTag("task_progress_chart"))
         composeTestRule.onNodeWithTag("task_progress_chart").assertIsDisplayed()
+    }
+
+    @Test
+    fun habits_11_yesNoLongPressDailyNoteDialogDoesNotToggleCompletionAndShowsInDetail() {
+        val habitId: String
+        runBlocking {
+            habitId = habitsRepository.createHabit(
+                HabitDraft(
+                    name = "Morning Stretch",
+                    kind = HabitKind.YES_NO,
+                    schedule = HabitScheduleConfig(HabitScheduleType.DAILY)
+                )
+            ).getOrThrow().id
+        }
+
+        val vm = createViewModel()
+        val habitsVm = createHabitsViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                Box(modifier = Modifier.width(400.dp).height(640.dp)) {
+                    NotesHostScreen(
+                        onReturnToMap = {},
+                        notesViewModel = vm,
+                        habitsViewModel = habitsVm
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("notes_bottom_nav_habits").performClick()
+        awaitCondition { habitsVm.uiState.value.gridItems.size == 1 }
+
+        // Long-press Yes/No today cell -> opens Daily Note Dialog without completing habit
+        composeTestRule.onNodeWithTag("habit_cell_${habitId}_0").performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habit_daily_note_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("daily_note_date_label").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("daily_note_input").performTextInput("Tight hamstrings today")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("daily_note_save_button").performClick()
+
+        awaitCondition {
+            val row = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>()
+                .firstOrNull { it.id == habitId }
+            habitsVm.uiState.value.dailyNotePrompt == null &&
+                row?.dayHasNotes?.firstOrNull() == true
+        }
+
+        // Habit remains uncompleted (PendingToday), displays subtle note dot and Has note semantics
+        val rowAfterNote = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>().single()
+        assertEquals(HabitDayCellState.PendingToday, rowAfterNote.dayCells.first())
+        composeTestRule.onNodeWithTag("habit_cell_${habitId}_0_note_dot", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habit_cell_${habitId}_0")
+            .assertContentDescriptionContains("Has note", substring = true)
+
+        // Open Habit Detail -> saved daily note appears in history row
+        composeTestRule.onNodeWithTag("habit_info_$habitId").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habit_detail_list")
+            .performScrollToNode(hasTestTag("habit_history_row_2026-11-28"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habit_history_note_2026-11-28", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tight hamstrings today", useUnmergedTree = true).assertIsDisplayed()
+
+        // Return to grid, complete via short tap, then verify daily note persists
+        composeTestRule.onNodeWithTag("habits_detail_back_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habit_cell_${habitId}_0").performClick()
+        awaitCondition {
+            val row = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>().single()
+            row.dayCells.first() == HabitDayCellState.CompletedCheck && row.dayHasNotes.first()
+        }
+
+        // Long-press again -> Clear note -> habit stays Completed!
+        composeTestRule.onNodeWithTag("habit_cell_${habitId}_0").performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("daily_note_clear_button").performClick()
+        awaitCondition {
+            val row = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>().single()
+            habitsVm.uiState.value.dailyNotePrompt == null && !row.dayHasNotes.first()
+        }
+        val finalRow = habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>().single()
+        assertEquals(HabitDayCellState.CompletedCheck, finalRow.dayCells.first())
+        assertEquals(0, composeTestRule.onAllNodesWithTag("habit_cell_${habitId}_0_note_dot", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun habits_12_multiSelectModeBulkArchiveBulkDeleteAndSubHabitIsolation() {
+        val h1Id: String
+        val comboId: String
+        val taskId: String
+        runBlocking {
+            h1Id = habitsRepository.createHabit(
+                HabitDraft(name = "Daily Walk", kind = HabitKind.YES_NO, schedule = HabitScheduleConfig(HabitScheduleType.DAILY))
+            ).getOrThrow().id
+            habitsRepository.toggleYesNoCheckIn(h1Id, "2026-11-28").getOrThrow()
+
+            comboId = habitsRepository.createHabit(
+                HabitDraft(
+                    name = "Evening Stack",
+                    kind = HabitKind.COMBINATION,
+                    schedule = HabitScheduleConfig(HabitScheduleType.DAILY),
+                    subHabits = listOf(
+                        SubHabitDraft(name = "Sub Read", kind = HabitKind.YES_NO, schedule = HabitScheduleConfig(HabitScheduleType.DAILY))
+                    )
+                )
+            ).getOrThrow().id
+
+            taskId = habitsRepository.createTask(
+                TaskDraft(name = "Finish Slides", totalQuota = 5, unit = "slides")
+            ).getOrThrow().id
+            habitsRepository.logTaskProgressIncrement(taskId, 2, dateIso = "2026-11-28").getOrThrow()
+        }
+
+        val vm = createViewModel()
+        val habitsVm = createHabitsViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                Box(modifier = Modifier.width(400.dp).height(700.dp)) {
+                    NotesHostScreen(
+                        onReturnToMap = {},
+                        notesViewModel = vm,
+                        habitsViewModel = habitsVm
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("notes_bottom_nav_habits").performClick()
+        awaitCondition { habitsVm.uiState.value.gridItems.size == 3 }
+
+        // Expand Combination first so sub-habit row is visible
+        composeTestRule.onNodeWithTag("habit_combo_toggle_$comboId").performClick()
+        composeTestRule.waitForIdle()
+        val subId = (habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.HabitRow>()
+            .first { it.id == comboId }).subHabits.single().id
+        composeTestRule.onNodeWithTag("subhabit_row_${comboId}_$subId").assertIsDisplayed()
+
+        // Long-press top-level habit info -> enters multi-select mode with 1 selected
+        composeTestRule.onNodeWithTag("habit_info_$h1Id").performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habits_selection_topbar").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1 selected").assertIsDisplayed()
+        assertEquals(setOf(h1Id), habitsVm.uiState.value.selectedItemIds)
+
+        // Tapping a date cell in selection mode toggles selection instead of mutating task progress!
+        composeTestRule.onNodeWithTag("habits_grid_list")
+            .performScrollToNode(hasTestTag("task_card_$taskId"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("task_cell_${taskId}_0").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(setOf(h1Id, taskId), habitsVm.uiState.value.selectedItemIds)
+        composeTestRule.onNodeWithText("2 selected").assertIsDisplayed()
+        assertEquals(2, (habitsVm.uiState.value.gridItems.filterIsInstance<HabitGridItem.TaskRow>().single()).completedUnits)
+
+        // Tapping a Combination sub-habit row in selection mode toggles the parent Combination (NOT the sub-habit ID)
+        composeTestRule.onNodeWithTag("habits_grid_list")
+            .performScrollToNode(hasTestTag("habit_card_$comboId"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("subhabit_row_${comboId}_$subId").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(comboId in habitsVm.uiState.value.selectedItemIds)
+        assertFalse(subId in habitsVm.uiState.value.selectedItemIds)
+        composeTestRule.onNodeWithText("3 selected").assertIsDisplayed()
+
+        // Cancel button exits selection mode cleanly
+        composeTestRule.onNodeWithTag("habits_selection_cancel").performClick()
+        composeTestRule.waitForIdle()
+        assertFalse(habitsVm.uiState.value.isSelectionMode)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("habits_selection_topbar").fetchSemanticsNodes().size)
+
+        // Re-enter selection mode on h1 -> Bulk Archive -> preserves history in DB
+        composeTestRule.onNodeWithTag("habits_grid_list")
+            .performScrollToNode(hasTestTag("habit_card_$h1Id"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habit_info_$h1Id").performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habits_selection_archive").performClick()
+        awaitCondition {
+            !habitsVm.uiState.value.isSelectionMode &&
+                habitsVm.uiState.value.gridItems.size == 2 &&
+                habitsVm.uiState.value.archivedItems.size == 1
+        }
+        runBlocking {
+            assertEquals(1, db.habitsDao().getRecordsForHabit(h1Id).size)
+        }
+
+        // Select remaining task -> Bulk Delete -> confirmation dialog -> soft delete preserving task logs
+        composeTestRule.onNodeWithTag("habits_grid_list")
+            .performScrollToNode(hasTestTag("task_card_$taskId"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("task_info_$taskId").performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habits_selection_delete").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("habits_bulk_delete_confirm_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("habits_bulk_delete_confirm_button").performClick()
+        awaitCondition {
+            !habitsVm.uiState.value.isSelectionMode &&
+                habitsVm.uiState.value.bulkDeleteConfirmIds.isEmpty() &&
+                habitsVm.uiState.value.gridItems.size == 1
+        }
+        runBlocking {
+            assertEquals(1, db.habitsDao().getTaskProgressLogsForHabit(taskId).size)
+        }
+    }
+
+    @Test
+    fun habits_13_uHabitsCardLayoutGroupsCombinationSubHabitsInsideParentCard() {
+        val combo = HabitGridItem.HabitRow(
+            id = "h_card_combo",
+            name = "Morning Stack",
+            kind = HabitKind.COMBINATION,
+            scheduleSummary = "Daily",
+            dayCells = List(4) { HabitDayCellState.CombinationPartial(50) },
+            subHabits = listOf(
+                SubHabitGridRow(
+                    id = "s_one",
+                    name = "Drink Water",
+                    dayCells = List(4) { HabitDayCellState.CompletedCheck }
+                )
+            )
+        )
+        val task = HabitGridItem.TaskRow(
+            id = "t_card_task",
+            name = "Write Tests",
+            completedUnits = 1,
+            totalQuota = 4,
+            unitLabel = "tests",
+            deadlineLabel = "No deadline",
+            status = TaskQuotaStatus.IN_PROGRESS,
+            dailyUnits = listOf(1, 0, 0, 0)
+        )
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                Box(modifier = Modifier.width(400.dp).height(640.dp)) {
+                    HabitsTabScreen(
+                        items = listOf(combo, task),
+                        dateColumns = testDates,
+                        expandedCombinationIds = setOf("h_card_combo")
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        val comboCardBounds = composeTestRule.onNodeWithTag("habit_card_h_card_combo").getUnclippedBoundsInRoot()
+        val subRowBounds = composeTestRule.onNodeWithTag("subhabit_row_h_card_combo_s_one").getUnclippedBoundsInRoot()
+        val taskCardBounds = composeTestRule.onNodeWithTag("task_card_t_card_task").getUnclippedBoundsInRoot()
+
+        // Sub-habit row is visually grouped inside its parent Combination card
+        assertTrue(subRowBounds.top >= comboCardBounds.top)
+        assertTrue(subRowBounds.bottom <= comboCardBounds.bottom + 1.dp)
+        // Top-level cards have crisp vertical separation (uHabits card spacing)
+        assertTrue(
+            "Expected visible separation between cards (comboBottom=${comboCardBounds.bottom}, taskTop=${taskCardBounds.top})",
+            taskCardBounds.top >= comboCardBounds.bottom + 6.dp
+        )
     }
 }

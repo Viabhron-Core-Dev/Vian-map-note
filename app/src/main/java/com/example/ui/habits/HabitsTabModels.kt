@@ -206,7 +206,8 @@ data class SubHabitGridRow(
     val targetLabel: String? = null,
     val isPaused: Boolean = false,
     val progressFraction: Float = 0f,
-    val dayCells: List<HabitDayCellState> = emptyList()
+    val dayCells: List<HabitDayCellState> = emptyList(),
+    val dayHasNotes: List<Boolean> = emptyList()
 )
 
 /**
@@ -231,6 +232,7 @@ sealed interface HabitGridItem {
         val isArchived: Boolean = false,
         val progressFraction: Float = 0f,
         val dayCells: List<HabitDayCellState> = emptyList(),
+        val dayHasNotes: List<Boolean> = emptyList(),
         val subHabits: List<SubHabitGridRow> = emptyList()
     ) : HabitGridItem
 
@@ -244,7 +246,8 @@ sealed interface HabitGridItem {
         val deadlineLabel: String? = null,
         val status: TaskQuotaStatus,
         val isPaused: Boolean = false,
-        val isArchived: Boolean = false
+        val isArchived: Boolean = false,
+        val dailyUnits: List<Int> = List(4) { 0 }
     ) : HabitGridItem {
         val progressFraction: Float
             get() = if (totalQuota <= 0) 0f else (completedUnits.toFloat() / totalQuota.toFloat()).coerceIn(0f, 1f)

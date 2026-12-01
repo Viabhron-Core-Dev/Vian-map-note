@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -123,6 +124,7 @@ fun HabitsDetailScreen(
     onSelectPeriod: (StatsPeriod) -> Unit,
     onHabitDateAction: (dateIso: String) -> Unit,
     onSubHabitDateAction: (subHabitId: String, dateIso: String) -> Unit,
+    onOpenHabitDailyNote: ((dateIso: String) -> Unit)? = null,
     onLogTaskProgress: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -267,6 +269,7 @@ fun HabitsDetailScreen(
                 onSelectPeriod = onSelectPeriod,
                 onHabitDateAction = onHabitDateAction,
                 onSubHabitDateAction = onSubHabitDateAction,
+                onOpenHabitDailyNote = onOpenHabitDailyNote,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -285,6 +288,7 @@ private fun HabitDetailContent(
     onSelectPeriod: (StatsPeriod) -> Unit,
     onHabitDateAction: (String) -> Unit,
     onSubHabitDateAction: (String, String) -> Unit,
+    onOpenHabitDailyNote: ((dateIso: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -502,13 +506,22 @@ private fun HabitDetailContent(
             }
         } else {
             items(analytics.historyEntries, key = { "hist_${it.dateIso}" }) { entry ->
+                val canInteract = item.status == HabitStatus.ACTIVE &&
+                    item.kind != HabitKind.COMBINATION &&
+                    entry.outcome != HabitDayOutcome.FUTURE &&
+                    entry.statusOnDate == HabitStatus.ACTIVE
+                val canEditNote = canInteract &&
+                    onOpenHabitDailyNote != null &&
+                    (item.kind == HabitKind.YES_NO || entry.dailyNote.isNotBlank())
                 HabitHistoryRow(
                     entry = entry,
-                    canInteract = item.status == HabitStatus.ACTIVE &&
-                        item.kind != HabitKind.COMBINATION &&
-                        entry.outcome != HabitDayOutcome.FUTURE &&
-                        entry.statusOnDate == HabitStatus.ACTIVE,
-                    onClick = { onHabitDateAction(entry.dateIso) }
+                    canInteract = canInteract,
+                    onClick = { onHabitDateAction(entry.dateIso) },
+                    onEditNote = if (canEditNote) {
+                        { onOpenHabitDailyNote?.invoke(entry.dateIso) }
+                    } else {
+                        null
+                    }
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = DetailTrackGray)
             }
@@ -1034,7 +1047,8 @@ private fun SubHabitStatRowCard(
 private fun HabitHistoryRow(
     entry: EvaluatedHabitDay,
     canInteract: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onEditNote: (() -> Unit)? = null
 ) {
     val (statusLabel, badgeColor) = when (entry.outcome) {
         HabitDayOutcome.COMPLETED -> stringResource(id = R.string.habits_outcome_completed) to DetailCompletedGreen
@@ -1067,7 +1081,10 @@ private fun HabitHistoryRow(
                 .background(badgeColor)
         )
         Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(
                 text = entry.dateIso,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -1090,6 +1107,31 @@ private fun HabitHistoryRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            if (entry.dailyNote.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(SurfaceOffWhite)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("habit_history_note_${entry.dateIso}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.EditNote,
+                        contentDescription = null,
+                        tint = NotesTealAccent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = entry.dailyNote,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = TextDarkPrimary
+                    )
+                }
+            }
         }
         Spacer(Modifier.width(8.dp))
         Text(
@@ -1098,6 +1140,21 @@ private fun HabitHistoryRow(
             fontWeight = FontWeight.SemiBold,
             color = badgeColor
         )
+        if (onEditNote != null) {
+            IconButton(
+                onClick = onEditNote,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("habit_history_note_button_${entry.dateIso}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.EditNote,
+                    contentDescription = stringResource(id = R.string.habits_daily_note_edit_cd, entry.dateIso),
+                    tint = if (entry.dailyNote.isNotBlank()) NotesTealAccent else TextDarkMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
     }
 }
 

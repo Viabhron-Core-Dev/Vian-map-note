@@ -16,6 +16,8 @@ import com.example.data.habits.HabitStatus
 import com.example.data.habits.HabitWeekday
 import com.example.data.habits.HabitsAnalyticsEngine
 import com.example.data.habits.HabitsRepository
+import com.example.data.habits.HabitsValidator
+import com.example.data.habits.HabitValidationResult
 import com.example.data.habits.StatsPeriod
 import com.example.data.habits.SubHabitDraft
 import com.example.data.habits.TaskAnalyticsSummary
@@ -105,11 +107,23 @@ data class MeasurableInputPromptState(
 data class TaskProgressPromptState(
     val taskId: String,
     val taskName: String,
+    val dateIso: String,
     val currentUnits: Int,
     val totalQuota: Int,
     val unitLabel: String,
     val deltaText: String = "1",
     val note: String = "",
+    val error: String? = null,
+    val isSaving: Boolean = false
+)
+
+data class DailyNotePromptState(
+    val habitId: String,
+    val subHabitId: String? = null,
+    val habitName: String,
+    val dateIso: String,
+    val noteText: String,
+    val hasExistingNote: Boolean,
     val error: String? = null,
     val isSaving: Boolean = false
 )
@@ -123,11 +137,15 @@ data class HabitsWorkspaceUiState(
     val gridItems: List<HabitGridItem> = emptyList(),
     val archivedItems: List<HabitItemModel> = emptyList(),
     val expandedCombinationIds: Set<String> = emptySet(),
+    val selectedItemIds: Set<String> = emptySet(),
+    val bulkDeleteConfirmIds: List<String> = emptyList(),
+    val isBulkActionInFlight: Boolean = false,
     val showAddChooser: Boolean = false,
     val habitEditor: HabitEditorDialogState? = null,
     val taskEditor: TaskEditorDialogState? = null,
     val measurablePrompt: MeasurableInputPromptState? = null,
     val taskProgressPrompt: TaskProgressPromptState? = null,
+    val dailyNotePrompt: DailyNotePromptState? = null,
     val showArchivedDialog: Boolean = false,
     val showReorderDialog: Boolean = false,
     val deleteConfirmItemId: String? = null,
@@ -136,6 +154,12 @@ data class HabitsWorkspaceUiState(
     val openedHabitAnalytics: HabitAnalyticsSummary? = null,
     val openedTaskAnalytics: TaskAnalyticsSummary? = null
 ) {
+    val isSelectionMode: Boolean
+        get() = selectedItemIds.isNotEmpty()
+
+    val selectedCount: Int
+        get() = selectedItemIds.size
+
     val openedDetailItem: HabitItemModel?
         get() {
             val id = openedDetailItemId ?: return null
@@ -151,7 +175,9 @@ data class HabitsWorkspaceUiState(
         }
 
     val hasBlockingOverlay: Boolean
-        get() = deleteConfirmItemId != null ||
+        get() = bulkDeleteConfirmIds.isNotEmpty() ||
+            deleteConfirmItemId != null ||
+            dailyNotePrompt != null ||
             measurablePrompt != null ||
             taskProgressPrompt != null ||
             habitEditor != null ||
@@ -159,7 +185,8 @@ data class HabitsWorkspaceUiState(
             showArchivedDialog ||
             showReorderDialog ||
             showAddChooser ||
-            openedDetailItemId != null
+            openedDetailItemId != null ||
+            isSelectionMode
 }
 
 sealed class HabitsUiEvent {
@@ -208,6 +235,7 @@ class HabitsViewModel @JvmOverloads constructor(
                         .filter { it.mode == HabitMode.HABIT && it.kind == HabitKind.COMBINATION }
                         .map { it.id }
                         .toSet()
+                    val validActiveIds = items.map { it.id }.toSet()
 
                     val updated = current.copy(
                         isLoading = false,
@@ -216,7 +244,8 @@ class HabitsViewModel @JvmOverloads constructor(
                         dateColumns = dateColumns,
                         activeItems = items,
                         gridItems = gridItems,
-                        expandedCombinationIds = current.expandedCombinationIds.intersect(validComboIds)
+                        expandedCombinationIds = current.expandedCombinationIds.intersect(validComboIds),
+                        selectedItemIds = current.selectedItemIds.intersect(validActiveIds)
                     )
                     _uiState.value = recomputeDetailAnalytics(updated, tz)
                 }
@@ -319,8 +348,16 @@ class HabitsViewModel @JvmOverloads constructor(
     fun handleBackPress(): Boolean {
         val s = _uiState.value
         return when {
+            s.bulkDeleteConfirmIds.isNotEmpty() -> {
+                dismissBulkDeleteConfirmation()
+                true
+            }
             s.deleteConfirmItemId != null -> {
                 dismissDeleteConfirmation()
+                true
+            }
+            s.dailyNotePrompt != null -> {
+                dismissDailyNotePrompt()
                 true
             }
             s.measurablePrompt != null -> {
@@ -353,6 +390,10 @@ class HabitsViewModel @JvmOverloads constructor(
             }
             s.openedDetailItemId != null -> {
                 closeDetail()
+                true
+            }
+            s.isSelectionMode -> {
+                exitSelectionMode()
                 true
             }
             else -> false
@@ -630,18 +671,39 @@ class HabitsViewModel @JvmOverloads constructor(
     // ---- Grid & Detail Check-Ins ----
 
     fun onHabitCellClick(habitId: String, dateIso: String) {
+        if (_uiState.value.isSelectionMode) {
+            toggleItemSelection(habitId)
+            return
+        }
         val item = _uiState.value.activeItems.firstOrNull { it.id == habitId } ?: return
         if (item.mode != HabitMode.HABIT || item.status != HabitStatus.ACTIVE) return
         if (dateIso > _uiState.value.todayIso) return
 
         when (item.kind) {
             HabitKind.YES_NO -> toggleYesNoCell(habitId = habitId, subHabitId = null, dateIso = dateIso)
-            HabitKind.MEASURABLE -> openMeasurablePrompt(item, subHabitId = null, dateIso = dateIso)
+            HabitKind.MEASURABLE -> incrementMeasurableCell(habitId = habitId, subHabitId = null, dateIso = dateIso)
             HabitKind.COMBINATION -> toggleCombinationExpanded(habitId)
         }
     }
 
+    fun onHabitCellLongClick(habitId: String, dateIso: String) {
+        if (_uiState.value.isSelectionMode) return
+        val item = _uiState.value.activeItems.firstOrNull { it.id == habitId } ?: return
+        if (item.mode != HabitMode.HABIT || item.status != HabitStatus.ACTIVE) return
+        if (dateIso > _uiState.value.todayIso) return
+
+        when (item.kind) {
+            HabitKind.YES_NO -> openDailyNotePrompt(item, subHabitId = null, dateIso = dateIso)
+            HabitKind.MEASURABLE -> openMeasurablePrompt(item, subHabitId = null, dateIso = dateIso)
+            HabitKind.COMBINATION -> Unit
+        }
+    }
+
     fun onSubHabitCellClick(habitId: String, subHabitId: String, dateIso: String) {
+        if (_uiState.value.isSelectionMode) {
+            toggleItemSelection(habitId)
+            return
+        }
         val item = _uiState.value.activeItems.firstOrNull { it.id == habitId } ?: return
         if (item.status != HabitStatus.ACTIVE) return
         if (dateIso > _uiState.value.todayIso) return
@@ -650,9 +712,55 @@ class HabitsViewModel @JvmOverloads constructor(
 
         when (sub.kind) {
             HabitKind.YES_NO -> toggleYesNoCell(habitId = habitId, subHabitId = subHabitId, dateIso = dateIso)
+            HabitKind.MEASURABLE -> incrementMeasurableCell(habitId = habitId, subHabitId = subHabitId, dateIso = dateIso)
+            HabitKind.COMBINATION -> Unit
+        }
+    }
+
+    fun onSubHabitCellLongClick(habitId: String, subHabitId: String, dateIso: String) {
+        if (_uiState.value.isSelectionMode) return
+        val item = _uiState.value.activeItems.firstOrNull { it.id == habitId } ?: return
+        if (item.status != HabitStatus.ACTIVE) return
+        if (dateIso > _uiState.value.todayIso) return
+        val sub = item.activeSubHabits.firstOrNull { it.id == subHabitId } ?: return
+        if (sub.status != HabitStatus.ACTIVE) return
+
+        when (sub.kind) {
+            HabitKind.YES_NO -> openDailyNotePrompt(item, subHabitId = subHabitId, dateIso = dateIso)
             HabitKind.MEASURABLE -> openMeasurablePrompt(item, subHabitId = subHabitId, dateIso = dateIso)
             HabitKind.COMBINATION -> Unit
         }
+    }
+
+    /**
+     * Detail-screen date action: toggles Yes/No completion directly and opens the
+     * full measurable input dialog for Measurable habits so users can enter any value.
+     */
+    fun onDetailHabitDateAction(habitId: String, dateIso: String, subHabitId: String? = null) {
+        val item = _uiState.value.activeItems.firstOrNull { it.id == habitId } ?: return
+        if (item.mode != HabitMode.HABIT || item.status != HabitStatus.ACTIVE) return
+        if (dateIso > _uiState.value.todayIso) return
+
+        val targetKind = if (subHabitId == null) {
+            item.kind
+        } else {
+            val sub = item.activeSubHabits.firstOrNull { it.id == subHabitId } ?: return
+            if (sub.status != HabitStatus.ACTIVE) return
+            sub.kind
+        }
+        when (targetKind) {
+            HabitKind.YES_NO -> toggleYesNoCell(habitId = habitId, subHabitId = subHabitId, dateIso = dateIso)
+            HabitKind.MEASURABLE -> openMeasurablePrompt(item, subHabitId = subHabitId, dateIso = dateIso)
+            HabitKind.COMBINATION -> Unit
+        }
+    }
+
+    fun openDailyNoteForHabit(habitId: String, dateIso: String, subHabitId: String? = null) {
+        val item = _uiState.value.activeItems.firstOrNull { it.id == habitId } ?: return
+        if (item.mode != HabitMode.HABIT || item.status != HabitStatus.ACTIVE) return
+        if (dateIso > _uiState.value.todayIso) return
+        if (subHabitId == null && item.kind == HabitKind.COMBINATION) return
+        openDailyNotePrompt(item, subHabitId = subHabitId, dateIso = dateIso)
     }
 
     private fun toggleYesNoCell(habitId: String, subHabitId: String?, dateIso: String) {
@@ -666,6 +774,115 @@ class HabitsViewModel @JvmOverloads constructor(
                     }
             } finally {
                 inFlightCellKeys.remove(key)
+            }
+        }
+    }
+
+    private fun incrementMeasurableCell(habitId: String, subHabitId: String?, dateIso: String) {
+        viewModelScope.launch {
+            repository.incrementMeasurableValue(
+                habitId = habitId,
+                dateIso = dateIso,
+                delta = 1.0,
+                subHabitId = subHabitId
+            ).onFailure { err ->
+                _events.tryEmit(HabitsUiEvent.ShowMessage(err.message ?: "Unable to increment value"))
+            }
+        }
+    }
+
+    private fun openDailyNotePrompt(item: HabitItemModel, subHabitId: String?, dateIso: String) {
+        val existingRecord = item.records.firstOrNull { it.subHabitId == subHabitId && it.dateIso == dateIso }
+        val title = if (subHabitId == null) {
+            item.name
+        } else {
+            item.activeSubHabits.firstOrNull { it.id == subHabitId }?.name ?: return
+        }
+        val existingNote = existingRecord?.note.orEmpty()
+        _uiState.value = _uiState.value.copy(
+            dailyNotePrompt = DailyNotePromptState(
+                habitId = item.id,
+                subHabitId = subHabitId,
+                habitName = title,
+                dateIso = dateIso,
+                noteText = existingNote,
+                hasExistingNote = existingNote.isNotBlank()
+            )
+        )
+    }
+
+    fun updateDailyNotePromptText(text: String) {
+        val prompt = _uiState.value.dailyNotePrompt ?: return
+        _uiState.value = _uiState.value.copy(
+            dailyNotePrompt = prompt.copy(noteText = text, error = null)
+        )
+    }
+
+    fun dismissDailyNotePrompt() {
+        _uiState.value = _uiState.value.copy(dailyNotePrompt = null)
+    }
+
+    fun saveDailyNotePrompt() {
+        val prompt = _uiState.value.dailyNotePrompt ?: return
+        if (prompt.isSaving) return
+        val validation = HabitsValidator.validateDailyNote(prompt.noteText)
+        if (validation is HabitValidationResult.Invalid) {
+            _uiState.value = _uiState.value.copy(
+                dailyNotePrompt = prompt.copy(error = validation.message)
+            )
+            return
+        }
+        _uiState.value = _uiState.value.copy(
+            dailyNotePrompt = prompt.copy(isSaving = true, error = null)
+        )
+        viewModelScope.launch {
+            repository.saveHabitDailyNote(
+                habitId = prompt.habitId,
+                dateIso = prompt.dateIso,
+                note = prompt.noteText,
+                subHabitId = prompt.subHabitId
+            ).onSuccess { savedNote ->
+                _uiState.value = _uiState.value.copy(dailyNotePrompt = null)
+                _events.tryEmit(
+                    HabitsUiEvent.ShowMessage(
+                        if (savedNote.isBlank()) "Daily note cleared" else "Daily note saved"
+                    )
+                )
+            }.onFailure { err ->
+                val latest = _uiState.value.dailyNotePrompt ?: return@onFailure
+                _uiState.value = _uiState.value.copy(
+                    dailyNotePrompt = latest.copy(
+                        isSaving = false,
+                        error = err.message ?: "Unable to save daily note."
+                    )
+                )
+            }
+        }
+    }
+
+    fun clearDailyNotePrompt() {
+        val prompt = _uiState.value.dailyNotePrompt ?: return
+        if (prompt.isSaving) return
+        _uiState.value = _uiState.value.copy(
+            dailyNotePrompt = prompt.copy(isSaving = true, error = null)
+        )
+        viewModelScope.launch {
+            repository.saveHabitDailyNote(
+                habitId = prompt.habitId,
+                dateIso = prompt.dateIso,
+                note = "",
+                subHabitId = prompt.subHabitId
+            ).onSuccess {
+                _uiState.value = _uiState.value.copy(dailyNotePrompt = null)
+                _events.tryEmit(HabitsUiEvent.ShowMessage("Daily note cleared"))
+            }.onFailure { err ->
+                val latest = _uiState.value.dailyNotePrompt ?: return@onFailure
+                _uiState.value = _uiState.value.copy(
+                    dailyNotePrompt = latest.copy(
+                        isSaving = false,
+                        error = err.message ?: "Unable to clear daily note."
+                    )
+                )
             }
         }
     }
@@ -687,7 +904,7 @@ class HabitsViewModel @JvmOverloads constructor(
                 unit = measurable?.unit.orEmpty(),
                 targetRuleText = measurable?.formatCompactRule(),
                 valueText = existingRecord?.numericValue?.let { formatHabitNumber(it) } ?: "",
-                hasExistingRecord = existingRecord != null
+                hasExistingRecord = existingRecord?.numericValue != null
             )
         )
     }
@@ -757,13 +974,44 @@ class HabitsViewModel @JvmOverloads constructor(
 
     // ---- Finite Task Progress ----
 
-    fun openTaskProgressPrompt(taskId: String) {
+    fun onTaskCellClick(taskId: String, dateIso: String) {
+        if (_uiState.value.isSelectionMode) {
+            toggleItemSelection(taskId)
+            return
+        }
         val item = _uiState.value.activeItems.firstOrNull { it.id == taskId } ?: return
         if (item.mode != HabitMode.TASK || item.status != HabitStatus.ACTIVE) return
+        if (dateIso > _uiState.value.todayIso) return
+
+        viewModelScope.launch {
+            repository.logTaskProgressIncrement(
+                taskId = taskId,
+                deltaUnits = 1,
+                dateIso = dateIso
+            ).onFailure { err ->
+                _events.tryEmit(HabitsUiEvent.ShowMessage(err.message ?: "Unable to log progress"))
+            }
+        }
+    }
+
+    fun onTaskCellLongClick(taskId: String, dateIso: String) {
+        if (_uiState.value.isSelectionMode) return
+        if (dateIso > _uiState.value.todayIso) return
+        openTaskProgressPrompt(taskId = taskId, dateIso = dateIso)
+    }
+
+    fun openTaskProgressPrompt(
+        taskId: String,
+        dateIso: String = _uiState.value.todayIso
+    ) {
+        val item = _uiState.value.activeItems.firstOrNull { it.id == taskId } ?: return
+        if (item.mode != HabitMode.TASK || item.status != HabitStatus.ACTIVE) return
+        if (dateIso > _uiState.value.todayIso) return
         _uiState.value = _uiState.value.copy(
             taskProgressPrompt = TaskProgressPromptState(
                 taskId = item.id,
                 taskName = item.name,
+                dateIso = dateIso,
                 currentUnits = item.currentTaskCompletedUnits,
                 totalQuota = item.taskTotalQuota ?: 1,
                 unitLabel = item.taskUnit,
@@ -799,7 +1047,8 @@ class HabitsViewModel @JvmOverloads constructor(
             repository.logTaskProgressIncrement(
                 taskId = prompt.taskId,
                 deltaUnits = delta,
-                note = prompt.note
+                note = prompt.note,
+                dateIso = prompt.dateIso
             ).onSuccess {
                 _uiState.value = _uiState.value.copy(taskProgressPrompt = null)
                 _events.tryEmit(HabitsUiEvent.ShowMessage("Progress logged"))
@@ -812,6 +1061,119 @@ class HabitsViewModel @JvmOverloads constructor(
                     )
                 )
             }
+        }
+    }
+
+    // ---- Multi-Select Mode & Bulk Actions ----
+
+    fun enterSelectionMode(itemId: String) {
+        val validActive = _uiState.value.activeItems.any { it.id == itemId }
+        if (!validActive) return
+        _uiState.value = _uiState.value.copy(
+            selectedItemIds = _uiState.value.selectedItemIds + itemId,
+            showAddChooser = false
+        )
+    }
+
+    fun toggleItemSelection(itemId: String) {
+        val current = _uiState.value
+        val validActive = current.activeItems.any { it.id == itemId }
+        if (!validActive && itemId !in current.selectedItemIds) return
+        val next = if (itemId in current.selectedItemIds) {
+            current.selectedItemIds - itemId
+        } else {
+            current.selectedItemIds + itemId
+        }
+        _uiState.value = current.copy(selectedItemIds = next)
+    }
+
+    fun exitSelectionMode() {
+        _uiState.value = _uiState.value.copy(
+            selectedItemIds = emptySet(),
+            bulkDeleteConfirmIds = emptyList()
+        )
+    }
+
+    fun archiveSelectedItems() {
+        val current = _uiState.value
+        if (current.isBulkActionInFlight) return
+        val targetIds = current.selectedItemIds.toList()
+        if (targetIds.isEmpty()) return
+
+        _uiState.value = current.copy(isBulkActionInFlight = true)
+        viewModelScope.launch {
+            val result = repository.archiveItems(targetIds)
+            val latest = _uiState.value
+            val remainingSelected = latest.selectedItemIds - result.succeededIds.toSet()
+            val closingDetail = latest.openedDetailItemId != null && latest.openedDetailItemId in result.succeededIds
+            _uiState.value = latest.copy(
+                selectedItemIds = remainingSelected,
+                isBulkActionInFlight = false,
+                openedDetailItemId = if (closingDetail) null else latest.openedDetailItemId,
+                openedHabitAnalytics = if (closingDetail) null else latest.openedHabitAnalytics,
+                openedTaskAnalytics = if (closingDetail) null else latest.openedTaskAnalytics
+            )
+            val message = when {
+                result.allSucceeded -> {
+                    val count = result.succeededIds.size
+                    if (count == 1) "Archived 1 item" else "Archived $count items"
+                }
+                result.succeededIds.isNotEmpty() && result.hasFailures -> {
+                    "Archived ${result.succeededIds.size} of ${targetIds.size} items; ${result.failedItems.size} failed"
+                }
+                else -> {
+                    val count = result.failedItems.size
+                    if (count == 1) "Unable to archive selected item" else "Unable to archive $count selected items"
+                }
+            }
+            _events.tryEmit(HabitsUiEvent.ShowMessage(message))
+        }
+    }
+
+    fun requestBulkDeleteConfirmation() {
+        val targetIds = _uiState.value.selectedItemIds.toList()
+        if (targetIds.isEmpty()) return
+        _uiState.value = _uiState.value.copy(bulkDeleteConfirmIds = targetIds)
+    }
+
+    fun dismissBulkDeleteConfirmation() {
+        _uiState.value = _uiState.value.copy(bulkDeleteConfirmIds = emptyList())
+    }
+
+    fun confirmBulkDeleteItems() {
+        val current = _uiState.value
+        if (current.isBulkActionInFlight) return
+        val targetIds = current.bulkDeleteConfirmIds
+        if (targetIds.isEmpty()) return
+
+        _uiState.value = current.copy(isBulkActionInFlight = true)
+        viewModelScope.launch {
+            val result = repository.softDeleteItems(targetIds)
+            val latest = _uiState.value
+            val remainingSelected = latest.selectedItemIds - result.succeededIds.toSet()
+            val closingDetail = latest.openedDetailItemId != null && latest.openedDetailItemId in result.succeededIds
+            _uiState.value = latest.copy(
+                selectedItemIds = remainingSelected,
+                bulkDeleteConfirmIds = emptyList(),
+                isBulkActionInFlight = false,
+                openedDetailItemId = if (closingDetail) null else latest.openedDetailItemId,
+                openedHabitAnalytics = if (closingDetail) null else latest.openedHabitAnalytics,
+                openedTaskAnalytics = if (closingDetail) null else latest.openedTaskAnalytics
+            )
+            val message = when {
+                result.allSucceeded -> {
+                    val count = result.succeededIds.size
+                    if (count == 1) "Removed 1 item (history preserved)" else "Removed $count items (history preserved)"
+                }
+                result.succeededIds.isNotEmpty() && result.hasFailures -> {
+                    "Removed ${result.succeededIds.size} of ${targetIds.size} items; ${result.failedItems.size} failed"
+                }
+                else -> {
+                    val count = result.failedItems.size
+                    if (count == 1) "Unable to remove selected item" else "Unable to remove $count selected items"
+                }
+            }
+            _events.tryEmit(HabitsUiEvent.ShowMessage(message))
         }
     }
 

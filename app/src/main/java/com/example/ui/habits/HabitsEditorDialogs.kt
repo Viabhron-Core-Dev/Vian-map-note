@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -815,6 +816,12 @@ fun TaskProgressDialog(
         title = { Text(text = state.taskName) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(id = R.string.habits_task_progress_date_label, state.dateIso),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextDarkPrimary,
+                    modifier = Modifier.testTag("task_progress_date_label")
+                )
                 val unitSuffix = if (state.unitLabel.isBlank()) "" else " ${state.unitLabel}"
                 Text(
                     text = stringResource(
@@ -1110,6 +1117,165 @@ fun HabitDeleteConfirmDialog(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("habit_delete_cancel_button")
+            ) {
+                Text(stringResource(id = R.string.notes_action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun HabitDailyNoteDialog(
+    state: DailyNotePromptState,
+    onNoteChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val formattedShortDate = remember(state.dateIso) {
+        com.example.data.habits.HabitLocalCalendar.formatShortDisplayDate(state.dateIso)
+    }
+    val maxLen = com.example.data.habits.HabitsValidator.MAX_DAILY_NOTE_LENGTH
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("habit_daily_note_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = state.habitName,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(
+                        id = R.string.habits_daily_note_date_subtitle,
+                        formattedShortDate,
+                        state.dateIso
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextDarkSecondary,
+                    modifier = Modifier.testTag("daily_note_date_label")
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = state.noteText,
+                    onValueChange = onNoteChange,
+                    label = { Text(stringResource(id = R.string.habits_daily_note_input_label)) },
+                    placeholder = { Text(stringResource(id = R.string.habits_daily_note_placeholder)) },
+                    minLines = 3,
+                    maxLines = 6,
+                    supportingText = {
+                        Text(
+                            text = stringResource(
+                                id = R.string.habits_daily_note_counter,
+                                state.noteText.trim().length,
+                                maxLen
+                            )
+                        )
+                    },
+                    isError = !state.error.isNullOrBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("daily_note_input")
+                )
+                if (state.hasExistingNote) {
+                    TextButton(
+                        onClick = onClear,
+                        enabled = !state.isSaving,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("daily_note_clear_button")
+                    ) {
+                        Text(stringResource(id = R.string.habits_daily_note_clear))
+                    }
+                }
+                if (!state.error.isNullOrBlank()) {
+                    Text(
+                        text = state.error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("daily_note_error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSave,
+                enabled = !state.isSaving,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("daily_note_save_button")
+            ) {
+                Text(stringResource(id = R.string.habits_action_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !state.isSaving,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("daily_note_cancel_button")
+            ) {
+                Text(stringResource(id = R.string.notes_action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+fun HabitsBulkDeleteConfirmDialog(
+    selectedCount: Int,
+    isProcessing: Boolean,
+    onConfirmDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("habits_bulk_delete_confirm_dialog"),
+        title = {
+            Text(
+                text = if (selectedCount == 1) {
+                    stringResource(id = R.string.habits_bulk_delete_title_single)
+                } else {
+                    stringResource(id = R.string.habits_bulk_delete_title_multiple, selectedCount)
+                }
+            )
+        },
+        text = {
+            Text(
+                text = if (selectedCount == 1) {
+                    stringResource(id = R.string.habits_bulk_delete_body_single)
+                } else {
+                    stringResource(id = R.string.habits_bulk_delete_body_multiple, selectedCount)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextDarkSecondary
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                enabled = !isProcessing,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("habits_bulk_delete_confirm_button")
+            ) {
+                Text(stringResource(id = R.string.notes_action_delete))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isProcessing,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("habits_bulk_delete_cancel_button")
             ) {
                 Text(stringResource(id = R.string.notes_action_cancel))
             }

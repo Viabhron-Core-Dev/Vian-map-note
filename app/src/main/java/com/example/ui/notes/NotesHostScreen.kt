@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Archive
@@ -55,11 +56,13 @@ import com.example.R
 import com.example.data.habits.HabitMode
 import com.example.data.notes.NoteSortOrder
 import com.example.data.notes.NoteType
+import com.example.ui.habits.HabitDailyNoteDialog
 import com.example.ui.habits.HabitDeleteConfirmDialog
 import com.example.ui.habits.HabitEditorDialog
 import com.example.ui.habits.HabitsAddChooserDialog
 import com.example.ui.habits.HabitsAddDialogStep
 import com.example.ui.habits.HabitsArchivedDialog
+import com.example.ui.habits.HabitsBulkDeleteConfirmDialog
 import com.example.ui.habits.HabitsDetailScreen
 import com.example.ui.habits.HabitsReorderDialog
 import com.example.ui.habits.HabitsTabScreen
@@ -231,9 +234,14 @@ fun NotesHostScreen(
                 onRestore = { habitsViewModel.restoreArchivedItem(openedHabitDetail.id) },
                 onDeleteRequest = { habitsViewModel.requestDeleteConfirmation(openedHabitDetail.id) },
                 onSelectPeriod = { habitsViewModel.setStatsPeriod(it) },
-                onHabitDateAction = { dateIso -> habitsViewModel.onHabitCellClick(openedHabitDetail.id, dateIso) },
+                onHabitDateAction = { dateIso ->
+                    habitsViewModel.onDetailHabitDateAction(openedHabitDetail.id, dateIso)
+                },
                 onSubHabitDateAction = { subId, dateIso ->
-                    habitsViewModel.onSubHabitCellClick(openedHabitDetail.id, subId, dateIso)
+                    habitsViewModel.onDetailHabitDateAction(openedHabitDetail.id, dateIso, subId)
+                },
+                onOpenHabitDailyNote = { dateIso ->
+                    habitsViewModel.openDailyNoteForHabit(openedHabitDetail.id, dateIso)
                 },
                 onLogTaskProgress = { habitsViewModel.openTaskProgressPrompt(openedHabitDetail.id) }
             )
@@ -251,6 +259,7 @@ fun NotesHostScreen(
             .testTag("notes_workspace_screen"),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
+            val isHabitsSelectionMode = uiState.activeTab == NotesBottomTab.HABITS && habitsUiState.isSelectionMode
             if (uiState.isSelectionMode) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -284,6 +293,63 @@ fun NotesHostScreen(
                             modifier = Modifier.testTag("notes_selection_select_all")
                         ) {
                             Text(text = stringResource(id = R.string.notes_selection_select_all))
+                        }
+                    }
+                )
+            } else if (isHabitsSelectionMode) {
+                TopAppBar(
+                    modifier = Modifier.testTag("habits_selection_topbar"),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { habitsViewModel.exitSelectionMode() },
+                            enabled = !habitsUiState.isBulkActionInFlight,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("habits_selection_cancel")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(id = R.string.habits_selection_cancel_cd)
+                            )
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = stringResource(
+                                id = R.string.habits_selection_count,
+                                habitsUiState.selectedCount
+                            ),
+                            modifier = Modifier.testTag("habits_selection_count")
+                        )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { habitsViewModel.archiveSelectedItems() },
+                            enabled = !habitsUiState.isBulkActionInFlight,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("habits_selection_archive")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Archive,
+                                contentDescription = stringResource(id = R.string.habits_selection_archive_cd)
+                            )
+                        }
+                        IconButton(
+                            onClick = { habitsViewModel.requestBulkDeleteConfirmation() },
+                            enabled = !habitsUiState.isBulkActionInFlight,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("habits_selection_delete")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = stringResource(id = R.string.habits_selection_delete_cd)
+                            )
                         }
                     }
                 )
@@ -468,9 +534,17 @@ fun NotesHostScreen(
             } else {
                 NotesFiveSlotBottomBar(
                     activeTab = uiState.activeTab,
-                    onSelectTab = { notesViewModel.selectBottomTab(it) },
+                    onSelectTab = { nextTab ->
+                        if (nextTab != NotesBottomTab.HABITS && habitsUiState.isSelectionMode) {
+                            habitsViewModel.exitSelectionMode()
+                        }
+                        notesViewModel.selectBottomTab(nextTab)
+                    },
                     onAddClick = {
                         if (uiState.activeTab == NotesBottomTab.HABITS) {
+                            if (habitsUiState.isSelectionMode) {
+                                habitsViewModel.exitSelectionMode()
+                            }
                             habitsViewModel.openAddChooser()
                         } else {
                             notesViewModel.openAddChooser()
@@ -552,10 +626,26 @@ fun NotesHostScreen(
                         onHabitCellClick = { habitId, dateIso ->
                             habitsViewModel.onHabitCellClick(habitId, dateIso)
                         },
+                        onHabitCellLongClick = { habitId, dateIso ->
+                            habitsViewModel.onHabitCellLongClick(habitId, dateIso)
+                        },
                         onSubHabitCellClick = { habitId, subHabitId, dateIso ->
                             habitsViewModel.onSubHabitCellClick(habitId, subHabitId, dateIso)
                         },
+                        onSubHabitCellLongClick = { habitId, subHabitId, dateIso ->
+                            habitsViewModel.onSubHabitCellLongClick(habitId, subHabitId, dateIso)
+                        },
+                        onTaskCellClick = { taskId, dateIso ->
+                            habitsViewModel.onTaskCellClick(taskId, dateIso)
+                        },
+                        onTaskCellLongClick = { taskId, dateIso ->
+                            habitsViewModel.onTaskCellLongClick(taskId, dateIso)
+                        },
                         onItemClick = { itemId -> habitsViewModel.openDetail(itemId) },
+                        onItemLongClick = { itemId -> habitsViewModel.enterSelectionMode(itemId) },
+                        isSelectionMode = habitsUiState.isSelectionMode,
+                        selectedItemIds = habitsUiState.selectedItemIds,
+                        onToggleItemSelection = { itemId -> habitsViewModel.toggleItemSelection(itemId) },
                         onTaskProgressClick = { taskId -> habitsViewModel.openTaskProgressPrompt(taskId) },
                         isLoading = habitsUiState.isLoading,
                         errorMessage = habitsUiState.errorMessage,
@@ -652,6 +742,16 @@ private fun HabitsFunctionalOverlays(
         )
     }
 
+    habitsUiState.dailyNotePrompt?.let { prompt ->
+        HabitDailyNoteDialog(
+            state = prompt,
+            onNoteChange = { habitsViewModel.updateDailyNotePromptText(it) },
+            onSave = { habitsViewModel.saveDailyNotePrompt() },
+            onClear = { habitsViewModel.clearDailyNotePrompt() },
+            onDismiss = { habitsViewModel.dismissDailyNotePrompt() }
+        )
+    }
+
     if (habitsUiState.showArchivedDialog) {
         HabitsArchivedDialog(
             archivedItems = habitsUiState.archivedItems,
@@ -678,6 +778,15 @@ private fun HabitsFunctionalOverlays(
             itemName = item.name,
             onConfirmDelete = { habitsViewModel.confirmDeleteItem() },
             onDismiss = { habitsViewModel.dismissDeleteConfirmation() }
+        )
+    }
+
+    if (habitsUiState.bulkDeleteConfirmIds.isNotEmpty()) {
+        HabitsBulkDeleteConfirmDialog(
+            selectedCount = habitsUiState.bulkDeleteConfirmIds.size,
+            isProcessing = habitsUiState.isBulkActionInFlight,
+            onConfirmDelete = { habitsViewModel.confirmBulkDeleteItems() },
+            onDismiss = { habitsViewModel.dismissBulkDeleteConfirmation() }
         )
     }
 }

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.math.BigDecimal
 import java.util.TimeZone
 import java.util.UUID
 
@@ -443,9 +444,19 @@ class HabitsRepository(
 
             val key = HabitRecordEntity.buildRecordKey(habitId, subHabitId, dateIso)
             val existing = dao.getRecordByKey(key)
+            val preservedNote = existing?.note.orEmpty()
             val nowCompleted: Boolean
             if (existing != null && existing.isCompleted == true) {
-                dao.deleteRecordByKey(key)
+                if (preservedNote.isNotBlank()) {
+                    dao.upsertRecord(
+                        existing.copy(
+                            isCompleted = null,
+                            updatedAt = now
+                        )
+                    )
+                } else {
+                    dao.deleteRecordByKey(key)
+                }
                 nowCompleted = false
             } else {
                 dao.upsertRecord(
@@ -461,6 +472,7 @@ class HabitsRepository(
                         snapshotTargetComparison = null,
                         snapshotTargetValue = null,
                         snapshotTargetUnit = "",
+                        note = preservedNote,
                         recordedAt = existing?.recordedAt ?: now,
                         updatedAt = now
                     )
@@ -552,6 +564,7 @@ class HabitsRepository(
                     snapshotTargetComparison = effectiveMeasurable?.comparison?.name,
                     snapshotTargetValue = effectiveMeasurable?.targetValue,
                     snapshotTargetUnit = effectiveMeasurable?.unit.orEmpty(),
+                    note = existing?.note.orEmpty(),
                     recordedAt = existing?.recordedAt ?: now,
                     updatedAt = now
                 )
@@ -570,14 +583,231 @@ class HabitsRepository(
         }
     }
 
+    /**
+     * Atomically increments a measurable habit's numeric value for [dateIso] by [delta]
+     * inside [writeMutex] so rapid consecutive or concurrent taps never lose increments.
+     */
+    suspend fun incrementMeasurableValue(
+        habitId: String,
+        dateIso: String,
+        delta: Double = 1.0,
+        subHabitId: String? = null
+    ): Result<Double> = writeMutex.withLock {
+        if (delta.isNaN() || delta.isInfinite() || delta <= 0.0) {
+            return@withLock Result.failure(IllegalArgumentException("Increment delta must be greater than zero."))
+        }
+        runCatching {
+            val now = clock()
+            val tz = timeZoneProvider()
+            val todayIso = HabitLocalCalendar.epochMillisToLocalIso(now, tz)
+            if (!HabitLocalCalendar.isValidIsoDate(dateIso)) {
+                throw IllegalArgumentException("Invalid date format.")
+            }
+            if (dateIso > todayIso) {
+                throw IllegalArgumentException("Cannot log measurable values on a future date.")
+            }
+            val bundle = dao.getBundleById(habitId)?.toDomainModel()
+                ?: throw IllegalStateException("Habit not found.")
+            if (bundle.mode != HabitMode.HABIT) {
+                throw IllegalStateException("Target item is not a habit.")
+            }
+            if (bundle.status != HabitStatus.ACTIVE) {
+                throw IllegalStateException("Cannot log values while habit is paused or archived.")
+            }
+
+            val effectiveMeasurable = if (subHabitId == null) {
+                if (bundle.kind != HabitKind.MEASURABLE) {
+                    throw IllegalStateException("Target habit is not measurable.")
+                }
+                HabitsAnalyticsEngine.resolveEffectiveConfig(
+                    revisions = bundle.revisions,
+                    subHabitId = null,
+                    fallbackStatus = bundle.status,
+                    fallbackSchedule = bundle.schedule,
+                    fallbackMeasurable = bundle.measurable,
+                    dateIso = dateIso,
+                    createdDateIso = HabitsAnalyticsEngine.resolveHabitOriginDateIso(bundle, tz)
+                )?.measurable ?: bundle.measurable
+            } else {
+                val sub = bundle.subHabits.firstOrNull { it.id == subHabitId && !it.isDeleted }
+                    ?: throw IllegalStateException("Sub-habit not found.")
+                if (sub.status != HabitStatus.ACTIVE) {
+                    throw IllegalStateException("Sub-habit is not active.")
+                }
+                if (sub.kind != HabitKind.MEASURABLE) {
+                    throw IllegalStateException("Target sub-habit is not measurable.")
+                }
+                HabitsAnalyticsEngine.resolveEffectiveConfig(
+                    revisions = bundle.revisions,
+                    subHabitId = subHabitId,
+                    fallbackStatus = sub.status,
+                    fallbackSchedule = sub.schedule,
+                    fallbackMeasurable = sub.measurable,
+                    dateIso = dateIso,
+                    createdDateIso = HabitLocalCalendar.epochMillisToLocalIso(sub.createdAt, tz)
+                )?.measurable ?: sub.measurable
+            }
+
+            val key = HabitRecordEntity.buildRecordKey(habitId, subHabitId, dateIso)
+            val existing = dao.getRecordByKey(key)
+            val baseValue = existing?.numericValue ?: 0.0
+            val nextValue = BigDecimal.valueOf(baseValue)
+                .add(BigDecimal.valueOf(delta))
+                .toDouble()
+            val met = effectiveMeasurable?.isMet(nextValue) ?: (nextValue > 0.0)
+
+            dao.upsertRecord(
+                HabitRecordEntity(
+                    id = existing?.id ?: UUID.randomUUID().toString(),
+                    recordKey = key,
+                    habitId = habitId,
+                    subHabitId = subHabitId,
+                    dateIso = dateIso,
+                    recordKind = HabitEntity.KIND_MEASURABLE,
+                    isCompleted = met,
+                    numericValue = nextValue,
+                    snapshotTargetComparison = effectiveMeasurable?.comparison?.name,
+                    snapshotTargetValue = effectiveMeasurable?.targetValue,
+                    snapshotTargetUnit = effectiveMeasurable?.unit.orEmpty(),
+                    note = existing?.note.orEmpty(),
+                    recordedAt = existing?.recordedAt ?: now,
+                    updatedAt = now
+                )
+            )
+            DiagnosticRepository.log(
+                severity = LogSeverity.INFO,
+                source = "HabitsRepository",
+                description = "Incremented measurable habit entry (isSub=${subHabitId != null})"
+            )
+            nextValue
+        }.onFailure { err ->
+            DiagnosticRepository.log(
+                severity = LogSeverity.ERROR,
+                source = "HabitsRepository",
+                description = "Failed to increment measurable entry (${err::class.java.simpleName})"
+            )
+        }
+    }
+
+    /**
+     * Saves or clears a habit's daily note for [dateIso] without altering completion
+     * state or recorded numeric values. Clearing a note deletes the row only when no
+     * completion or numeric value remains.
+     */
+    suspend fun saveHabitDailyNote(
+        habitId: String,
+        dateIso: String,
+        note: String,
+        subHabitId: String? = null
+    ): Result<String> = writeMutex.withLock {
+        val validation = HabitsValidator.validateDailyNote(note)
+        if (validation is HabitValidationResult.Invalid) {
+            return@withLock Result.failure(IllegalArgumentException(validation.message))
+        }
+        runCatching {
+            val now = clock()
+            val tz = timeZoneProvider()
+            val todayIso = HabitLocalCalendar.epochMillisToLocalIso(now, tz)
+            if (!HabitLocalCalendar.isValidIsoDate(dateIso)) {
+                throw IllegalArgumentException("Invalid date format.")
+            }
+            if (dateIso > todayIso) {
+                throw IllegalArgumentException("Cannot save a daily note on a future date.")
+            }
+            val habit = dao.getHabitById(habitId)
+                ?: throw IllegalStateException("Habit not found.")
+            if (HabitMode.fromStorage(habit.mode) != HabitMode.HABIT) {
+                throw IllegalStateException("Target item is not a habit.")
+            }
+            if (HabitStatus.fromStorage(habit.status) != HabitStatus.ACTIVE) {
+                throw IllegalStateException("Cannot edit daily note while habit is paused or archived.")
+            }
+
+            val targetKind = if (subHabitId != null) {
+                val sub = dao.getSubHabitById(subHabitId)
+                    ?: throw IllegalStateException("Sub-habit not found.")
+                if (sub.parentHabitId != habitId || sub.isDeleted || HabitStatus.fromStorage(sub.status) != HabitStatus.ACTIVE) {
+                    throw IllegalStateException("Sub-habit is not active.")
+                }
+                sub.kind
+            } else {
+                if (habit.kind == HabitEntity.KIND_COMBINATION) {
+                    throw IllegalStateException("Daily notes apply to individual habits, not combination containers.")
+                }
+                habit.kind
+            }
+
+            val trimmed = note.trim()
+            val key = HabitRecordEntity.buildRecordKey(habitId, subHabitId, dateIso)
+            val existing = dao.getRecordByKey(key)
+
+            if (trimmed.isEmpty()) {
+                if (existing != null) {
+                    if (existing.isCompleted == null && existing.numericValue == null) {
+                        dao.deleteRecordByKey(key)
+                    } else {
+                        dao.upsertRecord(existing.copy(note = "", updatedAt = now))
+                    }
+                }
+            } else {
+                if (existing != null) {
+                    dao.upsertRecord(existing.copy(note = trimmed, updatedAt = now))
+                } else {
+                    dao.upsertRecord(
+                        HabitRecordEntity(
+                            id = UUID.randomUUID().toString(),
+                            recordKey = key,
+                            habitId = habitId,
+                            subHabitId = subHabitId,
+                            dateIso = dateIso,
+                            recordKind = targetKind,
+                            isCompleted = null,
+                            numericValue = null,
+                            snapshotTargetComparison = null,
+                            snapshotTargetValue = null,
+                            snapshotTargetUnit = "",
+                            note = trimmed,
+                            recordedAt = now,
+                            updatedAt = now
+                        )
+                    )
+                }
+            }
+            DiagnosticRepository.log(
+                severity = LogSeverity.INFO,
+                source = "HabitsRepository",
+                description = "Updated habit daily note (cleared=${trimmed.isEmpty()}, isSub=${subHabitId != null})"
+            )
+            trimmed
+        }.onFailure { err ->
+            DiagnosticRepository.log(
+                severity = LogSeverity.ERROR,
+                source = "HabitsRepository",
+                description = "Failed to save habit daily note (${err::class.java.simpleName})"
+            )
+        }
+    }
+
     suspend fun clearHabitRecord(
         habitId: String,
         dateIso: String,
         subHabitId: String? = null
     ): Result<Unit> = writeMutex.withLock {
         runCatching {
+            val now = clock()
             val key = HabitRecordEntity.buildRecordKey(habitId, subHabitId, dateIso)
-            dao.deleteRecordByKey(key)
+            val existing = dao.getRecordByKey(key) ?: return@runCatching
+            if (existing.note.isNotBlank()) {
+                dao.upsertRecord(
+                    existing.copy(
+                        isCompleted = null,
+                        numericValue = null,
+                        updatedAt = now
+                    )
+                )
+            } else {
+                dao.deleteRecordByKey(key)
+            }
             Unit
         }
     }
@@ -732,6 +962,34 @@ class HabitsRepository(
                 description = "Failed to delete habit/task (${err::class.java.simpleName})"
             )
         }
+    }
+
+    suspend fun archiveItems(itemIds: List<String>): BulkHabitActionResult {
+        val succeeded = mutableListOf<String>()
+        val failed = LinkedHashMap<String, String>()
+        for (id in itemIds.distinct()) {
+            val res = setItemStatus(id, HabitStatus.ARCHIVED)
+            res.onSuccess {
+                succeeded.add(id)
+            }.onFailure { err ->
+                failed[id] = err.message ?: "Unable to archive item."
+            }
+        }
+        return BulkHabitActionResult(succeededIds = succeeded, failedItems = failed)
+    }
+
+    suspend fun softDeleteItems(itemIds: List<String>): BulkHabitActionResult {
+        val succeeded = mutableListOf<String>()
+        val failed = LinkedHashMap<String, String>()
+        for (id in itemIds.distinct()) {
+            val res = softDeleteItem(id)
+            res.onSuccess {
+                succeeded.add(id)
+            }.onFailure { err ->
+                failed[id] = err.message ?: "Unable to delete item."
+            }
+        }
+        return BulkHabitActionResult(succeededIds = succeeded, failedItems = failed)
     }
 
     suspend fun reorderItems(orderedIds: List<String>): Result<Unit> = writeMutex.withLock {

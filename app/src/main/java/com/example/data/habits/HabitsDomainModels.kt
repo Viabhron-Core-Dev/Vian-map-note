@@ -212,6 +212,7 @@ data class HabitRecordModel(
     val snapshotComparison: HabitTargetComparison?,
     val snapshotTargetValue: Double?,
     val snapshotTargetUnit: String,
+    val note: String = "",
     val recordedAt: Long,
     val updatedAt: Long
 )
@@ -307,7 +308,17 @@ sealed class HabitValidationResult {
     data class Invalid(val message: String) : HabitValidationResult()
 }
 
+data class BulkHabitActionResult(
+    val succeededIds: List<String>,
+    val failedItems: Map<String, String>
+) {
+    val allSucceeded: Boolean get() = failedItems.isEmpty() && succeededIds.isNotEmpty()
+    val hasFailures: Boolean get() = failedItems.isNotEmpty()
+}
+
 object HabitsValidator {
+    const val MAX_DAILY_NOTE_LENGTH = 500
+
     fun validateHabitDraft(draft: HabitDraft): HabitValidationResult {
         val trimmedName = draft.name.trim()
         if (trimmedName.isEmpty()) {
@@ -411,6 +422,13 @@ object HabitsValidator {
         }
         if (value < 0.0) {
             return HabitValidationResult.Invalid("Recorded value cannot be negative.")
+        }
+        return HabitValidationResult.Valid
+    }
+
+    fun validateDailyNote(note: String): HabitValidationResult {
+        if (note.trim().length > MAX_DAILY_NOTE_LENGTH) {
+            return HabitValidationResult.Invalid("Daily note cannot exceed $MAX_DAILY_NOTE_LENGTH characters.")
         }
         return HabitValidationResult.Valid
     }
@@ -675,6 +693,7 @@ fun HabitBundleRelation.toDomainModel(): HabitItemModel {
             },
             snapshotTargetValue = rec.snapshotTargetValue,
             snapshotTargetUnit = rec.snapshotTargetUnit,
+            note = rec.note,
             recordedAt = rec.recordedAt,
             updatedAt = rec.updatedAt
         )

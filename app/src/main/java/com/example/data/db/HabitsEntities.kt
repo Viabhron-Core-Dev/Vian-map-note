@@ -1,5 +1,6 @@
 package com.example.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Entity
@@ -175,6 +176,7 @@ data class HabitRecordEntity(
     val snapshotTargetComparison: String? = null,
     val snapshotTargetValue: Double? = null,
     val snapshotTargetUnit: String = "",
+    @ColumnInfo(defaultValue = "") val note: String = "",
     val recordedAt: Long,
     val updatedAt: Long
 ) {

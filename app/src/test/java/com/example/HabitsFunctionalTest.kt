@@ -111,7 +111,7 @@ class HabitsFunctionalTest {
 
     @Test
     fun functional_01_migrationV4ToV5PreservesMapAndNotesDataAndEnforcesRestrictForeignKeys() = runBlocking {
-        assertEquals(5, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(6, AppDatabaseContract.CURRENT_VERSION)
         val (dbName, dbFile) = createTempDbName("test_migration_v4_v5")
 
         val sqliteV4 = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
@@ -158,7 +158,8 @@ class HabitsFunctionalTest {
                 AppDatabase.MIGRATION_1_2,
                 AppDatabase.MIGRATION_2_3,
                 AppDatabase.MIGRATION_3_4,
-                AppDatabase.MIGRATION_4_5
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6
             )
             .fallbackToDestructiveMigration(false)
             .allowMainThreadQueries()
@@ -215,7 +216,7 @@ class HabitsFunctionalTest {
         var nowMs = isoToNoonEpochMillis("2026-11-20", utc)
 
         val db1 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
             .allowMainThreadQueries()
             .build()
         val repo1 = HabitsRepository(db1.habitsDao(), clock = { nowMs }, timeZoneProvider = { utc })
@@ -257,7 +258,7 @@ class HabitsFunctionalTest {
 
         // Reopen database from disk (simulated app restart)
         val db2 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
             .allowMainThreadQueries()
             .build()
             .also { openDbs.add(it) }
@@ -743,5 +744,252 @@ class HabitsFunctionalTest {
         assertFalse(vm.uiState.value.isLoading)
         assertEquals(1, vm.uiState.value.gridItems.size)
         assertEquals(secretTaskName, vm.uiState.value.gridItems.first().name)
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. ROOM v5 -> v6 MIGRATION, ATOMIC MEASURABLE +1, DAILY NOTES & BULK OPS
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun functional_10_migrationV5ToV6PreservesAllDataAndAddsDefaultEmptyNoteColumn() = runBlocking {
+        assertEquals(6, AppDatabaseContract.CURRENT_VERSION)
+        val (dbName, dbFile) = createTempDbName("test_migration_v5_v6")
+
+        val sqliteV5 = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqliteV5.version = 5
+        // Authentic v5 schema created directly from the committed Room v5 schema export (5.json)
+        val v5SchemaFile = File("schemas/com.example.data.db.AppDatabase/5.json").takeIf { it.exists() }
+            ?: File("app/schemas/com.example.data.db.AppDatabase/5.json")
+        assertTrue("Authentic v5 schema must exist at ${v5SchemaFile.path}", v5SchemaFile.exists())
+        val v5Entities = org.json.JSONObject(v5SchemaFile.readText())
+            .getJSONObject("database")
+            .getJSONArray("entities")
+        for (i in 0 until v5Entities.length()) {
+            val entity = v5Entities.getJSONObject(i)
+            val tableName = entity.getString("tableName")
+            val createSql = entity.getString("createSql").replace("\${TABLE_NAME}", tableName)
+            sqliteV5.execSQL(createSql)
+            val indices = entity.optJSONArray("indices")
+            if (indices != null) {
+                for (j in 0 until indices.length()) {
+                    val idxSql = indices.getJSONObject(j)
+                        .getString("createSql")
+                        .replace("\${TABLE_NAME}", tableName)
+                    sqliteV5.execSQL(idxSql)
+                }
+            }
+        }
+
+        // Seed v5 data across Map, Notes, Habits, Records, and Task Logs
+        val nowMs = isoToNoonEpochMillis("2026-11-28", utc)
+        sqliteV5.execSQL("INSERT INTO `user_places` VALUES ('p_v5', 'Overlook', 39.9, 32.8, 'View', 'Road 5', 'placemark', 'v5', 1, NULL, $nowMs, $nowMs)")
+        sqliteV5.execSQL("INSERT INTO `notes` VALUES ('n_v5', 'Field Note', 'Keep safe', 'TEXT', 'DEFAULT', 0, 0, NULL, $nowMs, $nowMs)")
+        sqliteV5.execSQL("INSERT INTO `habits` VALUES ('h_v5_yn', 'Stretch', '🧘', '', 'HABIT', 'YES_NO', 'ACTIVE', 0, NULL, 0, 'DAILY', NULL, 0, '', NULL, NULL, '', NULL, '', NULL, NULL, NULL, NULL, $nowMs, $nowMs)")
+        sqliteV5.execSQL("INSERT INTO `habits` VALUES ('h_v5_m', 'Water', '💧', '', 'HABIT', 'MEASURABLE', 'ACTIVE', 0, NULL, 1, 'DAILY', NULL, 0, '', 'AT_LEAST', 8.0, 'cups', NULL, '', NULL, NULL, NULL, NULL, $nowMs, $nowMs)")
+        sqliteV5.execSQL("INSERT INTO `habits` VALUES ('t_v5', 'Read Book', '📘', '', 'TASK', 'YES_NO', 'ACTIVE', 0, NULL, 2, 'DAILY', NULL, 0, '', NULL, NULL, '', 10, 'chapters', '2026-12-10', NULL, NULL, NULL, $nowMs, $nowMs)")
+        sqliteV5.execSQL("INSERT INTO `habit_config_revisions` VALUES ('rev_v5_1', 'h_v5_yn', NULL, '2026-11-28', $nowMs, 'ACTIVE', 'DAILY', NULL, 0, '', NULL, NULL, '')")
+        sqliteV5.execSQL("INSERT INTO `habit_config_revisions` VALUES ('rev_v5_2', 'h_v5_m', NULL, '2026-11-28', $nowMs, 'ACTIVE', 'DAILY', NULL, 0, '', 'AT_LEAST', 8.0, 'cups')")
+        val ynKey = com.example.data.db.HabitRecordEntity.buildRecordKey("h_v5_yn", null, "2026-11-28")
+        val mKey = com.example.data.db.HabitRecordEntity.buildRecordKey("h_v5_m", null, "2026-11-28")
+        sqliteV5.execSQL("INSERT INTO `habit_records` VALUES ('rec_v5_yn', '$ynKey', 'h_v5_yn', NULL, '2026-11-28', 'YES_NO', 1, NULL, NULL, NULL, '', $nowMs, $nowMs)")
+        sqliteV5.execSQL("INSERT INTO `habit_records` VALUES ('rec_v5_m', '$mKey', 'h_v5_m', NULL, '2026-11-28', 'MEASURABLE', NULL, 4.5, 'AT_LEAST', 8.0, 'cups', $nowMs, $nowMs)")
+        sqliteV5.execSQL("INSERT INTO `task_progress_logs` VALUES ('tlog_v5_1', 't_v5', '2026-11-27', 3, 3, 'Ch 1-3', $nowMs)")
+        sqliteV5.close()
+
+        val migrated = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6
+            )
+            .fallbackToDestructiveMigration(false)
+            .allowMainThreadQueries()
+            .build()
+            .also { openDbs.add(it) }
+
+        // Map & Notes data survived
+        assertEquals("Overlook", migrated.userPlaceDao().getPlaceById("p_v5")?.name)
+        assertEquals("Field Note", migrated.notesDao().getNoteWithItemsById("n_v5")?.note?.title)
+
+        // Existing v5 habit records survived with default empty note
+        val ynRecord = migrated.habitsDao().getRecordsForHabit("h_v5_yn").single()
+        assertEquals(true, ynRecord.isCompleted)
+        assertEquals("", ynRecord.note)
+
+        val mRecord = migrated.habitsDao().getRecordsForHabit("h_v5_m").single()
+        assertEquals(4.5, mRecord.numericValue!!, 0.0001)
+        assertEquals("", mRecord.note)
+
+        val taskLogs = migrated.habitsDao().getTaskProgressLogsForHabit("t_v5")
+        assertEquals(1, taskLogs.size)
+        assertEquals(3, taskLogs.first().deltaUnits)
+
+        // Post-migration daily note write works and preserves existing completion state
+        val repo = HabitsRepository(migrated.habitsDao(), clock = { nowMs }, timeZoneProvider = { utc })
+        repo.saveHabitDailyNote("h_v5_yn", "2026-11-28", "Felt great after running").getOrThrow()
+        val updatedYn = migrated.habitsDao().getRecordsForHabit("h_v5_yn").single()
+        assertEquals(true, updatedYn.isCompleted)
+        assertEquals("Felt great after running", updatedYn.note)
+    }
+
+    @Test
+    fun functional_11_measurableAtomicIncrementHandlesNullDecimalsConcurrencyAndGuards() = runBlocking {
+        val db = openInMemoryDb()
+        val nowMs = isoToNoonEpochMillis("2026-11-28", utc)
+        val repo = HabitsRepository(db.habitsDao(), clock = { nowMs }, timeZoneProvider = { utc })
+
+        val habit = repo.createHabit(
+            HabitDraft(
+                name = "Hydrate",
+                kind = HabitKind.MEASURABLE,
+                schedule = HabitScheduleConfig(HabitScheduleType.DAILY),
+                measurable = HabitMeasurableConfig(HabitTargetComparison.AT_LEAST, 8.0, "cups")
+            )
+        ).getOrThrow()
+
+        // 1. Null -> 1.0
+        val firstValue = repo.incrementMeasurableValue(habit.id, "2026-11-28").getOrThrow()
+        assertEquals(1.0, firstValue, 0.0001)
+        val firstRecord = db.habitsDao().getRecordsForHabit(habit.id).single { it.dateIso == "2026-11-28" }
+        assertEquals(1.0, firstRecord.numericValue!!, 0.0001)
+        assertEquals(8.0, firstRecord.snapshotTargetValue!!, 0.0001)
+        assertEquals("cups", firstRecord.snapshotTargetUnit)
+
+        // 2. Decimal 4.5 -> 5.5 (never overwrites with 1)
+        repo.recordMeasurableValue(habit.id, "2026-11-27", 4.5).getOrThrow()
+        val decimalInc = repo.incrementMeasurableValue(habit.id, "2026-11-27").getOrThrow()
+        assertEquals(5.5, decimalInc, 0.0001)
+
+        // 3. 10 concurrent +1 increments on 2026-11-27 -> exact 15.5, zero lost taps, 1 row in DB
+        coroutineScope {
+            (1..10).map {
+                async { repo.incrementMeasurableValue(habit.id, "2026-11-27") }
+            }.awaitAll()
+        }
+        val records = db.habitsDao().getRecordsForHabit(habit.id).filter { it.dateIso == "2026-11-27" }
+        assertEquals(1, records.size)
+        assertEquals(15.5, records.single().numericValue!!, 0.0001)
+
+        // 4. Reject future date and paused/archived items
+        assertTrue(repo.incrementMeasurableValue(habit.id, "2026-11-29").isFailure)
+        repo.setItemStatus(habit.id, HabitStatus.PAUSED).getOrThrow()
+        assertTrue(repo.incrementMeasurableValue(habit.id, "2026-11-28").isFailure)
+        repo.setItemStatus(habit.id, HabitStatus.ARCHIVED).getOrThrow()
+        assertTrue(repo.incrementMeasurableValue(habit.id, "2026-11-28").isFailure)
+    }
+
+    @Test
+    fun functional_12_dailyNotesNeverAffectCompletionStreaksOrAnalyticsAndRespectPrivacy() = runBlocking {
+        val db = openInMemoryDb()
+        var nowMs = isoToNoonEpochMillis("2026-11-25", utc)
+        val repo = HabitsRepository(db.habitsDao(), clock = { nowMs }, timeZoneProvider = { utc })
+
+        val daily = repo.createHabit(
+            HabitDraft(name = "Meditate", kind = HabitKind.YES_NO, schedule = HabitScheduleConfig(HabitScheduleType.DAILY))
+        ).getOrThrow()
+        val weekly = repo.createHabit(
+            HabitDraft(
+                name = "Run 3x",
+                kind = HabitKind.YES_NO,
+                schedule = HabitScheduleConfig(HabitScheduleType.WEEKLY_TARGET, weeklyTargetCount = 3)
+            )
+        ).getOrThrow()
+
+        nowMs = isoToNoonEpochMillis("2026-11-28", utc)
+        DiagnosticRepository.clear(logNotice = false)
+        val canaryDailyNote = "CANARY_DAILY_NOTE_SECRET_4491"
+
+        // Save daily note on incomplete today & past days -> MUST NOT mark completed or affect streaks/rates
+        repo.saveHabitDailyNote(daily.id, "2026-11-28", canaryDailyNote).getOrThrow()
+        repo.saveHabitDailyNote(daily.id, "2026-11-27", "Rest day note").getOrThrow()
+        repo.saveHabitDailyNote(weekly.id, "2026-11-27", "Weekly note only").getOrThrow()
+
+        val dailyLoaded = repo.getItemById(daily.id)!!
+        val todayEval = HabitsAnalyticsEngine.evaluateHabitDay(dailyLoaded, "2026-11-28", "2026-11-28", utc)
+        assertEquals(HabitDayOutcome.PENDING_TODAY, todayEval.outcome)
+        assertFalse(todayEval.isMet)
+        assertEquals(canaryDailyNote, todayEval.dailyNote)
+
+        val pastEval = HabitsAnalyticsEngine.evaluateHabitDay(dailyLoaded, "2026-11-27", "2026-11-28", utc)
+        assertEquals(HabitDayOutcome.MISSED, pastEval.outcome)
+        assertFalse(pastEval.isMet)
+        assertEquals("Rest day note", pastEval.dailyNote)
+
+        val dailyStats = HabitsAnalyticsEngine.computeHabitAnalytics(dailyLoaded, "2026-11-28", StatsPeriod.ALL_TIME, utc)
+        assertEquals(0, dailyStats.streak.currentStreak)
+        assertEquals(0, dailyStats.completionRate.completedCount)
+
+        // Weekly habit with note-only past day remains WEEKLY_OPEN with 0 weekly completions
+        val weeklyLoaded = repo.getItemById(weekly.id)!!
+        val weeklyEval = HabitsAnalyticsEngine.evaluateHabitDay(weeklyLoaded, "2026-11-27", "2026-11-28", utc)
+        assertEquals(HabitDayOutcome.WEEKLY_OPEN, weeklyEval.outcome)
+        val weeklyStats = HabitsAnalyticsEngine.computeHabitAnalytics(weeklyLoaded, "2026-11-28", StatsPeriod.ALL_TIME, utc)
+        assertEquals(0, weeklyStats.currentWeekCompletedDays)
+
+        // Toggling completion preserves existing note; clearing completion preserves existing note
+        repo.toggleYesNoCheckIn(daily.id, "2026-11-28").getOrThrow()
+        var todayRec = db.habitsDao().getRecordsForHabit(daily.id).first { it.dateIso == "2026-11-28" }
+        assertEquals(true, todayRec.isCompleted)
+        assertEquals(canaryDailyNote, todayRec.note)
+
+        // Editing note while completed preserves completion; clearing note preserves completion
+        repo.saveHabitDailyNote(daily.id, "2026-11-28", "Updated reflection").getOrThrow()
+        todayRec = db.habitsDao().getRecordsForHabit(daily.id).first { it.dateIso == "2026-11-28" }
+        assertEquals(true, todayRec.isCompleted)
+        assertEquals("Updated reflection", todayRec.note)
+
+        repo.saveHabitDailyNote(daily.id, "2026-11-28", "").getOrThrow()
+        todayRec = db.habitsDao().getRecordsForHabit(daily.id).first { it.dateIso == "2026-11-28" }
+        assertEquals(true, todayRec.isCompleted)
+        assertEquals("", todayRec.note)
+
+        // Clearing note on note-only past day removes orphan row cleanly
+        repo.saveHabitDailyNote(daily.id, "2026-11-27", "").getOrThrow()
+        assertFalse(db.habitsDao().getRecordsForHabit(daily.id).any { it.dateIso == "2026-11-27" })
+
+        // Daily note content never leaks to DiagnosticRepository
+        val exportReport = DiagnosticRepository.getExportReport()
+        assertFalse("Diagnostic logs leaked daily note!", exportReport.contains(canaryDailyNote))
+        assertFalse("Diagnostic logs leaked updated reflection!", exportReport.contains("Updated reflection"))
+    }
+
+    @Test
+    fun functional_13_taskDateScopedIncrementsAndBulkArchiveDeleteWithPartialFailureReporting() = runBlocking {
+        val db = openInMemoryDb()
+        val nowMs = isoToNoonEpochMillis("2026-11-28", utc)
+        val repo = HabitsRepository(db.habitsDao(), clock = { nowMs }, timeZoneProvider = { utc })
+
+        val h1 = repo.createHabit(HabitDraft(name = "Walk", kind = HabitKind.YES_NO, schedule = HabitScheduleConfig(HabitScheduleType.DAILY))).getOrThrow()
+        val task = repo.createTask(TaskDraft(name = "Read Chapters", totalQuota = 10, unit = "chapters")).getOrThrow()
+        repo.toggleYesNoCheckIn(h1.id, "2026-11-28").getOrThrow()
+
+        // Task date-scoped progress logs project accurately into the 4 date columns
+        repo.logTaskProgressIncrement(task.id, 1, dateIso = "2026-11-28").getOrThrow()
+        repo.logTaskProgressIncrement(task.id, 2, dateIso = "2026-11-26").getOrThrow()
+        repo.logTaskProgressIncrement(task.id, 1, dateIso = "2026-11-26").getOrThrow()
+        // Future date rejected
+        assertTrue(repo.logTaskProgressIncrement(task.id, 1, dateIso = "2026-11-29").isFailure)
+
+        val cols = buildRecentHabitDateColumns(nowMs, timeZone = utc)
+        val taskGridRow = HabitsAnalyticsEngine.toGridItem(repo.getItemById(task.id)!!, cols, "2026-11-28", utc) as HabitGridItem.TaskRow
+        assertEquals(4, taskGridRow.completedUnits)
+        assertEquals(listOf(1, 0, 3, 0), taskGridRow.dailyUnits)
+
+        // Bulk Archive with partial failure (1 valid + 1 nonexistent) reports exact counts and preserves history
+        val archiveResult = repo.archiveItems(listOf(h1.id, "nonexistent_id"))
+        assertEquals(listOf(h1.id), archiveResult.succeededIds)
+        assertEquals(1, archiveResult.failedItems.size)
+        assertTrue(archiveResult.failedItems.containsKey("nonexistent_id"))
+        assertEquals(1, repo.observeArchivedItems().first().size)
+        assertEquals(1, db.habitsDao().getRecordsForHabit(h1.id).size)
+
+        // Bulk Soft-Delete with partial failure (1 valid task + 1 nonexistent) hides task while preserving logs
+        val deleteResult = repo.softDeleteItems(listOf(task.id, "missing_task_id"))
+        assertEquals(listOf(task.id), deleteResult.succeededIds)
+        assertEquals(1, deleteResult.failedItems.size)
+        assertEquals(0, repo.observeActiveItems().first().size)
+        assertEquals(3, db.habitsDao().getTaskProgressLogsForHabit(task.id).size)
     }
 }

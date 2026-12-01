@@ -2,9 +2,11 @@ package com.example.ui.habits
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -84,14 +87,19 @@ import com.example.ui.theme.TextDarkSecondary
 
 private val DAY_COLUMN_WIDTH = 48.dp
 private val RIGHT_GRID_WIDTH = DAY_COLUMN_WIDTH * 4
-private val MIN_INFO_COLUMN_WIDTH = 168.dp
-private val MIN_GRID_WIDTH = MIN_INFO_COLUMN_WIDTH + RIGHT_GRID_WIDTH
+private val CARD_HORIZONTAL_INSET = 8.dp
+private val CARD_CORNER_RADIUS = 12.dp
+private val MIN_INFO_COLUMN_WIDTH = 152.dp
+private val MIN_GRID_WIDTH = MIN_INFO_COLUMN_WIDTH + RIGHT_GRID_WIDTH + (CARD_HORIZONTAL_INSET * 2)
 
+private val GridCanvasBg = Color(0xFFF3F5F8)
 private val GridHeaderBg = Color(0xFFF5F7FA)
 private val GridDividerColor = Color(0xFFE2E8F0)
 private val GridSubRowBg = Color(0xFFF8FAFC)
+private val SelectedCardBg = Color(0xFFEBF7F5)
 private val TodayColumnTint = Color(0x1400897B)
 private val CompletedCellTint = Color(0x1416A34A)
+private val TaskCellLoggedTint = Color(0x18D97706)
 private val CompletedCheckGreen = Color(0xFF16A34A)
 private val MissedCrossRed = Color(0x99DC2626)
 private val MeasurableOffTargetAmber = Color(0xFFB45309)
@@ -117,8 +125,16 @@ fun HabitsTabScreen(
     onToggleCombinationExpanded: (String) -> Unit = {},
     onRequestAdd: () -> Unit = {},
     onHabitCellClick: ((habitId: String, dateIso: String) -> Unit)? = null,
+    onHabitCellLongClick: ((habitId: String, dateIso: String) -> Unit)? = null,
     onSubHabitCellClick: ((habitId: String, subHabitId: String, dateIso: String) -> Unit)? = null,
+    onSubHabitCellLongClick: ((habitId: String, subHabitId: String, dateIso: String) -> Unit)? = null,
+    onTaskCellClick: ((taskId: String, dateIso: String) -> Unit)? = null,
+    onTaskCellLongClick: ((taskId: String, dateIso: String) -> Unit)? = null,
     onItemClick: ((itemId: String) -> Unit)? = null,
+    onItemLongClick: ((itemId: String) -> Unit)? = null,
+    isSelectionMode: Boolean = false,
+    selectedItemIds: Set<String> = emptySet(),
+    onToggleItemSelection: ((itemId: String) -> Unit)? = null,
     onTaskProgressClick: ((taskId: String) -> Unit)? = null,
     isLoading: Boolean = false,
     errorMessage: String? = null,
@@ -131,7 +147,7 @@ fun HabitsTabScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(SurfaceWhite)
+            .background(GridCanvasBg)
             .testTag("habits_tab_root")
     ) {
         val gridWidth = maxOf(maxWidth, MIN_GRID_WIDTH)
@@ -153,6 +169,7 @@ fun HabitsTabScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .background(SurfaceWhite)
                         .testTag("habits_loading_state"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -191,6 +208,7 @@ fun HabitsTabScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .background(SurfaceWhite)
                 )
             }
         } else {
@@ -224,50 +242,72 @@ fun HabitsTabScreen(
                             .weight(1f)
                             .fillMaxWidth()
                             .testTag("habits_grid_list"),
-                        contentPadding = PaddingValues(bottom = 24.dp)
+                        contentPadding = PaddingValues(
+                            start = CARD_HORIZONTAL_INSET,
+                            end = CARD_HORIZONTAL_INSET,
+                            top = 8.dp,
+                            bottom = 24.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items.forEach { entry ->
                             when (entry) {
                                 is HabitGridItem.HabitRow -> {
                                     val isExpanded = entry.kind == HabitKind.COMBINATION &&
                                         entry.id in expandedCombinationIds
+                                    val isSelected = entry.id in selectedItemIds
 
                                     item(key = "habit_${entry.id}") {
-                                        HabitGridRowItem(
-                                            item = entry,
-                                            dateColumns = safeDateColumns,
-                                            isExpanded = isExpanded,
-                                            onToggleExpand = { onToggleCombinationExpanded(entry.id) },
-                                            onItemClick = onItemClick,
-                                            onCellClick = onHabitCellClick
-                                        )
-                                        if (!isExpanded || entry.subHabits.isEmpty()) {
-                                            HorizontalDivider(
-                                                thickness = 0.75.dp,
-                                                color = GridDividerColor
-                                            )
-                                        }
-                                    }
-
-                                    if (isExpanded && entry.subHabits.isNotEmpty()) {
-                                        entry.subHabits.forEachIndexed { subIndex, sub ->
-                                            item(key = "sub_${entry.id}_${sub.id}") {
-                                                HorizontalDivider(
-                                                    thickness = 0.5.dp,
-                                                    color = GridDividerColor
-                                                )
-                                                SubHabitGridRowItem(
-                                                    parentId = entry.id,
-                                                    parentPaused = entry.isPaused,
-                                                    subHabit = sub,
+                                        Surface(
+                                            shape = RoundedCornerShape(CARD_CORNER_RADIUS),
+                                            color = when {
+                                                isSelected -> SelectedCardBg
+                                                entry.isPaused -> GridSubRowBg
+                                                else -> SurfaceWhite
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) NotesTealAccent else GridDividerColor
+                                            ),
+                                            tonalElevation = 0.dp,
+                                            shadowElevation = 0.dp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .semantics { selected = isSelected }
+                                                .testTag("habit_card_${entry.id}")
+                                        ) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                HabitGridRowItem(
+                                                    item = entry,
                                                     dateColumns = safeDateColumns,
-                                                    onSubCellClick = onSubHabitCellClick
+                                                    isExpanded = isExpanded,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = isSelected,
+                                                    onToggleExpand = { onToggleCombinationExpanded(entry.id) },
+                                                    onItemClick = onItemClick,
+                                                    onItemLongClick = onItemLongClick,
+                                                    onToggleSelection = onToggleItemSelection,
+                                                    onCellClick = onHabitCellClick,
+                                                    onCellLongClick = onHabitCellLongClick
                                                 )
-                                                if (subIndex == entry.subHabits.lastIndex) {
-                                                    HorizontalDivider(
-                                                        thickness = 0.75.dp,
-                                                        color = GridDividerColor
-                                                    )
+
+                                                if (isExpanded && entry.subHabits.isNotEmpty()) {
+                                                    entry.subHabits.forEach { sub ->
+                                                        HorizontalDivider(
+                                                            thickness = 0.5.dp,
+                                                            color = GridDividerColor
+                                                        )
+                                                        SubHabitGridRowItem(
+                                                            parentId = entry.id,
+                                                            parentPaused = entry.isPaused,
+                                                            subHabit = sub,
+                                                            dateColumns = safeDateColumns,
+                                                            isSelectionMode = isSelectionMode,
+                                                            onToggleParentSelection = onToggleItemSelection,
+                                                            onSubCellClick = onSubHabitCellClick,
+                                                            onSubCellLongClick = onSubHabitCellLongClick
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -275,16 +315,40 @@ fun HabitsTabScreen(
                                 }
 
                                 is HabitGridItem.TaskRow -> {
+                                    val isSelected = entry.id in selectedItemIds
+
                                     item(key = "task_${entry.id}") {
-                                        TaskGridRowItem(
-                                            item = entry,
-                                            onItemClick = onItemClick,
-                                            onTaskProgressClick = onTaskProgressClick
-                                        )
-                                        HorizontalDivider(
-                                            thickness = 0.75.dp,
-                                            color = GridDividerColor
-                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(CARD_CORNER_RADIUS),
+                                            color = when {
+                                                isSelected -> SelectedCardBg
+                                                entry.isPaused -> GridSubRowBg
+                                                else -> SurfaceWhite
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) NotesTealAccent else GridDividerColor
+                                            ),
+                                            tonalElevation = 0.dp,
+                                            shadowElevation = 0.dp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .semantics { selected = isSelected }
+                                                .testTag("task_card_${entry.id}")
+                                        ) {
+                                            TaskGridRowItem(
+                                                item = entry,
+                                                dateColumns = safeDateColumns,
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = isSelected,
+                                                onItemClick = onItemClick,
+                                                onItemLongClick = onItemLongClick,
+                                                onToggleSelection = onToggleItemSelection,
+                                                onTaskCellClick = onTaskCellClick,
+                                                onTaskCellLongClick = onTaskCellLongClick,
+                                                onTaskProgressClick = onTaskProgressClick
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -305,13 +369,14 @@ private fun HabitsDateHeaderRow(
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
             .background(GridHeaderBg)
+            .padding(horizontal = CARD_HORIZONTAL_INSET)
             .testTag("habits_date_header_row"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Text(
@@ -371,14 +436,20 @@ private fun HabitsDateHeaderRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HabitGridRowItem(
     item: HabitGridItem.HabitRow,
     dateColumns: List<HabitsDateColumn>,
     isExpanded: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onToggleExpand: () -> Unit,
     onItemClick: ((String) -> Unit)?,
-    onCellClick: ((habitId: String, dateIso: String) -> Unit)?
+    onItemLongClick: ((String) -> Unit)?,
+    onToggleSelection: ((String) -> Unit)?,
+    onCellClick: ((habitId: String, dateIso: String) -> Unit)?,
+    onCellLongClick: ((habitId: String, dateIso: String) -> Unit)?
 ) {
     val isCombination = item.kind == HabitKind.COMBINATION
     val pausedLabel = stringResource(id = R.string.habits_paused_label)
@@ -393,9 +464,21 @@ private fun HabitGridRowItem(
     }
 
     val infoClickModifier = when {
-        onItemClick != null -> Modifier.clickable(
+        isSelectionMode -> Modifier.combinedClickable(
+            role = Role.Checkbox,
+            onClick = { onToggleSelection?.invoke(item.id) },
+            onLongClick = { onToggleSelection?.invoke(item.id) }
+        )
+        onItemClick != null || onItemLongClick != null -> Modifier.combinedClickable(
             role = Role.Button,
-            onClick = { onItemClick(item.id) }
+            onClick = {
+                if (onItemClick != null) {
+                    onItemClick(item.id)
+                } else if (isCombination) {
+                    onToggleExpand()
+                }
+            },
+            onLongClick = onItemLongClick?.let { cb -> { cb(item.id) } }
         )
         isCombination -> Modifier.clickable(
             role = Role.Button,
@@ -408,9 +491,8 @@ private fun HabitGridRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .heightIn(min = 56.dp)
-            .background(if (item.isPaused) GridSubRowBg else SurfaceWhite)
-            .alpha(if (item.isPaused) 0.65f else 1f)
+            .heightIn(min = 58.dp)
+            .alpha(if (item.isPaused && !isSelected) 0.72f else 1f)
             .testTag("habit_row_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -419,16 +501,28 @@ private fun HabitGridRowItem(
                 .weight(1f)
                 .fillMaxHeight()
                 .then(infoClickModifier)
-                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                .testTag("habit_info_${item.id}"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CompactProgressRing(
-                progress = if (item.isPaused) 0f else item.progressFraction,
-                activeColor = ringColor,
-                size = 26.dp,
-                strokeWidth = 2.75.dp,
-                centerIcon = if (item.isPaused) Icons.Outlined.PauseCircle else null
-            )
+            if (isSelectionMode) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (isSelected) NotesTealAccent else TextDarkMuted,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .testTag("habit_select_indicator_${item.id}")
+                )
+            } else {
+                CompactProgressRing(
+                    progress = if (item.isPaused) 0f else item.progressFraction,
+                    activeColor = ringColor,
+                    size = 26.dp,
+                    strokeWidth = 2.75.dp,
+                    centerIcon = if (item.isPaused) Icons.Outlined.PauseCircle else null
+                )
+            }
 
             if (!item.icon.isNullOrBlank()) {
                 Spacer(modifier = Modifier.width(6.dp))
@@ -534,15 +628,23 @@ private fun HabitGridRowItem(
                     else -> rawState
                 }
 
+                val hasDailyNote = !column.isFuture && (item.dayHasNotes.getOrNull(index) == true)
+                val canMutateCell = !isSelectionMode && !isCombination && !item.isPaused && !item.isArchived && !column.isFuture
+
                 HabitDayCell(
                     itemName = item.name,
                     dateColumn = column,
                     cellState = safeState,
+                    hasDailyNote = hasDailyNote,
                     testTag = "habit_cell_${item.id}_$index",
-                    onClick = if (isCombination) {
-                        onToggleExpand
-                    } else if (onCellClick != null && !item.isPaused && !column.isFuture) {
-                        { onCellClick(item.id, column.dateIso) }
+                    onClick = when {
+                        isSelectionMode -> onToggleSelection?.let { cb -> { cb(item.id) } }
+                        isCombination -> onToggleExpand
+                        canMutateCell && onCellClick != null -> ({ onCellClick(item.id, column.dateIso) })
+                        else -> null
+                    },
+                    onLongClick = if (canMutateCell && onCellLongClick != null) {
+                        { onCellLongClick(item.id, column.dateIso) }
                     } else {
                         null
                     }
@@ -558,7 +660,10 @@ private fun SubHabitGridRowItem(
     parentPaused: Boolean,
     subHabit: SubHabitGridRow,
     dateColumns: List<HabitsDateColumn>,
-    onSubCellClick: ((habitId: String, subHabitId: String, dateIso: String) -> Unit)?
+    isSelectionMode: Boolean,
+    onToggleParentSelection: ((String) -> Unit)?,
+    onSubCellClick: ((habitId: String, subHabitId: String, dateIso: String) -> Unit)?,
+    onSubCellLongClick: ((habitId: String, subHabitId: String, dateIso: String) -> Unit)?
 ) {
     val isPaused = parentPaused || subHabit.isPaused
     val pausedLabel = stringResource(id = R.string.habits_paused_label)
@@ -577,6 +682,16 @@ private fun SubHabitGridRowItem(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                .then(
+                    if (isSelectionMode && onToggleParentSelection != null) {
+                        Modifier.clickable(
+                            role = Role.Checkbox,
+                            onClick = { onToggleParentSelection(parentId) }
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -642,13 +757,22 @@ private fun SubHabitGridRowItem(
                     else -> rawState
                 }
 
+                val hasDailyNote = !column.isFuture && (subHabit.dayHasNotes.getOrNull(index) == true)
+                val canMutateSubCell = !isSelectionMode && !isPaused && !column.isFuture
+
                 HabitDayCell(
                     itemName = subHabit.name,
                     dateColumn = column,
                     cellState = safeState,
+                    hasDailyNote = hasDailyNote,
                     testTag = "subhabit_cell_${parentId}_${subHabit.id}_$index",
-                    onClick = if (onSubCellClick != null && !isPaused && !column.isFuture) {
-                        { onSubCellClick(parentId, subHabit.id, column.dateIso) }
+                    onClick = when {
+                        isSelectionMode -> onToggleParentSelection?.let { cb -> { cb(parentId) } }
+                        canMutateSubCell && onSubCellClick != null -> ({ onSubCellClick(parentId, subHabit.id, column.dateIso) })
+                        else -> null
+                    },
+                    onLongClick = if (canMutateSubCell && onSubCellLongClick != null) {
+                        { onSubCellLongClick(parentId, subHabit.id, column.dateIso) }
                     } else {
                         null
                     }
@@ -658,10 +782,18 @@ private fun SubHabitGridRowItem(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TaskGridRowItem(
     item: HabitGridItem.TaskRow,
+    dateColumns: List<HabitsDateColumn>,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onItemClick: ((String) -> Unit)?,
+    onItemLongClick: ((String) -> Unit)?,
+    onToggleSelection: ((String) -> Unit)?,
+    onTaskCellClick: ((taskId: String, dateIso: String) -> Unit)?,
+    onTaskCellLongClick: ((taskId: String, dateIso: String) -> Unit)?,
     onTaskProgressClick: ((String) -> Unit)? = null
 ) {
     val isCompleted = item.status == TaskQuotaStatus.COMPLETED
@@ -677,17 +809,17 @@ private fun TaskGridRowItem(
         TaskQuotaStatus.NOT_STARTED -> Icons.Outlined.RadioButtonUnchecked
     }
 
-    val infoClickModifier = if (onItemClick != null) {
-        Modifier.clickable(role = Role.Button, onClick = { onItemClick(item.id) })
-    } else {
-        Modifier
-    }
-
-    val quotaClickModifier = when {
-        onTaskProgressClick != null && !item.isPaused && !item.isArchived ->
-            Modifier.clickable(role = Role.Button, onClick = { onTaskProgressClick(item.id) })
-        onItemClick != null ->
-            Modifier.clickable(role = Role.Button, onClick = { onItemClick(item.id) })
+    val infoClickModifier = when {
+        isSelectionMode -> Modifier.combinedClickable(
+            role = Role.Checkbox,
+            onClick = { onToggleSelection?.invoke(item.id) },
+            onLongClick = { onToggleSelection?.invoke(item.id) }
+        )
+        onItemClick != null || onItemLongClick != null -> Modifier.combinedClickable(
+            role = Role.Button,
+            onClick = { onItemClick?.invoke(item.id) },
+            onLongClick = onItemLongClick?.let { cb -> { cb(item.id) } }
+        )
         else -> Modifier
     }
 
@@ -695,9 +827,8 @@ private fun TaskGridRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .heightIn(min = 56.dp)
-            .background(if (item.isPaused) GridSubRowBg else SurfaceWhite)
-            .alpha(if (item.isPaused) 0.65f else 1f)
+            .heightIn(min = 64.dp)
+            .alpha(if (item.isPaused && !isSelected) 0.72f else 1f)
             .testTag("task_row_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -706,16 +837,28 @@ private fun TaskGridRowItem(
                 .weight(1f)
                 .fillMaxHeight()
                 .then(infoClickModifier)
-                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                .testTag("task_info_${item.id}"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CompactProgressRing(
-                progress = item.progressFraction,
-                activeColor = accentColor,
-                size = 26.dp,
-                strokeWidth = 2.75.dp,
-                centerIcon = if (item.isPaused) Icons.Outlined.PauseCircle else null
-            )
+            if (isSelectionMode) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = null,
+                    tint = if (isSelected) NotesTealAccent else TextDarkMuted,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .testTag("task_select_indicator_${item.id}")
+                )
+            } else {
+                CompactProgressRing(
+                    progress = item.progressFraction,
+                    activeColor = accentColor,
+                    size = 26.dp,
+                    strokeWidth = 2.75.dp,
+                    centerIcon = if (item.isPaused) Icons.Outlined.PauseCircle else null
+                )
+            }
 
             if (!item.icon.isNullOrBlank()) {
                 Spacer(modifier = Modifier.width(6.dp))
@@ -749,69 +892,33 @@ private fun TaskGridRowItem(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-
-        // Right slot matches exact 4-column width (192dp) while presenting finite quota status
-        // without recurring missed-day crosses or daily habit streak indicators.
-        Box(
-            modifier = Modifier
-                .width(RIGHT_GRID_WIDTH)
-                .fillMaxHeight()
-                .then(quotaClickModifier)
-                .testTag("task_quota_zone_${item.id}"),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(0.5.dp)
-                    .fillMaxHeight()
-                    .background(GridDividerColor)
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = statusIcon,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = item.status.label,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = accentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("task_status_${item.id}")
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = statusIcon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(12.dp)
+                    )
                     Text(
-                        text = "${item.progressPercent}%",
-                        fontSize = 11.sp,
+                        text = item.status.label,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("task_status_${item.id}")
+                    )
+                    Text(
+                        text = "· ${item.progressPercent}%",
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = TextDarkPrimary,
+                        color = TextDarkMuted,
                         maxLines = 1
                     )
                 }
-
                 LinearProgressIndicator(
                     progress = { item.progressFraction },
                     color = accentColor,
@@ -819,24 +926,159 @@ private fun TaskGridRowItem(
                     strokeCap = StrokeCap.Round,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+            }
+        }
+
+        // Four date cells aligned 1:1 with habit date columns, representing date-scoped task progress
+        // without introducing recurring-habit missed-day crosses or streak indicators.
+        Row(modifier = Modifier.fillMaxHeight()) {
+            dateColumns.forEachIndexed { index, column ->
+                val unitsOnDate = item.dailyUnits.getOrElse(index) { 0 }
+                val canMutateCell = !isSelectionMode && !item.isPaused && !item.isArchived && !column.isFuture
+
+                TaskDayCell(
+                    taskName = item.name,
+                    dateColumn = column,
+                    unitsOnDate = unitsOnDate,
+                    isCompleted = isCompleted,
+                    testTag = "task_cell_${item.id}_$index",
+                    onClick = when {
+                        isSelectionMode -> onToggleSelection?.let { cb -> { cb(item.id) } }
+                        canMutateCell && onTaskCellClick != null -> ({ onTaskCellClick(item.id, column.dateIso) })
+                        canMutateCell && onTaskProgressClick != null -> ({ onTaskProgressClick(item.id) })
+                        else -> null
+                    },
+                    onLongClick = if (canMutateCell && onTaskCellLongClick != null) {
+                        { onTaskCellLongClick(item.id, column.dateIso) }
+                    } else if (canMutateCell && onTaskProgressClick != null) {
+                        { onTaskProgressClick(item.id) }
+                    } else {
+                        null
+                    }
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TaskDayCell(
+    taskName: String,
+    dateColumn: HabitsDateColumn,
+    unitsOnDate: Int,
+    isCompleted: Boolean,
+    testTag: String,
+    onClick: (() -> Unit)?,
+    onLongClick: (() -> Unit)?
+) {
+    val dateDesc = "${dateColumn.dayOfWeekShort} ${dateColumn.dayNumber}"
+    val cellDescription = when {
+        dateColumn.isFuture ->
+            stringResource(id = R.string.habits_task_cell_future_cd, taskName, dateDesc)
+        unitsOnDate != 0 -> {
+            val formatted = if (unitsOnDate > 0) "+$unitsOnDate" else "$unitsOnDate"
+            stringResource(id = R.string.habits_task_cell_logged_cd, taskName, dateDesc, formatted)
+        }
+        else ->
+            stringResource(id = R.string.habits_task_cell_empty_cd, taskName, dateDesc)
+    }
+
+    val cellBg = when {
+        dateColumn.isFuture -> Color.Transparent
+        unitsOnDate > 0 -> if (isCompleted) CompletedCellTint else TaskCellLoggedTint
+        dateColumn.isToday -> TodayColumnTint
+        else -> Color.Transparent
+    }
+
+    val gestureModifier = if (onClick != null || onLongClick != null) {
+        Modifier.combinedClickable(
+            role = Role.Button,
+            onClick = { onClick?.invoke() },
+            onLongClick = onLongClick
+        )
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = Modifier
+            .width(DAY_COLUMN_WIDTH)
+            .fillMaxHeight()
+            .heightIn(min = 48.dp)
+            .background(cellBg)
+            .then(gestureModifier)
+            .semantics(mergeDescendants = true) {
+                contentDescription = cellDescription
+            }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(0.5.dp)
+                .fillMaxHeight()
+                .background(GridDividerColor)
+        )
+
+        when {
+            dateColumn.isFuture -> {
+                Text(
+                    text = "—",
+                    fontSize = 11.sp,
+                    color = TextDarkMuted.copy(alpha = 0.35f),
+                    maxLines = 1
+                )
+            }
+            unitsOnDate > 0 -> {
+                Text(
+                    text = "+$unitsOnDate",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isCompleted) NotesTealAccent else TaskAmberAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            unitsOnDate < 0 -> {
+                Text(
+                    text = "$unitsOnDate",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextDarkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(TextDarkMuted.copy(alpha = if (dateColumn.isToday) 0.45f else 0.28f))
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HabitDayCell(
     itemName: String,
     dateColumn: HabitsDateColumn,
     cellState: HabitDayCellState,
+    hasDailyNote: Boolean = false,
     testTag: String,
-    onClick: (() -> Unit)?
+    onClick: (() -> Unit)?,
+    onLongClick: (() -> Unit)? = null
 ) {
     val dateDesc = "${dateColumn.dayOfWeekShort} ${dateColumn.dayNumber}"
-    val cellDescription = when (cellState) {
+    val baseDescription = when (cellState) {
         HabitDayCellState.CompletedCheck ->
             stringResource(id = R.string.habits_cell_completed_cd, itemName, dateDesc)
         HabitDayCellState.MissedPast ->
@@ -867,6 +1109,8 @@ private fun HabitDayCell(
         is HabitDayCellState.CombinationPartial ->
             stringResource(id = R.string.habits_cell_combo_partial_cd, itemName, dateDesc, cellState.percent)
     }
+    val hasNoteSuffix = stringResource(id = R.string.habits_cell_has_note_cd)
+    val cellDescription = if (hasDailyNote) "$baseDescription, $hasNoteSuffix" else baseDescription
 
     val cellBg = when {
         cellState is HabitDayCellState.CompletedCheck -> CompletedCellTint
@@ -875,8 +1119,12 @@ private fun HabitDayCell(
         else -> Color.Transparent
     }
 
-    val clickModifier = if (onClick != null) {
-        Modifier.clickable(role = Role.Button, onClick = onClick)
+    val clickModifier = if (onClick != null || onLongClick != null) {
+        Modifier.combinedClickable(
+            role = Role.Button,
+            onClick = { onClick?.invoke() },
+            onLongClick = onLongClick
+        )
     } else {
         Modifier
     }
@@ -901,6 +1149,18 @@ private fun HabitDayCell(
                 .fillMaxHeight()
                 .background(GridDividerColor)
         )
+
+        if (hasDailyNote) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 5.dp, end = 5.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(NotesTealAccent)
+                    .testTag("${testTag}_note_dot")
+            )
+        }
 
         when (cellState) {
             HabitDayCellState.CompletedCheck -> {

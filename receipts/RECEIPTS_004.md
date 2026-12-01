@@ -253,3 +253,52 @@
 
 
 
+---
+
+### Entry 2026-12-01T10:48:00-08:00 — Habits & Tasks Date-Cell Gestures, Daily Notes (Room v6), Multi-Select & uHabits Card Polish
+* **Summary**: Remove exposed `.env`/preview keystore artifacts, implement Habits & Tasks date-cell tap/long-press gestures (Yes/No daily notes, atomic Measurable `+1`/dialog, 4-column date-scoped Task cells), Room v6 migration + genuine KSP `6.json` export, top-level Multi-Select mode (bulk Archive & confirmed bulk soft-Delete with partial-failure reporting), and uHabits-inspired rounded card layout without altering unrelated tabs or scheduling semantics.
+* **Exact files touched**:
+  - Data & Room v6:
+    * `app/src/main/java/com/example/data/db/HabitsEntities.kt` (added `@ColumnInfo(defaultValue = "") val note: String = ""` to `HabitRecordEntity`)
+    * `app/src/main/java/com/example/data/db/AppDatabaseContract.kt` (`CURRENT_VERSION = 6`)
+    * `app/src/main/java/com/example/data/db/AppDatabase.kt` (added and registered non-destructive `MIGRATION_5_6`, preserved `MIGRATION_1_2`–`4_5` and `.fallbackToDestructiveMigration(false)`)
+    * `app/schemas/com.example.data.db.AppDatabase/6.json` (generated genuinely via `:app:kspDebugKotlin --rerun-tasks` and registered byte-identically into AI Studio workspace; `56,738` bytes, SHA-256 `c0efe36446104f8c3b515182c7acf5f45eb03af65362c30fa634fe2fae8fc7e9`, `version = 6`, `identityHash = 9ee0a5b2377a0955adccb7a45c30841d`, 17 entities; `4.json` and `5.json` untouched)
+    * `app/src/main/java/com/example/data/habits/HabitsDomainModels.kt` (added `HabitRecordModel.note`, `BulkHabitActionResult`, `HabitsValidator.MAX_DAILY_NOTE_LENGTH = 500` & `validateDailyNote`)
+    * `app/src/main/java/com/example/data/habits/HabitsRepository.kt` (preserved `note` across check-in/measurable/clear operations; added atomic `incrementMeasurableValue` using `BigDecimal` under `writeMutex`, `saveHabitDailyNote` with privacy-safe diagnostics, `archiveItems`, and `softDeleteItems`)
+    * `app/src/main/java/com/example/data/habits/HabitsAnalyticsEngine.kt` (added `EvaluatedHabitDay.dailyNote`, `hasLogValue` isolation so note-only records never count as completed or affect streaks/rates/weekly counts, and projected `dayHasNotes` + `TaskRow.dailyUnits`)
+  - UI, ViewModel & Resources:
+    * `app/src/main/java/com/example/ui/habits/HabitsTabModels.kt` (added `dayHasNotes` on `HabitRow`/`SubHabitGridRow`, `dailyUnits` on `TaskRow`)
+    * `app/src/main/java/com/example/ui/habits/HabitsViewModel.kt` (added `DailyNotePromptState`, `TaskProgressPromptState.dateIso`, multi-select & bulk archive/delete state/actions with active-ID pruning and honest partial-failure reporting, non-dropping Measurable/Task `+1` handlers, and `handleBackPress()` selection exit)
+    * `app/src/main/java/com/example/ui/habits/HabitsTabScreen.kt` (refactored rows into uHabits-inspired `12.dp` rounded `Surface` cards with `8.dp` spacing and `8.dp` inset aligned with `HabitsDateHeaderRow`; grouped Combination sub-habits inside parent cards; replaced Task single right quota zone with 4 aligned `TaskDayCell`s; wired `combinedClickable` tap/long-press on cells & info areas; added note indicator dot and multi-select visual styling)
+    * `app/src/main/java/com/example/ui/habits/HabitsEditorDialogs.kt` (added date subtitle to `TaskProgressDialog`, added `HabitDailyNoteDialog` and `HabitsBulkDeleteConfirmDialog`)
+    * `app/src/main/java/com/example/ui/habits/HabitsDetailScreen.kt` (displayed saved daily notes and edit-note button in `HabitHistoryRow`)
+    * `app/src/main/java/com/example/ui/notes/NotesHostScreen.kt` (added `habits_selection_topbar`, cleared selection on tab change/add, wired new callbacks and dialogs)
+    * `app/src/main/res/values/strings.xml` (added daily note, task date cell, and multi-select string resources)
+  - Tests, Docs & Hygiene:
+    * `app/src/test/java/com/example/ExampleUnitTest.kt`, `NotesStage1Test.kt`, `MapActivationSeamTest.kt` (updated migration chains with `MIGRATION_5_6`, `CURRENT_VERSION = 6`, and verified `4.json`/`5.json`/`6.json` + `habit_records.note`)
+    * `app/src/test/java/com/example/HabitsFunctionalTest.kt` (added `functional_10`–`functional_13`: authentic `5.json`-seeded v5->v6 migration, concurrent `+1` measurable increments & decimal preservation, daily-note analytics isolation & privacy canary, task date-scoped logs, and bulk partial failures)
+    * `app/src/test/java/com/example/HabitsTabFoundationTest.kt` (updated `habits_06` & `habits_10`, added `habits_11`–`habits_13` for daily notes, multi-select & sub-habit isolation, and uHabits card layout)
+    * `BLUEPRINT.md`, `receipts/RECEIPTS_004.md` (updated Phase Habits-2.1 status, ledger, and audit receipt)
+    * Deleted `.env`, `debug.keystore`, `debug.keystore.base64`, `.build-outputs/app-debug.apk` without reading contents (`.env.example`, `.gitignore`, `.gradle/` intact)
+* **What was actually done**:
+  - Audited existing Habits entities, repository, analytics engine, ViewModel, Compose UI, Room schemas, and tests before modifying code.
+  - Implemented Room v6 `habit_records.note` with `MIGRATION_5_6`, KSP-exported `6.json`, atomic `writeMutex` + `BigDecimal` Measurable `+1` increments, date-scoped 4-column Task cells, Yes/No daily notes isolated from completion/streaks/Log Keeper, top-level Multi-Select with bulk Archive and confirmed bulk soft-Delete, and uHabits-inspired card styling with 0.0 dp header-to-column alignment.
+  - Resolved compile/test issues found during verification (missing `onOpenHabitDailyNote` parameter in `HabitDetailContent`, missing `remember` import in `HabitsEditorDialogs.kt`, canonical `recordKey` and authentic `5.json` seeding in `functional_10`, and Compose merged-semantics/viewport scrolling assertions in `habits_06`, `habits_11`, `habits_12`).
+* **How it was verified**:
+  - Local build & fresh tests (offline Robolectric):
+    `JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --rerun :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+    * `ExampleUnitTest`: 69 passed, 0 failed, 0 skipped
+    * `HabitsFunctionalTest`: 13 passed, 0 failed, 0 skipped
+    * `HabitsTabFoundationTest`: 13 passed, 0 failed, 0 skipped
+    * `MapActivationSeamTest`: 34 passed, 0 failed, 0 skipped
+    * `NotesStage1Test`: 26 passed, 0 failed, 0 skipped
+    * `PoiCategoryHighlightTest`: 8 passed, 0 failed, 0 skipped
+    * Total: **163/163 passed** (`0` failed, `0` skipped; executed freshly with `--rerun`).
+    * `:app:lintDebug`: **0 errors** (63 pre-existing/non-blocking warnings across repo; 0 Kotlin warnings in Habits files).
+    * `:app:assembleDebug`: built `app/build/outputs/apk/debug/app-debug.apk` (76,808,360 bytes / 73.25 MiB).
+  - Room v6 schema verified locally via `:app:kspDebugKotlin --rerun-tasks`, JSON/SHA-256 inspection, and workspace registration; GitHub presence after manual push is **not yet verified**.
+  - Post-build security scan confirmed zero `.keystore`, `.jks`, `.p12`, `.base64`, `.env`, `local.properties`, or stray `.apk`/`.aab` files outside `app/build/`.
+  - **Not tested in this container**: Physical Android device / emulator touch feel, gesture timing, real upgrade from a v5 install, visual card spacing, and GitHub push/CI execution.
+* **Deviations from request**: None (intentionally skipped running `compile_applet` after final cleanup because AI Studio's preview wrapper regenerates `debug.keystore` and `.build-outputs/app-debug.apk`; full Gradle compile, fresh unit/UI tests, Android Lint, and Debug APK assembly all passed directly via `./gradlew`).
+* **Known issues / follow-up**:
+  - Perform physical-device QA on the built APK (gestures, daily notes, v5->v6 upgrade, multi-select, narrow screens, and 1.3x font scale) and verify `app/schemas/com.example.data.db.AppDatabase/6.json` is included on GitHub after manual export/push.

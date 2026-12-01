@@ -184,4 +184,24 @@
     <string name="habits_task_log_progress_action">Log Progress</string>
     <string name="habits_task_logs_heading">Progress History</string>
     <string name="habits_task_logs_empty">No progress logged yet.</string>
+    <string name="habits_cell_has_note_cd">Has note</string>
+    <string name="habits_task_cell_logged_cd">%1$s, %2$s, %3$s logged</string>
+    <string name="habits_task_cell_empty_cd">%1$s, %2$s, no progress logged</string>
+    <string name="habits_task_cell_future_cd">%1$s, %2$s, future day</string>
+    <string name="habits_task_progress_date_label">Date: %1$s</string>
+    <string name="habits_daily_note_title">Daily Note</string>
+    <string name="habits_daily_note_date_subtitle">%1$s (%2$s)</string>
+    <string name="habits_daily_note_input_label">Note for this day</string>
+    <string name="habits_daily_note_placeholder">Add context or reflections for this date…</string>
+    <string name="habits_daily_note_clear">Clear note</string>
+    <string name="habits_daily_note_counter">%1$d / %2$d</string>
+    <string name="habits_daily_note_edit_cd">Edit daily note for %1$s</string>
+    <string name="habits_selection_count">%1$d selected</string>
+    <string name="habits_selection_cancel_cd">Cancel selection</string>
+    <string name="habits_selection_archive_cd">Archive selected items</string>
+    <string name="habits_selection_delete_cd">Delete selected items</string>
+    <string name="habits_bulk_delete_title_single">Remove 1 Item?</string>
+    <string name="habits_bulk_delete_title_multiple">Remove %1$d Items?</string>
+    <string name="habits_bulk_delete_body_single">Remove this selected item from your active list? Historical records are preserved safely in storage.</string>
+    <string name="habits_bulk_delete_body_multiple">Remove %1$d selected items from your active list? Historical records are preserved safely in storage.</string>
 </resources>
