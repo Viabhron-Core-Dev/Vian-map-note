@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AttachMoney
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.DropdownMenu
@@ -56,6 +57,19 @@ import com.example.R
 import com.example.data.habits.HabitMode
 import com.example.data.notes.NoteSortOrder
 import com.example.data.notes.NoteType
+import com.example.ui.expense.ExpenseAddProductDialog
+import com.example.ui.expense.ExpenseArchivedOutingsDialog
+import com.example.ui.expense.ExpenseBulkDeleteConfirmDialog
+import com.example.ui.expense.ExpenseComposerScreen
+import com.example.ui.expense.ExpenseCurrencyPickerDialog
+import com.example.ui.expense.ExpenseDeleteItemConfirmDialog
+import com.example.ui.expense.ExpenseDeleteOutingConfirmDialog
+import com.example.ui.expense.ExpenseDiscardDraftDialog
+import com.example.ui.expense.ExpenseSavedPlacePickerDialog
+import com.example.ui.expense.ExpenseTabScreen
+import com.example.ui.expense.ExpenseUiEvent
+import com.example.ui.expense.ExpenseViewModel
+import com.example.ui.expense.ExpenseWorkspaceUiState
 import com.example.ui.habits.HabitDailyNoteDialog
 import com.example.ui.habits.HabitDeleteConfirmDialog
 import com.example.ui.habits.HabitEditorDialog
@@ -84,10 +98,12 @@ fun NotesHostScreen(
     onReturnToMap: () -> Unit,
     modifier: Modifier = Modifier,
     notesViewModel: NotesViewModel = viewModel(),
-    habitsViewModel: HabitsViewModel = viewModel()
+    habitsViewModel: HabitsViewModel = viewModel(),
+    expenseViewModel: ExpenseViewModel = viewModel()
 ) {
     val uiState by notesViewModel.uiState.collectAsStateWithLifecycle()
     val habitsUiState by habitsViewModel.uiState.collectAsStateWithLifecycle()
+    val expenseUiState by expenseViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -142,15 +158,48 @@ fun NotesHostScreen(
         }
     }
 
+    LaunchedEffect(expenseViewModel) {
+        expenseViewModel.events.collectLatest { event ->
+            when (event) {
+                is ExpenseUiEvent.ShowUndoDeleteOutingSnackbar -> {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val result = snackbarHostState.showSnackbar(
+                        message = event.message,
+                        actionLabel = undoActionLabel,
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Short
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        expenseViewModel.undoDeleteOuting(event.outingId)
+                    }
+                }
+                is ExpenseUiEvent.ShowMessage -> {
+                    snackbarHostState.showSnackbar(event.message)
+                }
+            }
+        }
+    }
+
     val openedEditor = uiState.editor
     val openedHabitDetail = if (uiState.activeTab == NotesBottomTab.HABITS) {
         habitsUiState.openedDetailItem
     } else {
         null
     }
+    val openedExpenseComposer = if (uiState.activeTab == NotesBottomTab.EXPENSE) {
+        expenseUiState.composer
+    } else {
+        null
+    }
 
     LaunchedEffect(openedHabitDetail?.id) {
         if (openedHabitDetail != null) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
+
+    LaunchedEffect(openedExpenseComposer != null) {
+        if (openedExpenseComposer != null) {
             snackbarHostState.currentSnackbarData?.dismiss()
         }
     }
@@ -165,6 +214,7 @@ fun NotesHostScreen(
                 }
             }
             uiState.activeTab == NotesBottomTab.HABITS && habitsViewModel.handleBackPress() -> Unit
+            uiState.activeTab == NotesBottomTab.EXPENSE && expenseViewModel.handleBackPress() -> Unit
             uiState.showBulkColorPicker -> notesViewModel.dismissBulkColorPicker()
             uiState.showAddChooser -> notesViewModel.dismissAddChooser()
             uiState.isSelectionMode -> notesViewModel.exitSelectionMode()
@@ -253,6 +303,36 @@ fun NotesHostScreen(
         return
     }
 
+    if (openedExpenseComposer != null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag("notes_workspace_screen")
+        ) {
+            ExpenseComposerScreen(
+                state = openedExpenseComposer,
+                pastShopNames = expenseUiState.pastShopNames,
+                onClose = { expenseViewModel.requestCloseComposer() },
+                onSave = { expenseViewModel.saveComposerOuting() },
+                onNameChange = { expenseViewModel.updateComposerName(it) },
+                onOpenDatePicker = { expenseViewModel.openComposerDatePicker() },
+                onDismissDatePicker = { expenseViewModel.dismissComposerDatePicker() },
+                onSelectDateMillis = { expenseViewModel.selectComposerDateMillis(it) },
+                onShopChange = { expenseViewModel.updateComposerShop(it) },
+                onOpenPlacePicker = { expenseViewModel.openSavedPlacePicker() },
+                onUnlinkPlace = { expenseViewModel.unlinkSavedPlaceForOuting() },
+                onOpenAddProduct = { expenseViewModel.openAddProductDialog() },
+                onRemoveItem = { expenseViewModel.removeDraftItem(it) }
+            )
+        }
+        ExpenseComposerOverlays(
+            composer = openedExpenseComposer,
+            expenseUiState = expenseUiState,
+            expenseViewModel = expenseViewModel
+        )
+        return
+    }
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
@@ -260,6 +340,7 @@ fun NotesHostScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             val isHabitsSelectionMode = uiState.activeTab == NotesBottomTab.HABITS && habitsUiState.isSelectionMode
+            val isExpenseSelectionMode = uiState.activeTab == NotesBottomTab.EXPENSE && expenseUiState.isSelectionMode
             if (uiState.isSelectionMode) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -349,6 +430,63 @@ fun NotesHostScreen(
                             Icon(
                                 imageVector = Icons.Default.DeleteOutline,
                                 contentDescription = stringResource(id = R.string.habits_selection_delete_cd)
+                            )
+                        }
+                    }
+                )
+            } else if (isExpenseSelectionMode) {
+                TopAppBar(
+                    modifier = Modifier.testTag("expense_selection_topbar"),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { expenseViewModel.exitSelectionMode() },
+                            enabled = !expenseUiState.isBulkActionInFlight,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("expense_selection_cancel")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(id = R.string.expense_selection_cancel_cd)
+                            )
+                        }
+                    },
+                    title = {
+                        Text(
+                            text = stringResource(
+                                id = R.string.expense_selection_count,
+                                expenseUiState.selectedCount
+                            ),
+                            modifier = Modifier.testTag("expense_selection_count")
+                        )
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { expenseViewModel.archiveSelectedOutings() },
+                            enabled = !expenseUiState.isBulkActionInFlight,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("expense_selection_archive")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Archive,
+                                contentDescription = stringResource(id = R.string.expense_selection_archive_cd)
+                            )
+                        }
+                        IconButton(
+                            onClick = { expenseViewModel.requestBulkDeleteConfirmation() },
+                            enabled = !expenseUiState.isBulkActionInFlight,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("expense_selection_delete")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = stringResource(id = R.string.expense_selection_delete_cd)
                             )
                         }
                     }
@@ -503,6 +641,44 @@ fun NotesHostScreen(
                                         modifier = Modifier.testTag("habits_menu_archived")
                                     )
                                 }
+                                if (uiState.activeTab == NotesBottomTab.EXPENSE) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(
+                                                    id = R.string.expense_menu_currency,
+                                                    expenseUiState.defaultCurrencyCode
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(imageVector = Icons.Outlined.AttachMoney, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            overflowMenuExpanded = false
+                                            expenseViewModel.openCurrencyPicker()
+                                        },
+                                        modifier = Modifier.testTag("expense_menu_currency")
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(
+                                                    id = R.string.expense_menu_archived,
+                                                    expenseUiState.archivedOutings.size
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(imageVector = Icons.Outlined.Archive, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            overflowMenuExpanded = false
+                                            expenseViewModel.openArchivedDialog()
+                                        },
+                                        modifier = Modifier.testTag("expense_menu_archived")
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(text = stringResource(id = R.string.notes_return_to_map)) },
                                     leadingIcon = {
@@ -538,16 +714,26 @@ fun NotesHostScreen(
                         if (nextTab != NotesBottomTab.HABITS && habitsUiState.isSelectionMode) {
                             habitsViewModel.exitSelectionMode()
                         }
+                        if (nextTab != NotesBottomTab.EXPENSE && expenseUiState.isSelectionMode) {
+                            expenseViewModel.exitSelectionMode()
+                        }
                         notesViewModel.selectBottomTab(nextTab)
                     },
                     onAddClick = {
-                        if (uiState.activeTab == NotesBottomTab.HABITS) {
-                            if (habitsUiState.isSelectionMode) {
-                                habitsViewModel.exitSelectionMode()
+                        when (uiState.activeTab) {
+                            NotesBottomTab.HABITS -> {
+                                if (habitsUiState.isSelectionMode) {
+                                    habitsViewModel.exitSelectionMode()
+                                }
+                                habitsViewModel.openAddChooser()
                             }
-                            habitsViewModel.openAddChooser()
-                        } else {
-                            notesViewModel.openAddChooser()
+                            NotesBottomTab.EXPENSE -> {
+                                if (expenseUiState.isSelectionMode) {
+                                    expenseViewModel.exitSelectionMode()
+                                }
+                                expenseViewModel.openNewOutingComposer()
+                            }
+                            else -> notesViewModel.openAddChooser()
                         }
                     }
                 )
@@ -652,7 +838,29 @@ fun NotesHostScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                NotesBottomTab.EXPENSE,
+                NotesBottomTab.EXPENSE -> {
+                    ExpenseTabScreen(
+                        selectedMonth = expenseUiState.selectedMonth,
+                        defaultCurrencyCode = expenseUiState.defaultCurrencyCode,
+                        monthlyOutings = expenseUiState.monthlyOutings,
+                        monthlyTotals = expenseUiState.monthlyTotals,
+                        expandedOutingId = expenseUiState.expandedOutingId,
+                        isSelectionMode = expenseUiState.isSelectionMode,
+                        selectedOutingIds = expenseUiState.selectedOutingIds,
+                        isLoading = expenseUiState.isLoading,
+                        onPreviousMonth = { expenseViewModel.previousMonth() },
+                        onNextMonth = { expenseViewModel.nextMonth() },
+                        onOutingClick = { expenseViewModel.onOutingCardClick(it) },
+                        onOutingLongClick = { expenseViewModel.onOutingCardLongClick(it) },
+                        onRequestDeleteItem = { outingId, item ->
+                            expenseViewModel.requestDeleteItemConfirmation(outingId, item)
+                        },
+                        onArchiveOuting = { expenseViewModel.archiveOuting(it) },
+                        onRequestDeleteOuting = { expenseViewModel.requestDeleteOutingConfirmation(it) },
+                        onRequestNewOuting = { expenseViewModel.openNewOutingComposer() },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 NotesBottomTab.CALENDAR -> {
                     NotesStage2PlaceholderContent(
                         tab = uiState.activeTab,
@@ -678,12 +886,102 @@ fun NotesHostScreen(
         )
     }
 
+    if (uiState.activeTab == NotesBottomTab.EXPENSE) {
+        ExpenseFunctionalOverlays(
+            expenseUiState = expenseUiState,
+            expenseViewModel = expenseViewModel
+        )
+    }
+
     if (uiState.showBulkColorPicker) {
         NoteColorPickerDialog(
             selectedColor = null,
             onSelectColor = { notesViewModel.applyBulkColor(it) },
             onDismiss = { notesViewModel.dismissBulkColorPicker() },
             testTag = "notes_bulk_color_dialog"
+        )
+    }
+}
+
+@Composable
+private fun ExpenseComposerOverlays(
+    composer: com.example.ui.expense.ExpenseComposerState,
+    expenseUiState: ExpenseWorkspaceUiState,
+    expenseViewModel: ExpenseViewModel
+) {
+    composer.addProductDialog?.let { dialogState ->
+        ExpenseAddProductDialog(
+            state = dialogState,
+            currencyCode = composer.currencyCode,
+            currencyMinorDigits = composer.currencyMinorDigits,
+            pastItemSuggestions = expenseUiState.pastItemSuggestions,
+            onUpdate = { expenseViewModel.updateAddProductDialog(it) },
+            onApplySuggestion = { expenseViewModel.applyItemSuggestion(it) },
+            onConfirm = { expenseViewModel.submitAddProductDialog() },
+            onDismiss = { expenseViewModel.dismissAddProductDialog() }
+        )
+    }
+
+    if (composer.showSavedPlacePicker) {
+        ExpenseSavedPlacePickerDialog(
+            places = expenseUiState.savedPlaces,
+            linkedPlaceId = composer.linkedPlaceId,
+            onSelectPlace = { expenseViewModel.selectSavedPlaceForOuting(it) },
+            onDismiss = { expenseViewModel.dismissSavedPlacePicker() }
+        )
+    }
+
+    if (composer.showDiscardConfirm) {
+        ExpenseDiscardDraftDialog(
+            onConfirmDiscard = { expenseViewModel.confirmDiscardComposer() },
+            onDismiss = { expenseViewModel.dismissDiscardComposerDialog() }
+        )
+    }
+}
+
+@Composable
+private fun ExpenseFunctionalOverlays(
+    expenseUiState: ExpenseWorkspaceUiState,
+    expenseViewModel: ExpenseViewModel
+) {
+    if (expenseUiState.showCurrencyPicker) {
+        ExpenseCurrencyPickerDialog(
+            selectedCurrencyCode = expenseUiState.defaultCurrencyCode,
+            onSelectCurrency = { expenseViewModel.selectDefaultCurrency(it) },
+            onDismiss = { expenseViewModel.dismissCurrencyPicker() }
+        )
+    }
+
+    if (expenseUiState.showArchivedDialog) {
+        ExpenseArchivedOutingsDialog(
+            archivedOutings = expenseUiState.archivedOutings,
+            onRestore = { expenseViewModel.restoreArchivedOuting(it) },
+            onDismiss = { expenseViewModel.dismissArchivedDialog() }
+        )
+    }
+
+    expenseUiState.deleteConfirmOuting?.let { outing ->
+        ExpenseDeleteOutingConfirmDialog(
+            outingName = outing.displayName,
+            onConfirm = { expenseViewModel.confirmDeleteOuting() },
+            onDismiss = { expenseViewModel.dismissDeleteOutingConfirmation() }
+        )
+    }
+
+    expenseUiState.deleteConfirmItem?.let { itemTarget ->
+        ExpenseDeleteItemConfirmDialog(
+            itemName = itemTarget.itemName,
+            onConfirm = { expenseViewModel.confirmDeleteItem() },
+            onDismiss = { expenseViewModel.dismissDeleteItemConfirmation() }
+        )
+    }
+
+    if (expenseUiState.bulkDeleteConfirmIds.isNotEmpty()) {
+        ExpenseBulkDeleteConfirmDialog(
+            selectedCount = expenseUiState.bulkDeleteConfirmIds.size,
+            isProcessing = expenseUiState.isBulkActionInFlight,
+            onConfirm = { expenseViewModel.confirmBulkDeleteOutings() },
+            onDismiss = { expenseViewModel.dismissBulkDeleteConfirmation() }
         )
     }
 }

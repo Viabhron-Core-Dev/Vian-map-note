@@ -837,7 +837,7 @@ class HabitsTabFoundationTest {
 
         composeTestRule.onNodeWithTag("notes_bottom_nav_expense").performClick()
         assertEquals(NotesBottomTab.EXPENSE, vm.uiState.value.activeTab)
-        composeTestRule.onNodeWithTag("notes_stage2_placeholder_expense").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("expense_tab_root").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("notes_bottom_nav_calendar").performClick()
         assertEquals(NotesBottomTab.CALENDAR, vm.uiState.value.activeTab)

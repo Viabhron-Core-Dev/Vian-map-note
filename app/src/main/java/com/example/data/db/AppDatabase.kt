@@ -624,7 +624,9 @@ interface SavedAreaDao {
         HabitSubHabitEntity::class,
         HabitConfigRevisionEntity::class,
         HabitRecordEntity::class,
-        TaskProgressLogEntity::class
+        TaskProgressLogEntity::class,
+        ExpenseOutingEntity::class,
+        ExpenseItemEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
     exportSchema = true
@@ -641,6 +643,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun savedAreaDao(): SavedAreaDao
     abstract fun notesDao(): NotesDao
     abstract fun habitsDao(): HabitsDao
+    abstract fun expenseDao(): ExpenseDao
 
     companion object {
         @Volatile
@@ -976,6 +979,81 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `expense_outings` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `dateIso` TEXT NOT NULL,
+                        `shopName` TEXT NOT NULL,
+                        `mapPlaceId` TEXT,
+                        `currencyCode` TEXT NOT NULL,
+                        `currencyMinorDigits` INTEGER NOT NULL,
+                        `totalMinorUnits` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL,
+                        `archivedAt` INTEGER,
+                        `isDeleted` INTEGER NOT NULL,
+                        `deletedAt` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_expense_outings_isDeleted_isArchived_dateIso` ON `expense_outings` (`isDeleted`, `isArchived`, `dateIso`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_expense_outings_dateIso` ON `expense_outings` (`dateIso`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_expense_outings_mapPlaceId` ON `expense_outings` (`mapPlaceId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_expense_outings_shopName` ON `expense_outings` (`shopName`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `expense_items` (
+                        `id` TEXT NOT NULL,
+                        `outingId` TEXT NOT NULL,
+                        `itemName` TEXT NOT NULL,
+                        `priceMinorUnits` INTEGER NOT NULL,
+                        `measurementType` TEXT NOT NULL,
+                        `quantityCount` INTEGER,
+                        `measurementValue` REAL,
+                        `measurementLabel` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `subcategory` TEXT NOT NULL,
+                        `comments` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL,
+                        `archivedAt` INTEGER,
+                        `isDeleted` INTEGER NOT NULL,
+                        `deletedAt` INTEGER,
+                        `deletedWithOuting` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`outingId`) REFERENCES `expense_outings`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_expense_items_outingId` ON `expense_items` (`outingId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_expense_items_outingId_isDeleted_sortOrder` ON `expense_items` (`outingId`, `isDeleted`, `sortOrder`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_expense_items_itemName` ON `expense_items` (`itemName`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -983,7 +1061,14 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     AppDatabaseContract.DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .fallbackToDestructiveMigration(false)
                     .build().also { instance = it }
             }

@@ -204,4 +204,91 @@
     <string name="habits_bulk_delete_title_multiple">Remove %1$d Items?</string>
     <string name="habits_bulk_delete_body_single">Remove this selected item from your active list? Historical records are preserved safely in storage.</string>
     <string name="habits_bulk_delete_body_multiple">Remove %1$d selected items from your active list? Historical records are preserved safely in storage.</string>
+
+    <!-- Expense Tab -->
+    <string name="expense_month_prev_cd">Previous month</string>
+    <string name="expense_month_next_cd">Next month</string>
+    <string name="expense_monthly_expenditure_label">Monthly Expenditure</string>
+    <string name="expense_summary_trips_label">Trips</string>
+    <string name="expense_place_unavailable">Place removed</string>
+    <string name="expense_collapse_outing_cd">Collapse outing items</string>
+    <string name="expense_expand_outing_cd">Expand outing items</string>
+    <string name="expense_outing_no_items_remaining">No items remaining in this outing.</string>
+    <string name="expense_action_archive_outing">Archive</string>
+    <string name="expense_action_delete_outing">Delete Outing</string>
+    <string name="expense_delete_item_cd">Remove %1$s</string>
+    <string name="expense_empty_month_title">No expenses for this month</string>
+    <string name="expense_empty_month_subtitle">Tap + below to log a shopping trip or outing with line items.</string>
+    <string name="expense_action_new_outing">New Outing</string>
+
+    <!-- Expense New Outing Composer -->
+    <string name="expense_composer_close_cd">Close new outing form</string>
+    <string name="expense_composer_title">New Outing</string>
+    <string name="expense_composer_create_action">Create</string>
+    <string name="expense_add_product_action">Add Product</string>
+    <string name="expense_composer_name_label">Outing Name (Optional)</string>
+    <string name="expense_composer_name_placeholder">e.g. Weekend Grocery Run</string>
+    <string name="expense_composer_date_label">Date</string>
+    <string name="expense_composer_currency_label">Currency</string>
+    <string name="expense_composer_shop_label">Primary Shop / Place</string>
+    <string name="expense_composer_shop_placeholder">e.g. Fresh Market, Local Bakery</string>
+    <string name="expense_linked_place_label">Linked Saved Place</string>
+    <string name="expense_change_place_action">Change</string>
+    <string name="expense_unlink_place_cd">Unlink saved place</string>
+    <string name="expense_link_saved_place_action">Link Saved Map Place (Optional)</string>
+    <string name="expense_composer_products_heading">Products</string>
+    <string name="expense_composer_items_count_heading">Products (%1$d)</string>
+    <string name="expense_composer_total_label">Total: %1$s</string>
+    <string name="expense_receipt_empty_title">Your receipt is empty</string>
+    <string name="expense_receipt_empty_subtitle">Tap + to add your first item to this outing.</string>
+    <string name="expense_add_another_product_action">Add Another Product</string>
+
+    <!-- Expense Dialogs & Overlays -->
+    <string name="expense_add_product_title">Add Product</string>
+    <string name="expense_add_product_currency_caption">Currency: %1$s (%2$s)</string>
+    <string name="expense_product_name_label">Item Name</string>
+    <string name="expense_product_name_placeholder">e.g. Organic Apples, Milk</string>
+    <string name="expense_product_price_label">Line Total Price (%1$s)</string>
+    <string name="expense_product_price_helper">Enter total cost paid for this line (not multiplied by quantity or weight).</string>
+    <string name="expense_product_metric_label">Measurement Type</string>
+    <string name="expense_product_qty_label">Quantity (Pieces)</string>
+    <string name="expense_product_weight_option_label">Weight</string>
+    <string name="expense_product_custom_weight_label">Custom Weight (kg)</string>
+    <string name="expense_product_litre_option_label">Volume</string>
+    <string name="expense_product_custom_litre_label">Custom Volume (L)</string>
+    <string name="expense_product_category_label">Category</string>
+    <string name="expense_product_subcategory_label">Subcategory</string>
+    <string name="expense_product_comment_label">Comments (Optional)</string>
+    <string name="expense_product_comment_placeholder">Brand, freshness, promo note…</string>
+    <string name="expense_product_done_action">Add Item</string>
+
+    <string name="expense_currency_dialog_title">Default Currency</string>
+    <string name="expense_currency_dialog_note">Applies to new outings only. Saved outings retain their original currency without conversion.</string>
+    <string name="expense_currency_decimals_caption">Decimal precision: %1$d</string>
+
+    <string name="expense_place_picker_title">Link Saved Map Place</string>
+    <string name="expense_place_picker_empty">No saved places yet. Places saved on the Map will appear here for optional linking.</string>
+    <string name="expense_place_picker_search_hint">Filter saved places…</string>
+
+    <string name="expense_archived_dialog_title">Archived Outings</string>
+    <string name="expense_archived_empty">No archived outings. Archived trips remain preserved in storage and can be restored anytime.</string>
+
+    <string name="expense_delete_outing_title">Delete Outing?</string>
+    <string name="expense_delete_outing_body">Remove \"%1$s\" and its line items from your Expense list?</string>
+    <string name="expense_bulk_delete_title_single">Delete 1 Outing?</string>
+    <string name="expense_bulk_delete_title_multiple">Delete %1$d Outings?</string>
+    <string name="expense_bulk_delete_body_single">Remove this selected outing from your active Expense list?</string>
+    <string name="expense_bulk_delete_body_multiple">Remove %1$d selected outings from your active Expense list?</string>
+    <string name="expense_delete_item_title">Remove Line Item?</string>
+    <string name="expense_delete_item_body">Remove \"%1$s\" from this outing? The outing total will be recalculated automatically.</string>
+    <string name="expense_discard_draft_title">Discard Unsaved Outing?</string>
+    <string name="expense_discard_draft_body">You have unsaved outing details or items. Leaving now will discard this draft.</string>
+
+    <!-- Expense Menu & Multi-Select -->
+    <string name="expense_menu_currency">Currency (%1$s)</string>
+    <string name="expense_menu_archived">Archived Outings (%1$d)</string>
+    <string name="expense_selection_count">%1$d selected</string>
+    <string name="expense_selection_cancel_cd">Cancel outing selection</string>
+    <string name="expense_selection_archive_cd">Archive selected outings</string>
+    <string name="expense_selection_delete_cd">Delete selected outings</string>
 </resources>

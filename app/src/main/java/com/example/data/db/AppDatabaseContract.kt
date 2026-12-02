@@ -10,9 +10,9 @@ package com.example.data.db
  */
 object AppDatabaseContract {
     const val DATABASE_NAME = "map_app_master.db"
-    const val CURRENT_VERSION = 6
+    const val CURRENT_VERSION = 7
 
-    // Active shared tables (v6):
+    // Active shared tables (v7):
     // - retained_tiles
     // - osm_pois, osm_buildings, osm_regions, osm_roads
     // - routing_graph_tiles
@@ -27,4 +27,6 @@ object AppDatabaseContract {
     // - habit_config_revisions (Append-only schedule/target/status snapshots for historical accuracy)
     // - habit_records (Unique-keyed dated Yes/No, Measurable, Sub-habit check-in and daily note records)
     // - task_progress_logs (Append-only dated finite Task quota progress increments)
+    // - expense_outings (Expense shopping outings with snapshotted ISO currency and optional soft Map Place ID)
+    // - expense_items (Expense line items linked to expense_outings via ON DELETE RESTRICT FK)
 }

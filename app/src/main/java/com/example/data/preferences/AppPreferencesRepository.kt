@@ -27,7 +27,8 @@ data class AppUserPreferences(
     val isInternetEnabled: Boolean = true,
     val selectedStyleId: String = "hybrid_satellite_osm",
     val activeCompositionId: String = "comp_satellite_hybrid",
-    val savedCompositionsJson: String? = null
+    val savedCompositionsJson: String? = null,
+    val expenseDefaultCurrencyCode: String = "INR"
 )
 
 class AppPreferencesRepository(
@@ -65,6 +66,11 @@ class AppPreferencesRepository(
         val SELECTED_STYLE_ID = stringPreferencesKey("pref_selected_style_id")
         val ACTIVE_COMPOSITION_ID = stringPreferencesKey("pref_active_composition_id")
         val SAVED_COMPOSITIONS_JSON = stringPreferencesKey("pref_saved_compositions_json")
+        val EXPENSE_DEFAULT_CURRENCY_CODE = stringPreferencesKey("pref_expense_default_currency_code")
+    }
+
+    val expenseDefaultCurrencyCodeFlow: Flow<String> = dataStore.data.map { prefs ->
+        normalizeCurrencyCode(prefs[Keys.EXPENSE_DEFAULT_CURRENCY_CODE])
     }
 
     val userPreferencesFlow: Flow<AppUserPreferences> = dataStore.data.map { prefs ->
@@ -85,6 +91,7 @@ class AppPreferencesRepository(
 
         val activeCompId = prefs[Keys.ACTIVE_COMPOSITION_ID] ?: "comp_satellite_hybrid"
         val savedCompsJson = prefs[Keys.SAVED_COMPOSITIONS_JSON]
+        val expenseCurrency = normalizeCurrencyCode(prefs[Keys.EXPENSE_DEFAULT_CURRENCY_CODE])
 
         AppUserPreferences(
             cameraState = MapCameraState(
@@ -98,7 +105,8 @@ class AppPreferencesRepository(
             isInternetEnabled = internet,
             selectedStyleId = styleId,
             activeCompositionId = activeCompId,
-            savedCompositionsJson = savedCompsJson
+            savedCompositionsJson = savedCompsJson,
+            expenseDefaultCurrencyCode = expenseCurrency
         )
     }
 
@@ -144,6 +152,22 @@ class AppPreferencesRepository(
     suspend fun saveSavedCompositionsJson(json: String) {
         dataStore.edit { prefs ->
             prefs[Keys.SAVED_COMPOSITIONS_JSON] = json
+        }
+    }
+
+    suspend fun saveExpenseDefaultCurrencyCode(code: String) {
+        val normalized = normalizeCurrencyCode(code)
+        dataStore.edit { prefs ->
+            prefs[Keys.EXPENSE_DEFAULT_CURRENCY_CODE] = normalized
+        }
+    }
+
+    private fun normalizeCurrencyCode(raw: String?): String {
+        val cleaned = raw?.trim()?.uppercase()
+        return if (cleaned != null && cleaned.length == 3 && cleaned.all { it in 'A'..'Z' }) {
+            cleaned
+        } else {
+            "INR"
         }
     }
 }
