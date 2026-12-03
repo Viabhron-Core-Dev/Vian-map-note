@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -12,9 +13,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
@@ -41,6 +44,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -156,8 +160,8 @@ class ExpenseTabUiTest {
         composeTestRule.onNodeWithTag("expense_tab_root").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_month_label").assertTextContains("December 2026")
         composeTestRule.onNodeWithTag("expense_summary_card").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("expense_summary_trip_count").assertTextContains("0")
-        composeTestRule.onNodeWithTag("expense_empty_month_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("expense_summary_trips_count").assertTextContains("0")
+        composeTestRule.onNodeWithTag("expense_empty_state").assertIsDisplayed()
 
         // Navigate previous & next month
         composeTestRule.onNodeWithTag("expense_month_prev").performClick()
@@ -194,14 +198,14 @@ class ExpenseTabUiTest {
         composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_composer_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("expense_composer_currency_badge").assertTextContains("INR")
+        composeTestRule.onNodeWithTag("expense_composer_currency_badge").assertTextContains("INR", substring = true)
 
         // Fill outing name and shop
         composeTestRule.onNodeWithTag("expense_composer_name_input").performTextInput("Weekend Groceries")
         composeTestRule.onNodeWithTag("expense_composer_shop_input").performTextInput("Fresh Basket")
 
         // Product 1: Pieces (qty = 3, line total price = 150.00 -> stays ₹150.00)
-        composeTestRule.onNodeWithTag("expense_composer_add_product_fab").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_add_product_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Avocados")
@@ -212,32 +216,35 @@ class ExpenseTabUiTest {
         composeTestRule.waitForIdle()
 
         // Product 2: Weight Custom (1.25 kg, line total = 250.50)
-        composeTestRule.onNodeWithTag("expense_composer_add_product_fab").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Basmati Rice")
         composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("250.50")
-        composeTestRule.onNodeWithTag("expense_metric_weight").performClick()
-        composeTestRule.onNodeWithTag("expense_weight_preset_4").performClick() // Custom
-        composeTestRule.onNodeWithTag("expense_product_custom_weight_input").performTextInput("1.25")
+        composeTestRule.onNodeWithTag("expense_metric_weight").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_weight_preset_4").performScrollTo().performClick() // Custom
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_product_custom_weight_input").performScrollTo().performTextInput("1.25")
         composeTestRule.onNodeWithTag("expense_product_done_button").performClick()
         composeTestRule.waitForIdle()
 
         // Product 3: Litres Preset (1/2 L, line total = 60.00)
-        composeTestRule.onNodeWithTag("expense_composer_add_product_fab").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Whole Milk")
         composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("60")
-        composeTestRule.onNodeWithTag("expense_metric_litres").performClick()
-        composeTestRule.onNodeWithTag("expense_litre_preset_1").performClick() // 1/2 L
+        composeTestRule.onNodeWithTag("expense_metric_litres").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_litre_preset_1").performScrollTo().performClick() // 1/2 L
         composeTestRule.onNodeWithTag("expense_product_comment_input").performScrollTo().performTextInput("Organic")
         composeTestRule.onNodeWithTag("expense_product_done_button").performClick()
         composeTestRule.waitForIdle()
 
         // Running total = 150.00 + 250.50 + 60.00 = 460.50
-        composeTestRule.onNodeWithTag("expense_composer_running_total").assertTextContains("460.50")
+        composeTestRule.onNodeWithTag("expense_composer_running_total").assertTextContains("460.50", substring = true)
 
         // Save outing
-        composeTestRule.onNodeWithTag("expense_composer_save_button").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_save").performClick()
         waitUntil { expenseVm.uiState.value.composer == null && expenseVm.uiState.value.monthlyOutings.size == 1 }
 
         val saved = expenseVm.uiState.value.monthlyOutings.single()
@@ -245,16 +252,20 @@ class ExpenseTabUiTest {
         assertEquals(3, saved.items.size)
 
         // Verify Expense tab summary & card
-        composeTestRule.onNodeWithTag("expense_summary_trip_count").assertTextContains("1")
-        composeTestRule.onNodeWithTag("expense_summary_total_INR").assertTextContains("460.50")
+        composeTestRule.onNodeWithTag("expense_summary_trips_count").assertTextContains("1")
+        composeTestRule.onNodeWithTag("expense_summary_total").assertTextContains("460.50", substring = true)
         composeTestRule.onNodeWithTag("expense_outing_card_${saved.id}").assertIsDisplayed()
 
-        // Expand outing card to inspect line items
-        composeTestRule.onNodeWithTag("expense_outing_card_${saved.id}").performClick()
+        // Scroll outing card above transient save snackbar, expand, and inspect all 3 line items
+        composeTestRule.onNodeWithTag("expense_outings_list").performTouchInput { swipeUp() }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("expense_outing_items_${saved.id}").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("expense_outing_card_${saved.id}").assertIsDisplayed().performClick()
+        waitUntil { expenseVm.uiState.value.expandedOutingId == saved.id }
+        composeTestRule.onNodeWithTag("expense_outing_expanded_${saved.id}").assertIsDisplayed()
         composeTestRule.onNodeWithText("Avocados").assertIsDisplayed()
         composeTestRule.onNodeWithText("Basmati Rice").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("expense_outings_list").performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Whole Milk").assertIsDisplayed()
     }
 
@@ -280,14 +291,14 @@ class ExpenseTabUiTest {
                     items = listOf(
                         ExpenseDraftItemInput(
                             tempId = "seed1",
-                            itemName = "Whole Milk",
+                            itemName = "Vitamin D3",
                             priceMinorUnits = 6500L,
-                            measurementType = ExpenseMeasurementType.LITRES,
-                            quantityCount = null,
-                            measurementValue = 1.0,
-                            measurementLabel = "1 L",
-                            category = "Dairy",
-                            subcategory = "Milk",
+                            measurementType = ExpenseMeasurementType.QUANTITY,
+                            quantityCount = 1,
+                            measurementValue = null,
+                            measurementLabel = "1 pc",
+                            category = "Pharmacy",
+                            subcategory = "Medicine",
                             comments = ""
                         )
                     )
@@ -323,18 +334,18 @@ class ExpenseTabUiTest {
         composeTestRule.onNodeWithTag("expense_composer_linked_place_chip").assertIsDisplayed()
         assertEquals("Green Valley Mart", expenseVm.uiState.value.composer?.shopName)
 
-        // Open Add Product, type partial name to trigger item suggestion, click suggestion -> auto-fills Dairy / Milk
-        composeTestRule.onNodeWithTag("expense_composer_add_product_fab").performClick()
+        // Open Add Product, type partial name to trigger item suggestion, click suggestion -> auto-fills Pharmacy / Medicine
+        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Whole")
+        composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Vitamin")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_item_suggestion_0").assertIsDisplayed().performClick()
         composeTestRule.waitForIdle()
 
         val dialogState = expenseVm.uiState.value.composer?.addProductDialog
-        assertEquals("Whole Milk", dialogState?.itemName)
-        assertEquals("Dairy", dialogState?.category)
-        assertEquals("Milk", dialogState?.subcategory)
+        assertEquals("Vitamin D3", dialogState?.itemName)
+        assertEquals("Pharmacy", dialogState?.category)
+        assertEquals("Medicine", dialogState?.subcategory)
     }
 
     @Test
@@ -371,11 +382,15 @@ class ExpenseTabUiTest {
 
         waitUntil { expenseVm.uiState.value.monthlyOutings.size == 1 }
 
-        // Expand outing and delete Sugar item
+        // Expand outing and scroll expanded content into viewport above bottom bar before deleting Sugar item
         composeTestRule.onNodeWithTag("expense_outing_card_${outing.id}").performClick()
+        waitUntil { expenseVm.uiState.value.expandedOutingId == outing.id }
+        composeTestRule.onNodeWithTag("expense_outings_list").performTouchInput { swipeUp() }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("expense_delete_item_${sugarItem.id}").performClick()
-        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("expense_delete_item_${sugarItem.id}").assertIsDisplayed().performClick()
+        waitUntil { expenseVm.uiState.value.deleteConfirmItem?.itemId == sugarItem.id }
+        assertNotNull(expenseVm.uiState.value.deleteConfirmItem)
         composeTestRule.onNodeWithTag("expense_delete_item_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_delete_item_confirm").performClick()
 
@@ -383,8 +398,8 @@ class ExpenseTabUiTest {
         assertEquals(10000L, expenseVm.uiState.value.monthlyOutings.single().totalMinorUnits)
 
         // Delete entire outing via expanded footer button
-        composeTestRule.onNodeWithTag("expense_delete_outing_${outing.id}").performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_delete_outing_${outing.id}").assertIsDisplayed().performClick()
+        waitUntil { expenseVm.uiState.value.deleteConfirmOuting?.id == outing.id }
         composeTestRule.onNodeWithTag("expense_delete_outing_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_delete_outing_confirm").performClick()
 
@@ -443,13 +458,17 @@ class ExpenseTabUiTest {
 
         waitUntil { expenseVm.uiState.value.monthlyOutings.size == 2 }
 
-        // Long-press outing 1 -> enters selection mode
+        // Scroll outing 1 into LazyColumn viewport and long-press -> enters selection mode
+        composeTestRule.onNodeWithTag("expense_outings_list")
+            .performScrollToNode(hasTestTag("expense_outing_card_${outing1.id}"))
         composeTestRule.onNodeWithTag("expense_outing_card_${outing1.id}").performTouchInput { longClick() }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_selection_topbar").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_selection_count").assertTextContains("1 selected")
 
-        // Tap outing 2 -> adds to selection
+        // Scroll outing 2 into viewport and tap -> adds to selection
+        composeTestRule.onNodeWithTag("expense_outings_list")
+            .performScrollToNode(hasTestTag("expense_outing_card_${outing2.id}"))
         composeTestRule.onNodeWithTag("expense_outing_card_${outing2.id}").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_selection_count").assertTextContains("2 selected")
@@ -518,26 +537,35 @@ class ExpenseTabUiTest {
         composeTestRule.onNodeWithTag("expense_menu_currency").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_currency_dialog").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("expense_currency_option_JPY").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("expense_currency_options_list")
+            .performScrollToNode(hasTestTag("expense_currency_option_JPY"))
+        composeTestRule.onNodeWithTag("expense_currency_option_JPY").performClick()
         waitUntil { expenseVm.uiState.value.defaultCurrencyCode == "JPY" }
 
         // Open composer -> inherits JPY
         composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("expense_composer_currency_badge").assertTextContains("JPY")
+        composeTestRule.onNodeWithTag("expense_composer_currency_badge").assertTextContains("JPY", substring = true)
         composeTestRule.onNodeWithTag("expense_composer_name_input").performTextInput("Osaka Snacks")
-        composeTestRule.onNodeWithTag("expense_composer_add_product_fab").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Matcha")
         composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("1500")
         composeTestRule.onNodeWithTag("expense_product_done_button").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("expense_composer_save_button").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_save").performClick()
         waitUntil { expenseVm.uiState.value.composer == null && expenseVm.uiState.value.monthlyOutings.size == 2 }
 
-        // Summary displays BOTH JPY and INR separately without cross-currency summing
-        composeTestRule.onNodeWithTag("expense_summary_total_JPY").assertIsDisplayed().assertTextContains("1,500")
-        composeTestRule.onNodeWithTag("expense_summary_total_INR").assertIsDisplayed().assertTextContains("200.00")
+        // Verify historical INR outing kept its original currency and new outing saved as JPY
+        val byName = expenseVm.uiState.value.monthlyOutings.associateBy { it.name }
+        assertEquals("INR", byName.getValue("Mumbai Mart").currencyCode)
+        assertEquals(20000L, byName.getValue("Mumbai Mart").totalMinorUnits)
+        assertEquals("JPY", byName.getValue("Osaka Snacks").currencyCode)
+        assertEquals(1500L, byName.getValue("Osaka Snacks").totalMinorUnits)
+
+        // Summary displays preferred currency (JPY) as main total and INR separately without cross-currency summing
+        composeTestRule.onNodeWithTag("expense_summary_total").assertIsDisplayed().assertTextContains("1,500", substring = true)
+        composeTestRule.onNodeWithTag("expense_summary_currency_INR").assertIsDisplayed().assertTextContains("200.00", substring = true)
     }
 
     @Test
@@ -562,7 +590,7 @@ class ExpenseTabUiTest {
         composeTestRule.onNodeWithTag("expense_composer_name_input").performTextInput("Draft Trip")
 
         // Close triggers discard confirmation
-        composeTestRule.onNodeWithTag("expense_composer_close_button").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_close").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_discard_draft_dialog").assertIsDisplayed()
 
@@ -572,7 +600,7 @@ class ExpenseTabUiTest {
         assertTrue(composeTestRule.onAllNodesWithTag("expense_composer_screen").fetchSemanticsNodes().isNotEmpty())
 
         // Close again and confirm discard
-        composeTestRule.onNodeWithTag("expense_composer_close_button").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_close").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_discard_draft_confirm").performClick()
         composeTestRule.waitForIdle()

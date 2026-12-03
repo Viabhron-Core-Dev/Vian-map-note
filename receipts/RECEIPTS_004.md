@@ -302,3 +302,53 @@
 * **Deviations from request**: None (intentionally skipped running `compile_applet` after final cleanup because AI Studio's preview wrapper regenerates `debug.keystore` and `.build-outputs/app-debug.apk`; full Gradle compile, fresh unit/UI tests, Android Lint, and Debug APK assembly all passed directly via `./gradlew`).
 * **Known issues / follow-up**:
   - Perform physical-device QA on the built APK (gestures, daily notes, v5->v6 upgrade, multi-select, narrow screens, and 1.3x font scale) and verify `app/schemas/com.example.data.db.AppDatabase/6.json` is included on GitHub after manual export/push.
+
+
+---
+
+### Entry 2026-12-02T13:20:00-08:00 — Expense v1 CI Repair & Completion (Currency Validation Fix, UI Semantics & Test Suite Repair, Security Cleanup)
+* **Summary**: Preflight-verify workspace parity against GitHub commit `123dbab08a5211d0e53c00e012bf093055d390bf`, fix `ExpenseRepository.setDefaultCurrencyCode()` fallback-before-validation bug with regression tests, repair all 7 failing `ExpenseTabUiTest` tests and minimal production semantics, remove generated keystore/APK artifacts, run full compile/test/lint/APK verification, and update Blueprint & Receipts.
+* **Exact files touched**:
+  - Production code:
+    * `app/src/main/java/com/example/data/expense/ExpenseRepository.kt` (trimmed and uppercased raw `code` with `Locale.US` and validated via `ExpenseCurrencyCatalog.isSupportedCode()` before persisting, removing premature `normalizeCode()` fallback to `INR`)
+    * `app/src/main/java/com/example/ui/expense/ExpenseTabScreen.kt` (moved `combinedClickable(onClick, onLongClick)` from inner `Row` to outer `ExpenseOutingCard` `Surface` and removed redundant nested handler; added `Modifier.semantics(mergeDescendants = true) {}` to expanded outing `Column` and `ExpenseExpandedLineItemRow` to retain semantic boundaries)
+    * `app/src/main/java/com/example/ui/expense/ExpenseComposerScreen.kt` (moved `testTag("expense_composer_currency_badge")` from badge `Surface` onto currency-code `Text`)
+    * `app/src/main/java/com/example/ui/expense/ExpenseDialogs.kt` (added `testTag("expense_currency_options_list")` to `LazyColumn` in `ExpenseCurrencyPickerDialog`)
+  - Tests:
+    * `app/src/test/java/com/example/ExpenseFunctionalTest.kt` (added `expense_09_setDefaultCurrencyCodeValidationAndPersistenceRegression` covering valid, lowercase, whitespace-padded, unsupported, blank, and malformed currency inputs and verifying unchanged persisted preference on rejection)
+    * `app/src/test/java/com/example/ExpenseTabUiTest.kt` (aligned production tags across Tests 01–07, added `substring = true` for formatted currency/amount assertions, seeded valid `Pharmacy`/`Medicine` category in Test 03, used `performScrollToNode(hasTestTag(...))` on `expense_currency_options_list` and `expense_outings_list`, added viewport scrolling + state waits in Tests 02 and 04, and added historical-currency immutability assertions in Test 06)
+  - Docs & Security Cleanup:
+    * `BLUEPRINT.md` (updated Section 4 and Section 5 with Phase Expense-1 completion and CI repair ledger; note actual workspace file is root `/BLUEPRINT.md`, no `blueprint/` subdirectory exists)
+    * `receipts/RECEIPTS_004.md` (appended this entry)
+    * Removed generated container artifacts without reading contents: `/debug.keystore`, `/debug.keystore.base64`, `/.build-outputs/app-debug.apk`
+* **What was actually done**:
+  - Verified byte-for-byte SHA-1 parity across all 22 files of GitHub commit `123dbab08a5211d0e53c00e012bf093055d390bf` before editing (`0` diffs; workspace has no `.git` directory).
+  - Fixed `ExpenseRepository.setDefaultCurrencyCode()` so blank, unsupported, or malformed currency codes return `Result.failure(IllegalArgumentException)` and leave the stored preference intact instead of silently normalizing to `INR`.
+  - Repaired UI semantics (`ExpenseOutingCard` full-card click/long-press, `expense_composer_currency_badge` on currency-code `Text`, `expense_currency_options_list` on currency picker `LazyColumn`) and fixed all 7 `ExpenseTabUiTest` failures.
+  - Diagnosed Test 04 empirically: `ExpenseDeleteItemConfirmDialog` functioned properly in production; failure occurred because expanded line items and footer actions sat beneath the compact Robolectric viewport / bottom navigation bar, requiring list scrolling before tapping `expense_delete_item_*` and `expense_delete_outing_*`, plus state synchronization via `waitUntil`.
+  - Preserved Room v7, `MIGRATION_1_2`..`6_7`, authentic `4.json`..`7.json`, backup rules, and unrelated Notes/Habits/Map/Calendar modules untouched; intentionally did NOT refactor `ExpenseItemEntity` item-level `isArchived`/`archivedAt`/`deletedWithOuting` (documented separately as a design deviation).
+* **How it was verified**:
+  - Local Gradle build & fresh unit/UI tests (offline Robolectric):
+    * `JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --rerun-tasks --console=plain` -> `BUILD SUCCESSFUL`:
+      - `com.example.ExampleUnitTest`: 69 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.ExpenseFunctionalTest`: 9 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.ExpenseTabUiTest`: 7 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.HabitsFunctionalTest`: 13 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.HabitsTabFoundationTest`: 13 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.MapActivationSeamTest`: 34 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.NotesStage1Test`: 26 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.PoiCategoryHighlightTest`: 8 passed, 0 failed, 0 errors, 0 skipped
+      - **Total: 179/179 passed, 0 failed, 0 errors, 0 skipped.**
+    * `./gradlew :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+      - `:app:lintDebug`: **0 errors**, 66 warnings (`app/build/reports/lint-results-debug.xml`)
+      - `:app:assembleDebug`: built `app/build/outputs/apk/debug/app-debug.apk` (`76,324,447` bytes)
+  - Workspace security scan confirmed `/debug.keystore`, `/debug.keystore.base64`, `/.build-outputs/app-debug.apk`, `/.env`, and `/local.properties` do not exist, zero stray `.keystore`/`.jks`/`.p12`/`.apk`/`.aab` files exist outside `app/build/`, and `app/build.gradle.kts` reads signing credentials strictly from `System.getenv(...)`.
+  - **Not tested in this container**: Physical Android device / emulator manual QA, live GitHub Actions CI run after push, and real Room v6 -> v7 upgrade on physical hardware. Changes are **NOT pushed to GitHub** (no `.git` directory in container).
+* **Deviations from request**:
+  - Updated `/BLUEPRINT.md` (the project's actual blueprint path) because no `blueprint/` subdirectory exists in the repository.
+  - Ran the 4 required Gradle tasks across two consecutive invocations (`:app:compileDebugKotlin :app:testDebugUnitTest --rerun-tasks` followed by `:app:lintDebug :app:assembleDebug`) after a combined single invocation hit the container tool's 6-minute HTTP stream timeout.
+  - Preserved `ExpenseItemEntity`'s item-level `isArchived`/`archivedAt`/`deletedWithOuting` columns/behavior per instructions rather than refactoring Room v7 mid-repair; reported separately for owner decision.
+* **Known issues / follow-up**:
+  - Export/push workspace changes to GitHub via AI Studio settings and confirm GitHub Actions CI passes on the pushed commit.
+  - Decide whether to keep or remove `ExpenseItemEntity` item-level `isArchived`/`archivedAt`/`deletedWithOuting` in a future schema pass.
+  - Execute the On-Device Verification Guide on physical Android hardware.

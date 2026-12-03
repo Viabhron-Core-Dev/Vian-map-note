@@ -689,4 +689,61 @@ class ExpenseFunctionalTest {
         assertFalse(dumped.contains("99999"))
         assertFalse(dumped.contains("INVALID_SECRET_999"))
     }
+
+    // -------------------------------------------------------------------------
+    // 9. DEFAULT CURRENCY VALIDATION REGRESSION
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun expense_09_setDefaultCurrencyCodeValidationAndPersistenceRegression() = runBlocking {
+        val db = createInMemoryDb()
+        val repo = ExpenseRepository(db.expenseDao(), db.userPlaceDao(), preferencesRepository)
+
+        // Initial default is INR
+        assertEquals("INR", repo.defaultCurrencyCodeFlow.first())
+
+        // 1. Valid supported currency
+        val usdResult = repo.setDefaultCurrencyCode("USD")
+        assertTrue(usdResult.isSuccess)
+        assertEquals("USD", usdResult.getOrThrow())
+        assertEquals("USD", repo.defaultCurrencyCodeFlow.first())
+
+        // 2. Lowercase supported currency
+        val eurResult = repo.setDefaultCurrencyCode("eur")
+        assertTrue(eurResult.isSuccess)
+        assertEquals("EUR", eurResult.getOrThrow())
+        assertEquals("EUR", repo.defaultCurrencyCodeFlow.first())
+
+        // 3. Whitespace around supported currency
+        val gbpResult = repo.setDefaultCurrencyCode("  gbp \t ")
+        assertTrue(gbpResult.isSuccess)
+        assertEquals("GBP", gbpResult.getOrThrow())
+        assertEquals("GBP", repo.defaultCurrencyCodeFlow.first())
+
+        // 4. Unsupported 3-letter currency -> rejected, existing preference (GBP) unchanged
+        val unsupportedResult = repo.setDefaultCurrencyCode("XYZ")
+        assertTrue(unsupportedResult.isFailure)
+        assertEquals("GBP", repo.defaultCurrencyCodeFlow.first())
+
+        // 5. Blank inputs -> rejected, existing preference (GBP) unchanged (must NOT fall back to INR)
+        val emptyResult = repo.setDefaultCurrencyCode("")
+        assertTrue(emptyResult.isFailure)
+        assertEquals("GBP", repo.defaultCurrencyCodeFlow.first())
+
+        val whitespaceOnlyResult = repo.setDefaultCurrencyCode("   \t\n  ")
+        assertTrue(whitespaceOnlyResult.isFailure)
+        assertEquals("GBP", repo.defaultCurrencyCodeFlow.first())
+
+        // 6. Malformed inputs -> rejected, existing preference (GBP) unchanged (must NOT fall back to INR)
+        val malformedInputs = listOf("US", "USDD", "US1", "IN$", "INVALID_SECRET_999", "₹", "123")
+        for (bad in malformedInputs) {
+            val res = repo.setDefaultCurrencyCode(bad)
+            assertTrue("Expected failure for malformed input '$bad'", res.isFailure)
+            assertEquals(
+                "Persisted preference must stay GBP after rejected input '$bad'",
+                "GBP",
+                repo.defaultCurrencyCodeFlow.first()
+            )
+        }
+    }
 }

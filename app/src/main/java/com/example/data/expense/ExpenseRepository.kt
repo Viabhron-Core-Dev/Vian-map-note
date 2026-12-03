@@ -85,7 +85,7 @@ class ExpenseRepository(
         }
 
     suspend fun setDefaultCurrencyCode(code: String): Result<String> = writeMutex.withLock {
-        val normalized = ExpenseCurrencyCatalog.normalizeCode(code)
+        val normalized = code.trim().uppercase(Locale.US)
         if (!ExpenseCurrencyCatalog.isSupportedCode(normalized)) {
             return Result.failure(IllegalArgumentException("Unsupported currency selection"))
         }

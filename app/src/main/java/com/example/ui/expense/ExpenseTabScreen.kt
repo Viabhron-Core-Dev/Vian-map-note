@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -358,16 +359,16 @@ private fun ExpenseOutingCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .testTag("expense_outing_card_${outing.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = onClick,
-                        onLongClick = onLongClick
-                    )
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -494,6 +495,7 @@ private fun ExpenseOutingCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 10.dp)
+                        .semantics(mergeDescendants = true) {}
                         .testTag("expense_outing_expanded_${outing.id}")
                 ) {
                     if (outing.items.isEmpty()) {
@@ -586,6 +588,7 @@ private fun ExpenseExpandedLineItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
+            .semantics(mergeDescendants = true) {}
             .testTag("expense_line_item_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {

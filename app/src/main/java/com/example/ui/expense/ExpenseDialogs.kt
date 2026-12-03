@@ -596,7 +596,8 @@ fun ExpenseCurrencyPickerDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp),
+                        .heightIn(max = 320.dp)
+                        .testTag("expense_currency_options_list"),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(

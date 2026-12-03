@@ -248,7 +248,6 @@ fun ExpenseComposerScreen(
                                 border = BorderStroke(1.dp, ExpenseEmeraldBorder),
                                 modifier = Modifier
                                     .heightIn(min = 56.dp)
-                                    .testTag("expense_composer_currency_badge")
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -263,7 +262,8 @@ fun ExpenseComposerScreen(
                                     Text(
                                         text = "${currency.symbol} ${currency.code}",
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = ExpenseEmeraldDarkCard
+                                        color = ExpenseEmeraldDarkCard,
+                                        modifier = Modifier.testTag("expense_composer_currency_badge")
                                     )
                                 }
                             }
