@@ -352,3 +352,46 @@
   - Export/push workspace changes to GitHub via AI Studio settings and confirm GitHub Actions CI passes on the pushed commit.
   - Decide whether to keep or remove `ExpenseItemEntity` item-level `isArchived`/`archivedAt`/`deletedWithOuting` in a future schema pass.
   - Execute the On-Device Verification Guide on physical Android hardware.
+
+---
+
+### Entry 2026-12-04T12:45:00-08:00 — Notes Undo/Redo Persistence Race Fix (Serialized Revision-Ordered Queue & Deterministic Regression Tests)
+* **Summary**: Investigate and fix the Notes Undo/Redo persistence ordering race reported in GitHub Actions run `47161022021` (`NotesStage1Test.notes_11_undoRedoCoversTitleBodyColorAndChecklistChanges` failing at line 605 with `"Start Title"` instead of `"Edited Title"`), add deterministic controlled-scheduling regression tests, run full compile/test/lint/APK verification, and update Blueprint & Receipts.
+* **Exact files touched**:
+  - Production code:
+    * `app/src/main/java/com/example/ui/notes/NotesViewModel.kt` (replaced concurrent `activePersistenceJobs` coroutines with a single serialized FIFO worker `workerJob` draining `persistenceQueue: ArrayDeque<PersistenceOp>` with `SaveSnapshot` in-place per-session coalescing and `CustomWork` barriers; added `latestRecordedRevisionBySession`, `shouldSkipSnapshotLocked`, `hasQueuedSaveNewerThanLocked`, `removeQueuedSavesForNotesLocked`, `enqueueFlushBarrierIfActiveLocked`, `dispatchPendingSaveOrBarrier`, `openNoteJob` cancellation, atomic `_uiState.update { ... }` on IO completions, non-blocking `onCleared()` queue drain via `clearDrainJob`, and narrow internal test seams `onBeforeRepositorySaveForTesting` / `tryPersistStaleSnapshotForTesting`)
+  - Tests:
+    * `app/src/test/java/com/example/NotesStage1Test.kt` (added optional `persistenceDispatcher` parameter on VM helpers; added `runBlocking { vm.awaitPendingPersistenceForTesting() }` right after `awaitCondition` in `notes_11` while keeping its full intent and final `"Edited Title"` DB assertion intact; added 6 deterministic `CompletableDeferred` regression tests `notes_27`–`notes_32` with bounded `withTimeout(5_000L)` waits and zero sleeps)
+  - Docs & Security Cleanup:
+    * `BLUEPRINT.md` (updated Section 5 Ledger of Changes with serialized persistence queue architecture and 185/185 test verification)
+    * `receipts/RECEIPTS_004.md` (appended this entry)
+    * Removed container-regenerated artifacts without reading contents: `/debug.keystore`, `/debug.keystore.base64`, `/.build-outputs/app-debug.apk`
+* **What was actually done**:
+  - Verified byte-for-byte SHA-1 parity across all 8 files of baseline GitHub commit `3fad428b5276dd6006be404253e4f3070cb81355` before editing (`0` diffs; workspace has no `.git` directory).
+  - Confirmed root cause: `dispatchPendingSaveToPersistenceScope()` previously launched independent concurrent coroutines on multi-threaded `Dispatchers.IO` competing for `saveMutex` in arbitrary scheduling order, and `persistSnapshotLocked()` neither coalesced nor skipped snapshots superseded by a newer queued revision—allowing an undo snapshot (`"Start Title"`, rev 8) to acquire `saveMutex` and overwrite SQLite after earlier `"Edited Title"` writes while redo (`"Edited Title"`, rev 9) was still pending.
+  - Serialized all note saves, deletes, discards, and restores onto a single FIFO queue with monotonic per-session revision enforcement and in-place coalescing, preserving session isolation, tombstone protection, note-switching barrier waits, error propagation on explicit `flushPendingEditorSave()`, privacy-safe `DiagnosticRepository` error logging on background failures, and non-blocking `onCleared()` flushing.
+  - Added `notes_27`–`notes_32` proving all 6 required invariants under deterministic `CompletableDeferred` scheduling without sleeps or timing workarounds.
+  - Left Expense, Habits, Map, Calendar, Room v7 schema/migrations, and unrelated Notes UI completely untouched.
+* **How it was verified**:
+  - Local Gradle build & fresh unit/UI tests (offline Robolectric):
+    * `JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --rerun-tasks --console=plain` -> `BUILD SUCCESSFUL`:
+      - `com.example.ExampleUnitTest`: 69 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.ExpenseFunctionalTest`: 9 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.ExpenseTabUiTest`: 7 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.HabitsFunctionalTest`: 13 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.HabitsTabFoundationTest`: 13 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.MapActivationSeamTest`: 34 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.NotesStage1Test`: 32 passed, 0 failed, 0 errors, 0 skipped
+      - `com.example.PoiCategoryHighlightTest`: 8 passed, 0 failed, 0 errors, 0 skipped
+      - **Total: 185/185 passed, 0 failed, 0 errors, 0 skipped.**
+    * `./gradlew :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+      - `:app:lintDebug`: **0 errors**, 66 pre-existing warnings (`0` issues in `NotesViewModel.kt` or `NotesStage1Test.kt`)
+      - `:app:assembleDebug`: built `app/build/outputs/apk/debug/app-debug.apk` (`76,557,341` bytes)
+  - Post-cleanup workspace security scan confirmed `/debug.keystore`, `/debug.keystore.base64`, `/.build-outputs/app-debug.apk`, `/.env`, and `/local.properties` do not exist, and zero stray `.keystore`/`.jks`/`.p12`/`.apk`/`.aab` files exist outside `app/build/`.
+  - **Not tested in this container**: Physical Android device / emulator manual QA and live GitHub Actions CI run after push. Changes are **NOT pushed to GitHub** (no `.git` directory in container).
+* **Deviations from request**:
+  - Ran the 4 verification Gradle tasks across two consecutive invocations (`:app:compileDebugKotlin :app:testDebugUnitTest --rerun-tasks` followed by `:app:lintDebug :app:assembleDebug`) to stay within the container tool's 6-minute stream timeout.
+* **Known issues / follow-up**:
+  - Export/push workspace changes to GitHub via AI Studio settings and confirm GitHub Actions CI passes all 185 unit tests, Lint, and Debug APK assembly.
+  - Execute the On-Device Verification Guide on physical Android hardware.
+

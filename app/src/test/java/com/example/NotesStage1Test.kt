@@ -61,8 +61,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import com.example.ui.theme.MyApplicationTheme
 import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -75,6 +79,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -122,14 +127,18 @@ class NotesStage1Test {
         db.close()
     }
 
-    private fun createViewModel(debounceMs: Long = 50L): NotesViewModel = NotesViewModel(
+    private fun createViewModel(
+        debounceMs: Long = 50L,
+        persistenceDispatcher: CoroutineDispatcher = Dispatchers.IO
+    ): NotesViewModel = NotesViewModel(
         application = app,
         repository = repository,
         clock = {
             fakeNowMs += 100L
             fakeNowMs
         },
-        autosaveDebounceMs = debounceMs
+        autosaveDebounceMs = debounceMs,
+        persistenceDispatcher = persistenceDispatcher
     ).also { trackedViewModels.add(it) }
 
     private fun awaitCondition(timeoutMs: Long = 3_000L, condition: () -> Boolean) {
@@ -601,6 +610,7 @@ class NotesStage1Test {
         awaitCondition {
             runBlocking { repository.getNoteById(note.id)?.title } == "Edited Title"
         }
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
         val persisted = runBlocking { repository.getNoteById(note.id)!! }
         assertEquals("Edited Title", persisted.title)
     }
@@ -1049,12 +1059,18 @@ class NotesStage1Test {
         }
     }
 
-    private fun createStoreManagedViewModel(debounceMs: Long): Pair<ViewModelStore, NotesViewModel> {
+    private fun createStoreManagedViewModel(
+        debounceMs: Long,
+        persistenceDispatcher: CoroutineDispatcher = Dispatchers.IO
+    ): Pair<ViewModelStore, NotesViewModel> {
         val store = ViewModelStore()
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return createViewModel(debounceMs = debounceMs) as T
+                return createViewModel(
+                    debounceMs = debounceMs,
+                    persistenceDispatcher = persistenceDispatcher
+                ) as T
             }
         }
         val vm = ViewModelProvider(store, factory)[NotesViewModel::class.java]
@@ -1235,5 +1251,344 @@ class NotesStage1Test {
 
         store.clear()
         vm.awaitPendingPersistenceForTesting()
+    }
+
+    @Test
+    fun notes_27_staleRevisionCannotOverwriteNewerPersistedOrQueuedRevision() = runBlocking {
+        val existing = repository.createNote(
+            type = NoteType.TEXT,
+            color = NoteColor.YELLOW,
+            title = "Rev 0",
+            body = "Initial"
+        )
+        val vm = createViewModel(debounceMs = 10_000L)
+        vm.openExistingNote(existing.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == existing.id }
+        vm.enterEditMode()
+        val sessionId = vm.uiState.value.editor!!.sessionId
+
+        val firstWriteStarted = CompletableDeferred<Unit>()
+        val allowFirstWrite = CompletableDeferred<Unit>()
+        val attemptedRevisions = CopyOnWriteArrayList<Long>()
+
+        vm.onBeforeRepositorySaveForTesting = { _, revision, _ ->
+            attemptedRevisions.add(revision)
+            if (attemptedRevisions.size == 1) {
+                firstWriteStarted.complete(Unit)
+                allowFirstWrite.await()
+            }
+        }
+
+        // Rev 1 (debounced) + Rev 2 (immediate) starts first worker execution and pauses on gate
+        vm.updateEditorTitle("Rev 1 Title")
+        vm.updateEditorColor(NoteColor.BLUE)
+        withTimeout(5_000L) { firstWriteStarted.await() }
+
+        // While rev 2 is in-flight, enqueue newer immediate revisions (rev 3..5)
+        vm.updateEditorTitle("Rev 3 Stale")
+        vm.updateEditorColor(NoteColor.GREEN)   // rev 4 (queued)
+        vm.updateEditorTitle("Rev 5 Final")
+        vm.updateEditorColor(NoteColor.PURPLE)  // rev 6 (coalesces over rev 4 in queue)
+
+        // Release paused rev 2; its post-hook check must skip writing stale rev 2 because rev 6 is queued
+        allowFirstWrite.complete(Unit)
+        vm.awaitPendingPersistenceForTesting()
+
+        val persisted = repository.getNoteById(existing.id)!!
+        assertEquals("Rev 5 Final", persisted.title)
+        assertEquals(NoteColor.PURPLE, persisted.color)
+        assertTrue(
+            "Coalescing must skip intermediate rev 4 so DB never sees stale queued revisions",
+            !attemptedRevisions.contains(4L)
+        )
+        assertEquals(6L, attemptedRevisions.last())
+
+        // Explicitly attempt to persist a stale older revision after rev 6 is already persisted
+        vm.onBeforeRepositorySaveForTesting = null
+        val staleAttempt = vm.tryPersistStaleSnapshotForTesting(
+            sessionId = sessionId,
+            note = persisted.copy(title = "Stale Rev 2 Overwrite", color = NoteColor.RED),
+            revision = 2L
+        )
+        assertNull("Stale revision must be rejected after newer revision is persisted", staleAttempt)
+
+        val afterStaleAttempt = repository.getNoteById(existing.id)!!
+        assertEquals("Rev 5 Final", afterStaleAttempt.title)
+        assertEquals(NoteColor.PURPLE, afterStaleAttempt.color)
+    }
+
+    @Test
+    fun notes_28_undoFollowedByRedoUnderControlledSchedulingPreservesNewestState() = runBlocking {
+        val note = repository.createNote(
+            type = NoteType.CHECKLIST,
+            color = NoteColor.YELLOW,
+            title = "Start Title"
+        )
+        val item = repository.addChecklistItem(note.id, "First Step")!!
+
+        val vm = createViewModel(debounceMs = 10_000L)
+        vm.openExistingNote(note.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == note.id }
+        vm.enterEditMode()
+
+        val gateReached = CompletableDeferred<Unit>()
+        val releaseGate = CompletableDeferred<Unit>()
+        val persistedSequence = CopyOnWriteArrayList<Pair<Long, String>>()
+
+        vm.onBeforeRepositorySaveForTesting = { _, revision, snapshotNote ->
+            if (!gateReached.isCompleted) {
+                gateReached.complete(Unit)
+                releaseGate.await()
+            }
+            persistedSequence.add(revision to snapshotNote.title)
+        }
+
+        // Exact mutation sequence from notes_11: title -> color (triggers gated write) -> toggle -> add item
+        vm.updateEditorTitle("Edited Title")
+        vm.updateEditorColor(NoteColor.PURPLE)
+        withTimeout(5_000L) { gateReached.await() }
+
+        vm.toggleChecklistItemInViewOrEdit(item.id)
+        vm.openAddChecklistItemDialog()
+        vm.updateChecklistDialogText("Second Step")
+        vm.confirmChecklistDialogOk()
+
+        // 4 undos back to "Start Title", then 1 redo back to "Edited Title"
+        vm.undoEditorChange()
+        vm.undoEditorChange()
+        vm.undoEditorChange()
+        vm.undoEditorChange()
+        assertEquals("Start Title", vm.uiState.value.editor!!.note.title)
+
+        vm.redoEditorChange()
+        assertEquals("Edited Title", vm.uiState.value.editor!!.note.title)
+        val expectedFinalRevision = vm.uiState.value.editor!!.editRevision
+
+        // Release the blocked initial save and drain queue deterministically
+        releaseGate.complete(Unit)
+        vm.awaitPendingPersistenceForTesting()
+
+        val finalDb = repository.getNoteById(note.id)!!
+        assertEquals("Edited Title", finalDb.title)
+        assertEquals(NoteColor.YELLOW, finalDb.color)
+        assertEquals(1, finalDb.items.size)
+        assertFalse(finalDb.items.first().isChecked)
+
+        // Verify strictly monotonic revisions and that final write matches newest editor revision
+        val revs = persistedSequence.map { it.first }
+        assertEquals(revs.sorted(), revs)
+        assertEquals(expectedFinalRevision, revs.last())
+        assertEquals("Edited Title", persistedSequence.last().second)
+    }
+
+    @Test
+    fun notes_29_rapidAlternatingUndoRedoSequenceCoalescesAndPreservesFinalRevision() = runBlocking {
+        val note = repository.createNote(
+            type = NoteType.TEXT,
+            color = NoteColor.DEFAULT,
+            title = "V0",
+            body = "B0"
+        )
+        val vm = createViewModel(debounceMs = 10_000L)
+        vm.openExistingNote(note.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == note.id }
+        vm.enterEditMode()
+
+        val firstGate = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val savedRevisions = CopyOnWriteArrayList<Long>()
+
+        vm.onBeforeRepositorySaveForTesting = { _, revision, _ ->
+            if (!firstGate.isCompleted) {
+                firstGate.complete(Unit)
+                releaseFirst.await()
+            }
+            savedRevisions.add(revision)
+        }
+
+        // Trigger initial immediate save (DEFAULT is YELLOW, so transition to PURPLE) and hold it on the gate
+        vm.updateEditorTitle("V1")
+        vm.updateEditorColor(NoteColor.PURPLE)
+        withTimeout(5_000L) { firstGate.await() }
+
+        // Execute rapid burst of edits, undos, and redos while worker is blocked
+        vm.updateEditorTitle("V2")
+        vm.updateEditorColor(NoteColor.GREEN)
+        vm.updateEditorTitle("V3")
+        vm.updateEditorColor(NoteColor.BLUE)
+        vm.undoEditorChange() // undo BLUE
+        vm.undoEditorChange() // undo V3
+        vm.redoEditorChange() // redo V3
+        vm.undoEditorChange() // undo V3
+        vm.undoEditorChange() // undo GREEN
+        vm.redoEditorChange() // redo GREEN
+        vm.redoEditorChange() // redo V3
+        vm.redoEditorChange() // redo BLUE
+
+        val expectedEditorNote = vm.uiState.value.editor!!.note
+        val expectedRevision = vm.uiState.value.editor!!.editRevision
+
+        releaseFirst.complete(Unit)
+        vm.awaitPendingPersistenceForTesting()
+
+        val finalDb = repository.getNoteById(note.id)!!
+        assertEquals(expectedEditorNote.title, finalDb.title)
+        assertEquals(expectedEditorNote.body, finalDb.body)
+        assertEquals(expectedEditorNote.color, finalDb.color)
+
+        // All recorded revisions must be strictly non-decreasing and coalesced to the final revision
+        assertEquals(savedRevisions.sorted(), savedRevisions)
+        assertEquals(expectedRevision, savedRevisions.last())
+        assertTrue(
+            "Rapid queued bursts must coalesce instead of running every intermediate revision",
+            savedRevisions.size <= 2
+        )
+    }
+
+    @Test
+    fun notes_30_switchingNotesWhileSaveInFlightNeverCrossContaminates() = runBlocking {
+        val noteA = repository.createNote(type = NoteType.TEXT, color = NoteColor.YELLOW, title = "Alpha", body = "A0")
+        val noteB = repository.createNote(type = NoteType.TEXT, color = NoteColor.BLUE, title = "Beta", body = "B0")
+        val vm = createViewModel(debounceMs = 10_000L)
+
+        vm.openExistingNote(noteA.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == noteA.id }
+        vm.enterEditMode()
+
+        val noteASaveStarted = CompletableDeferred<Unit>()
+        val releaseNoteASave = CompletableDeferred<Unit>()
+
+        vm.onBeforeRepositorySaveForTesting = { _, _, snapshotNote ->
+            if (snapshotNote.id == noteA.id && !noteASaveStarted.isCompleted) {
+                noteASaveStarted.complete(Unit)
+                releaseNoteASave.await()
+            }
+        }
+
+        // Start immediate save on Note A and hold it in-flight
+        vm.updateEditorBody("A1")
+        vm.updateEditorColor(NoteColor.GREEN)
+        withTimeout(5_000L) { noteASaveStarted.await() }
+
+        // Record another pending edit on Note A, then switch to Note B while Note A save is blocked
+        vm.updateEditorBody("A2")
+        vm.openExistingNote(noteB.id)
+
+        // Release Note A's blocked save so barrier completes and Note B opens cleanly
+        releaseNoteASave.complete(Unit)
+        awaitCondition { vm.uiState.value.editor?.note?.id == noteB.id }
+
+        // Note B must open untouched with its own content
+        assertEquals("Beta", vm.uiState.value.editor!!.note.title)
+        assertEquals("B0", vm.uiState.value.editor!!.note.body)
+        assertEquals(NoteColor.BLUE, vm.uiState.value.editor!!.note.color)
+
+        // Edit Note B and switch back to Note A
+        vm.enterEditMode()
+        vm.updateEditorBody("B1")
+        vm.updateEditorColor(NoteColor.RED)
+        vm.openExistingNote(noteA.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == noteA.id }
+        vm.awaitPendingPersistenceForTesting()
+
+        val savedA = repository.getNoteById(noteA.id)!!
+        val savedB = repository.getNoteById(noteB.id)!!
+        assertEquals("Alpha", savedA.title)
+        assertEquals("A2", savedA.body)
+        assertEquals(NoteColor.GREEN, savedA.color)
+        assertEquals("Beta", savedB.title)
+        assertEquals("B1", savedB.body)
+        assertEquals(NoteColor.RED, savedB.color)
+    }
+
+    @Test
+    fun notes_31_deletingOrTombstoningDuringInFlightSaveNeverResurrectsNote() = runBlocking {
+        val noteA = repository.createNote(type = NoteType.TEXT, color = NoteColor.YELLOW, title = "Delete Me", body = "Original")
+        val noteB = repository.createNote(type = NoteType.TEXT, color = NoteColor.BLUE, title = "Delete Then Restore", body = "Keep")
+        val vm = createViewModel(debounceMs = 10_000L)
+
+        // Part 1: Delete opened note while an earlier save is in-flight and another save is queued
+        vm.openExistingNote(noteA.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == noteA.id }
+        vm.enterEditMode()
+
+        val saveStarted = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        vm.onBeforeRepositorySaveForTesting = { _, _, snapshotNote ->
+            if (snapshotNote.id == noteA.id && !saveStarted.isCompleted) {
+                saveStarted.complete(Unit)
+                releaseSave.await()
+            }
+        }
+
+        vm.updateEditorBody("In-flight edit")
+        vm.updateEditorColor(NoteColor.RED)
+        withTimeout(5_000L) { saveStarted.await() }
+
+        // Queue another immediate edit and immediately delete the opened note
+        vm.updateEditorBody("Queued edit that must be purged")
+        vm.updateEditorColor(NoteColor.GREEN)
+        vm.deleteOpenedNote()
+
+        releaseSave.complete(Unit)
+        vm.awaitPendingPersistenceForTesting()
+
+        val deletedRow = db.notesDao().getNoteById(noteA.id)
+        assertNotNull(deletedRow)
+        assertTrue("Tombstoned note must stay soft-deleted and never be resurrected", deletedRow!!.isDeleted)
+        assertTrue(repository.getActiveNotesOnce().none { it.id == noteA.id })
+
+        // Part 2: Rapid deleteSelectedNotes followed immediately by restoreDeletedNotes executes strictly FIFO
+        awaitCondition { vm.uiState.value.allActiveNotes.any { it.id == noteB.id } }
+        vm.enterSelectionMode(noteB.id)
+        vm.deleteSelectedNotes()
+        vm.restoreDeletedNotes(listOf(noteB.id))
+        vm.awaitPendingPersistenceForTesting()
+
+        val restoredRow = db.notesDao().getNoteById(noteB.id)
+        assertNotNull(restoredRow)
+        assertFalse("FIFO restore after delete must leave note active", restoredRow!!.isDeleted)
+    }
+
+    @Test
+    fun notes_32_viewModelClearWithInFlightAndPendingSavesFlushesFinalRevision() = runBlocking {
+        val existing = repository.createNote(
+            type = NoteType.TEXT,
+            color = NoteColor.YELLOW,
+            title = "Before Clear",
+            body = "Initial"
+        )
+        val (store, vm) = createStoreManagedViewModel(debounceMs = 10_000L)
+        vm.openExistingNote(existing.id)
+        awaitCondition { vm.uiState.value.editor?.note?.id == existing.id }
+        vm.enterEditMode()
+
+        val firstSaveStarted = CompletableDeferred<Unit>()
+        val releaseFirstSave = CompletableDeferred<Unit>()
+        vm.onBeforeRepositorySaveForTesting = { _, _, _ ->
+            if (!firstSaveStarted.isCompleted) {
+                firstSaveStarted.complete(Unit)
+                releaseFirstSave.await()
+            }
+        }
+
+        // Start an immediate save and pause it on the gate
+        vm.updateEditorTitle("Intermediate Title")
+        vm.updateEditorColor(NoteColor.BLUE)
+        withTimeout(5_000L) { firstSaveStarted.await() }
+
+        // Record a newer debounced edit (not yet dispatched because debounce is 10s), then clear ViewModel immediately
+        vm.updateEditorTitle("Final Title Before Clear")
+        vm.updateEditorBody("Final Body Before Clear")
+        store.clear()
+
+        // Release the blocked save; clearDrainJob must drain the queued final revision before cancelling scope
+        releaseFirstSave.complete(Unit)
+        vm.awaitPendingPersistenceForTesting()
+
+        val saved = repository.getNoteById(existing.id)!!
+        assertEquals("Final Title Before Clear", saved.title)
+        assertEquals("Final Body Before Clear", saved.body)
+        assertEquals(NoteColor.BLUE, saved.color)
     }
 }
