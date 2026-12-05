@@ -758,7 +758,7 @@ class NotesStage1Test {
         composeTestRule.onNodeWithTag("notes_bottom_nav_expense").performClick()
         composeTestRule.onNodeWithTag("expense_tab_root").assertIsDisplayed()
         composeTestRule.onNodeWithTag("notes_bottom_nav_calendar").performClick()
-        composeTestRule.onNodeWithTag("notes_stage2_placeholder_calendar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("calendar_tab_root").assertIsDisplayed()
         composeTestRule.onNodeWithTag("notes_bottom_nav_notes").performClick()
         composeTestRule.onNodeWithTag("notes_workspace_screen").assertIsDisplayed()
 
@@ -998,7 +998,7 @@ class NotesStage1Test {
 
         composeTestRule.onNodeWithTag("notes_bottom_nav_calendar").performClick()
         composeTestRule.onNodeWithTag("notes_bottom_nav_calendar").assertIsSelected()
-        composeTestRule.onNodeWithTag("notes_stage2_placeholder_calendar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("calendar_tab_root").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("notes_bottom_nav_notes").performClick()
         composeTestRule.onNodeWithTag("notes_bottom_nav_notes").assertIsSelected()

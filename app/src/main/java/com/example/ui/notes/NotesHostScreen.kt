@@ -866,8 +866,7 @@ fun NotesHostScreen(
                     )
                 }
                 NotesBottomTab.CALENDAR -> {
-                    NotesStage2PlaceholderContent(
-                        tab = uiState.activeTab,
+                    CalendarTabScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }

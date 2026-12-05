@@ -291,4 +291,7 @@
     <string name="expense_selection_cancel_cd">Cancel outing selection</string>
     <string name="expense_selection_archive_cd">Archive selected outings</string>
     <string name="expense_selection_delete_cd">Delete selected outings</string>
+
+    <!-- Calendar Tab Shell -->
+    <string name="calendar_today_cd">Today, %1$s %2$d</string>
 </resources>
