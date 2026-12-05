@@ -11,13 +11,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -131,22 +136,29 @@ fun AreaDetailsPopup(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
+        val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
         val maxWidthPx = constraints.maxWidth.toFloat()
         val maxHeightPx = constraints.maxHeight.toFloat()
+
+        val safeTopInsetPx = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density).toFloat()
+        val safeBottomInsetPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+        val safeLeftInsetPx = WindowInsets.displayCutout.getLeft(density, layoutDirection).toFloat()
+        val safeRightInsetPx = WindowInsets.displayCutout.getRight(density, layoutDirection).toFloat()
 
         val cardWidthDp = minOf(328.dp, maxWidth - 24.dp)
         val cardWidthPx = with(density) { cardWidthDp.toPx() }
         val estimatedHeightPx = with(density) { if (state.isExpanded) 380.dp.toPx() else 132.dp.toPx() }
         val horizontalMarginPx = with(density) { 12.dp.toPx() }
-        val topMarginPx = with(density) { 96.dp.toPx() }
-        val bottomMarginPx = with(density) { 78.dp.toPx() }
+        val minX = horizontalMarginPx + safeLeftInsetPx
+        val maxX = (maxWidthPx - cardWidthPx - horizontalMarginPx - safeRightInsetPx).coerceAtLeast(minX)
+        val topMarginPx = safeTopInsetPx + with(density) { 72.dp.toPx() }
+        val bottomMarginPx = safeBottomInsetPx + with(density) { 68.dp.toPx() }
         val pinGapPx = with(density) { 18.dp.toPx() }
 
         val targetX = state.screenX ?: (maxWidthPx / 2f)
         val targetY = state.screenY ?: (maxHeightPx * 0.56f)
 
-        val clampedX = (targetX - cardWidthPx / 2f)
-            .coerceIn(horizontalMarginPx, (maxWidthPx - cardWidthPx - horizontalMarginPx).coerceAtLeast(horizontalMarginPx))
+        val clampedX = (targetX - cardWidthPx / 2f).coerceIn(minX, maxX)
 
         val placeAbove = targetY - estimatedHeightPx - pinGapPx >= topMarginPx
         val rawY = if (placeAbove) {

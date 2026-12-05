@@ -5,17 +5,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -107,63 +113,76 @@ fun ExpenseAddProductDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 4.dp,
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 24.dp)
-                .testTag("expense_add_product_dialog")
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ExpenseEmeraldTint)
-                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = stringResource(id = R.string.expense_add_product_title),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = ExpenseEmeraldDarkCard
-                        )
-                        Text(
-                            text = stringResource(
-                                id = R.string.expense_add_product_currency_caption,
-                                currency.symbol,
-                                currency.code
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ExpenseEmeraldPrimary
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .testTag("expense_add_product_dialog")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .testTag("expense_product_close_button")
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = stringResource(id = R.string.notes_action_cancel),
-                            tint = ExpenseEmeraldDarkCard
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(id = R.string.expense_add_product_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(
+                                    id = R.string.expense_add_product_currency_caption,
+                                    currency.symbol,
+                                    currency.code
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("expense_product_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(id = R.string.notes_action_cancel),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
+                    HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("expense_add_product_scroll_body"),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     // 1. Item Name + past suggestions
                     Column(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
@@ -399,111 +418,60 @@ fun ExpenseAddProductDialog(
                         }
                     }
 
-                    // 5. Category & Subcategory dropdowns
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            OutlinedButton(
-                                onClick = { categoryExpanded = true },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .testTag("expense_product_category_button")
+                    // 5. Category & Subcategory dropdowns (side-by-side when wide enough, stacked on narrow screens)
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val stackCategories = maxWidth < 290.dp
+                        if (stackCategories) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalAlignment = Alignment.Start
-                                ) {
-                                    Text(
-                                        text = stringResource(id = R.string.expense_product_category_label),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "${ExpenseCategories.iconFor(state.category)} ${state.category}",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                ExpenseCategorySelectorField(
+                                    category = state.category,
+                                    expanded = categoryExpanded,
+                                    onExpandedChange = { categoryExpanded = it },
+                                    onSelectCategory = { cat ->
+                                        val firstSub = ExpenseCategories.subcategoriesFor(cat).first()
+                                        onUpdate { it.copy(category = cat, subcategory = firstSub) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                ExpenseSubcategorySelectorField(
+                                    category = state.category,
+                                    subcategory = state.subcategory,
+                                    expanded = subcategoryExpanded,
+                                    onExpandedChange = { subcategoryExpanded = it },
+                                    onSelectSubcategory = { sub ->
+                                        onUpdate { it.copy(subcategory = sub) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
-                            DropdownMenu(
-                                expanded = categoryExpanded,
-                                onDismissRequest = { categoryExpanded = false }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                ExpenseCategories.orderedCategories.forEach { cat ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text("${ExpenseCategories.iconFor(cat)} $cat")
-                                        },
-                                        onClick = {
-                                            categoryExpanded = false
-                                            val firstSub = ExpenseCategories.subcategoriesFor(cat).first()
-                                            onUpdate {
-                                                it.copy(category = cat, subcategory = firstSub)
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("expense_category_option_$cat")
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(modifier = Modifier.weight(1f)) {
-                            OutlinedButton(
-                                onClick = { subcategoryExpanded = true },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .testTag("expense_product_subcategory_button")
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalAlignment = Alignment.Start
-                                ) {
-                                    Text(
-                                        text = stringResource(id = R.string.expense_product_subcategory_label),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = state.subcategory,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                ExpenseCategorySelectorField(
+                                    category = state.category,
+                                    expanded = categoryExpanded,
+                                    onExpandedChange = { categoryExpanded = it },
+                                    onSelectCategory = { cat ->
+                                        val firstSub = ExpenseCategories.subcategoriesFor(cat).first()
+                                        onUpdate { it.copy(category = cat, subcategory = firstSub) }
+                                    },
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-                            DropdownMenu(
-                                expanded = subcategoryExpanded,
-                                onDismissRequest = { subcategoryExpanded = false }
-                            ) {
-                                ExpenseCategories.subcategoriesFor(state.category).forEach { sub ->
-                                    DropdownMenuItem(
-                                        text = { Text(sub) },
-                                        onClick = {
-                                            subcategoryExpanded = false
-                                            onUpdate { it.copy(subcategory = sub) }
-                                        },
-                                        modifier = Modifier.testTag("expense_subcategory_option_$sub")
-                                    )
-                                }
+                                ExpenseSubcategorySelectorField(
+                                    category = state.category,
+                                    subcategory = state.subcategory,
+                                    expanded = subcategoryExpanded,
+                                    onExpandedChange = { subcategoryExpanded = it },
+                                    onSelectSubcategory = { sub ->
+                                        onUpdate { it.copy(subcategory = sub) }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
@@ -530,17 +498,21 @@ fun ExpenseAddProductDialog(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                // 7. Pinned Footer Actions (always reachable above keyboard and navigation bar)
+                HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("expense_add_product_footer"),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(
                         onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("expense_product_cancel_button")
                     ) {
                         Text(stringResource(id = R.string.notes_action_cancel))
                     }
@@ -551,7 +523,7 @@ fun ExpenseAddProductDialog(
                             containerColor = ExpenseEmeraldPrimary,
                             contentColor = Color.White
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("expense_product_done_button")
@@ -568,6 +540,124 @@ fun ExpenseAddProductDialog(
                         )
                     }
                 }
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun ExpenseCategorySelectorField(
+    category: String,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        OutlinedButton(
+            onClick = { onExpandedChange(true) },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag("expense_product_category_button")
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.Start
+            ) {
+                Text(
+                    text = stringResource(id = R.string.expense_product_category_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "${ExpenseCategories.iconFor(category)} $category",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) }
+        ) {
+            ExpenseCategories.orderedCategories.forEach { cat ->
+                DropdownMenuItem(
+                    text = { Text("${ExpenseCategories.iconFor(cat)} $cat") },
+                    onClick = {
+                        onExpandedChange(false)
+                        onSelectCategory(cat)
+                    },
+                    modifier = Modifier.testTag("expense_category_option_$cat")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpenseSubcategorySelectorField(
+    category: String,
+    subcategory: String,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onSelectSubcategory: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        OutlinedButton(
+            onClick = { onExpandedChange(true) },
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag("expense_product_subcategory_button")
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.Start
+            ) {
+                Text(
+                    text = stringResource(id = R.string.expense_product_subcategory_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = subcategory,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) }
+        ) {
+            ExpenseCategories.subcategoriesFor(category).forEach { sub ->
+                DropdownMenuItem(
+                    text = { Text(sub) },
+                    onClick = {
+                        onExpandedChange(false)
+                        onSelectSubcategory(sub)
+                    },
+                    modifier = Modifier.testTag("expense_subcategory_option_$sub")
+                )
             }
         }
     }

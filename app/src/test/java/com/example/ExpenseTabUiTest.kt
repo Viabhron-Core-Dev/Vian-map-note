@@ -3,8 +3,13 @@ package com.example
 import android.app.Application
 import android.content.Context
 import android.os.Looper
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -18,6 +23,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
@@ -52,6 +58,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
+import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -205,7 +212,7 @@ class ExpenseTabUiTest {
         composeTestRule.onNodeWithTag("expense_composer_shop_input").performTextInput("Fresh Basket")
 
         // Product 1: Pieces (qty = 3, line total price = 150.00 -> stays ₹150.00)
-        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_add_product_dialog").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Avocados")
@@ -216,7 +223,7 @@ class ExpenseTabUiTest {
         composeTestRule.waitForIdle()
 
         // Product 2: Weight Custom (1.25 kg, line total = 250.50)
-        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Basmati Rice")
         composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("250.50")
@@ -229,7 +236,7 @@ class ExpenseTabUiTest {
         composeTestRule.waitForIdle()
 
         // Product 3: Litres Preset (1/2 L, line total = 60.00)
-        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Whole Milk")
         composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("60")
@@ -241,6 +248,8 @@ class ExpenseTabUiTest {
         composeTestRule.waitForIdle()
 
         // Running total = 150.00 + 250.50 + 60.00 = 460.50
+        composeTestRule.onNodeWithTag("expense_composer_list")
+            .performScrollToNode(hasTestTag("expense_composer_running_total"))
         composeTestRule.onNodeWithTag("expense_composer_running_total").assertTextContains("460.50", substring = true)
 
         // Save outing
@@ -324,6 +333,8 @@ class ExpenseTabUiTest {
         // Open composer and link Saved Map Place
         composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_composer_list")
+            .performScrollToNode(hasTestTag("expense_composer_link_place_button"))
         composeTestRule.onNodeWithTag("expense_composer_link_place_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_place_picker_dialog").assertIsDisplayed()
@@ -331,11 +342,13 @@ class ExpenseTabUiTest {
         composeTestRule.waitForIdle()
 
         // Linked place chip displays and blank shop name auto-filled to Green Valley Mart
+        composeTestRule.onNodeWithTag("expense_composer_list")
+            .performScrollToNode(hasTestTag("expense_composer_linked_place_chip"))
         composeTestRule.onNodeWithTag("expense_composer_linked_place_chip").assertIsDisplayed()
         assertEquals("Green Valley Mart", expenseVm.uiState.value.composer?.shopName)
 
         // Open Add Product, type partial name to trigger item suggestion, click suggestion -> auto-fills Pharmacy / Medicine
-        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Vitamin")
         composeTestRule.waitForIdle()
@@ -547,7 +560,7 @@ class ExpenseTabUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_composer_currency_badge").assertTextContains("JPY", substring = true)
         composeTestRule.onNodeWithTag("expense_composer_name_input").performTextInput("Osaka Snacks")
-        composeTestRule.onNodeWithTag("expense_composer_fab_add_product").performClick()
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Matcha")
         composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("1500")
@@ -606,5 +619,123 @@ class ExpenseTabUiTest {
         composeTestRule.waitForIdle()
         assertEquals(null, expenseVm.uiState.value.composer)
         composeTestRule.onNodeWithTag("expense_tab_root").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h800dp")
+    fun expenseUi_08_simplifiedComposerHasSingleAddProductActionAndResponsiveDateShopLayout() {
+        val (notesVm, habitsVm, expenseVm) = createViewModels()
+
+        // 1. Wide width (>= 340dp): Date and Primary Shop sit side-by-side; only one Add Product control exists
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(
+                    onReturnToMap = {},
+                    notesViewModel = notesVm,
+                    habitsViewModel = habitsVm,
+                    expenseViewModel = expenseVm
+                )
+            }
+        }
+        waitUntil { !expenseVm.uiState.value.isLoading }
+
+        composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_composer_screen").assertIsDisplayed()
+
+        // Exactly one Add Product action in empty state; removed duplicate controls are absent
+        assertEquals(1, composeTestRule.onAllNodesWithTag("expense_composer_add_product_button").fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("expense_composer_fab_add_product").fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("expense_composer_empty_add_product").fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("expense_composer_inline_add_product").fetchSemanticsNodes().size)
+        composeTestRule.onNodeWithTag("expense_composer_empty_items").assertIsDisplayed()
+
+        val wideDateBounds = composeTestRule.onNodeWithTag("expense_composer_date_button").getUnclippedBoundsInRoot()
+        val wideShopBounds = composeTestRule.onNodeWithTag("expense_composer_shop_input").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected Date left of Shop on wide screen (dateRight=${wideDateBounds.right}, shopLeft=${wideShopBounds.left})",
+            wideDateBounds.right <= wideShopBounds.left + 1.dp
+        )
+
+        // Add two products -> verify still only ONE Add Product action, running total updates, and remove recalculates
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Bread")
+        composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("45.00")
+        composeTestRule.onNodeWithTag("expense_product_done_button").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Butter")
+        composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("55.00")
+        composeTestRule.onNodeWithTag("expense_product_done_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Populated state still keeps strictly one Add Product action (no inline "Add Another Product", no FAB)
+        assertEquals(1, composeTestRule.onAllNodesWithTag("expense_composer_add_product_button").fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("expense_composer_fab_add_product").fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("expense_composer_inline_add_product").fetchSemanticsNodes().size)
+        composeTestRule.onNodeWithTag("expense_composer_running_total").assertTextContains("100.00", substring = true)
+
+        val firstTempId = expenseVm.uiState.value.composer!!.items.first().tempId
+        composeTestRule.onNodeWithTag("expense_draft_remove_$firstTempId").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_composer_running_total").assertTextContains("55.00", substring = true)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h560dp")
+    fun expenseUi_09_narrowComposerStacksDateShopAndAddProductDialogKeepsActionsReachable() {
+        val (notesVm, habitsVm, expenseVm) = createViewModels()
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(
+                    onReturnToMap = {},
+                    notesViewModel = notesVm,
+                    habitsViewModel = habitsVm,
+                    expenseViewModel = expenseVm
+                )
+            }
+        }
+        waitUntil { !expenseVm.uiState.value.isLoading }
+
+        composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
+        composeTestRule.waitForIdle()
+
+        // Narrow width (< 340dp) stacks Date above Primary Shop cleanly
+        val narrowDateBounds = composeTestRule.onNodeWithTag("expense_composer_date_button").getUnclippedBoundsInRoot()
+        val narrowShopBounds = composeTestRule.onNodeWithTag("expense_composer_shop_input").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected Date stacked above Shop on narrow 320dp screen (dateBottom=${narrowDateBounds.bottom}, shopTop=${narrowShopBounds.top})",
+            narrowDateBounds.bottom <= narrowShopBounds.top + 1.dp
+        )
+
+        // Open Add Product dialog -> footer Cancel & Add Product stay visible and scrollable body handles fields
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_add_product_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("expense_product_cancel_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("expense_product_done_button").assertIsDisplayed()
+
+        // Fill fields across scrollable body including Category, Subcategory, and Comments
+        composeTestRule.onNodeWithTag("expense_product_name_input").performTextInput("Olive Oil")
+        composeTestRule.onNodeWithTag("expense_product_price_input").performTextInput("420.00")
+        composeTestRule.onNodeWithTag("expense_metric_litres").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_litre_preset_2").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("expense_product_category_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_category_option_Pharmacy").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("expense_product_comment_input").performScrollTo().performTextInput("Extra virgin")
+        composeTestRule.onNodeWithTag("expense_product_done_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, expenseVm.uiState.value.composer?.items?.size)
+        assertEquals("Olive Oil", expenseVm.uiState.value.composer?.items?.single()?.itemName)
+        assertEquals("Pharmacy", expenseVm.uiState.value.composer?.items?.single()?.category)
+        assertEquals("Extra virgin", expenseVm.uiState.value.composer?.items?.single()?.comments)
     }
 }

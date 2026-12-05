@@ -395,3 +395,50 @@
   - Export/push workspace changes to GitHub via AI Studio settings and confirm GitHub Actions CI passes all 185 unit tests, Lint, and Debug APK assembly.
   - Execute the On-Device Verification Guide on physical Android hardware.
 
+---
+
+### Entry 2026-12-05T04:05:00-08:00 — Habits Compact Padding, Expense Composer/Dialog Simplification & App-Wide Android System Insets
+* **Summary**: Reduce Habits grid vertical text-area padding, simplify Expense outing composer (single Add Product action) and Add Product dialog, audit and fix Android system bar/cutout/IME WindowInsets across all app surfaces without altering data models/Room v7/repositories/navigation, add automated UI tests, verify build/tests/lint/APK, and clean security artifacts.
+* **Exact files touched**:
+  - Production code & resources:
+    * `app/src/main/AndroidManifest.xml` (added `android:windowSoftInputMode="adjustResize"` on `.MainActivity`)
+    * `app/src/main/java/com/example/MainActivity.kt` (added explicit transparent `navigationBarStyle` alongside `statusBarStyle` in `enableEdgeToEdge(...)`)
+    * `app/src/main/java/com/example/ui/habits/HabitsTabScreen.kt` (reduced text-area vertical padding: `HabitGridRowItem` `8.dp -> 4.dp` & `heightIn(min = 58.dp -> 48.dp)`, `SubHabitGridRowItem` `6.dp -> 3.dp`, `TaskGridRowItem` `8.dp -> 4.dp` & `heightIn(min = 64.dp -> 48.dp)`)
+    * `app/src/main/java/com/example/ui/expense/ExpenseComposerScreen.kt` (simplified composer layout with responsive Date + Shop side-by-side `>= 340.dp` / stacked `< 340.dp`, compact single-row Currency + optional Linked Saved Place strip, clean Products section, and ONE pinned `Add Product` button in `Scaffold.bottomBar` using `ime.union(navigationBars)` insets; removed duplicate FAB, empty-state button, and inline "Add Another Product" button)
+    * `app/src/main/java/com/example/ui/expense/ExpenseDialogs.kt` (simplified `ExpenseAddProductDialog` with `decorFitsSystemWindows = false`, `WindowInsets.safeDrawing`, scrollable form body, responsive Category/Subcategory selectors, and pinned Cancel + `Add Product` footer above IME while preserving all fields, suggestions, validation, and callbacks)
+    * `app/src/main/res/values/strings.xml` (updated `expense_receipt_empty_title`, `expense_receipt_empty_subtitle`, and `expense_product_done_action`)
+    * `app/src/main/java/com/example/ui/notes/NoteViewerEditorScreen.kt` (added missing View-mode bottom navigation inset on `TextNotePaperBody` & `ChecklistNoteBody`; eliminated Edit-mode IME + navBar double-padding by moving `ime.union(navigationBars)` to edit toolbar; added `statusBars.union(displayCutout)` on header)
+    * `app/src/main/java/com/example/ui/notes/NotesHostScreen.kt` (added `.consumeWindowInsets(innerPadding).imePadding()` on `Scaffold` body `Column`)
+    * `app/src/main/java/com/example/ui/notes/NotesListContent.kt` (added `contentPadding = PaddingValues(bottom = 16.dp)` on `notes_list`)
+    * `app/src/main/java/com/example/ui/habits/HabitsDetailScreen.kt` (added `contentWindowInsets = WindowInsets.safeDrawing` and `.consumeWindowInsets(innerPadding)` on `TaskDetailContent` and `HabitDetailContent`)
+    * `app/src/main/java/com/example/ui/components/AppModalManager.kt` (updated `FloatingPopupDialog` and `FullScreenModal` to apply `statusBars.union(displayCutout)` top+horizontal and `ime.union(navigationBars)` bottom+horizontal without double-padding)
+    * `app/src/main/java/com/example/ui/components/AreaDetailsPopup.kt` (clamped anchored popup bounds against live `statusBars.union(displayCutout)` and `navigationBars` pixel insets)
+    * `app/src/main/java/com/example/ui/components/MapContextMenu.kt` (clamped anchored context menu bounds against live `statusBars.union(displayCutout)` and `navigationBars` pixel insets)
+    * `app/src/main/java/com/example/ui/screens/MainMapScreen.kt` (added `.navigationBarsPadding().padding(bottom = 58.dp)` on map `SnackbarHost` without altering full-bleed `MapView` or map gestures)
+  - Tests:
+    * `app/src/test/java/com/example/HabitsTabFoundationTest.kt` (added `habits_14_compactVerticalTextPaddingPreservesReadabilityAlignmentAndTouchTargets`)
+    * `app/src/test/java/com/example/ExpenseTabUiTest.kt` (updated Add Product button clicks to `expense_composer_add_product_button`, added viewport-resilient `performScrollToNode` in `expenseUi_02`/`expenseUi_03`, added `expenseUi_08` and `expenseUi_09`)
+    * `app/src/test/java/com/example/SystemInsetsUiTest.kt` (new file: `insets_01`–`insets_03` verifying status bar, navigation bar, and IME clearance without double-padding)
+  - Docs & Security Cleanup:
+    * `BLUEPRINT.md`, `receipts/RECEIPTS_004.md` (updated ledger and appended this receipt; verified OG Log Keeper `DiagnosticRepository`/`LogKeeperScreenContent` untouched)
+    * Deleted container-regenerated `/debug.keystore` (and verified absence of `debug.keystore.base64`, `.env`, `local.properties`, `.build-outputs/app-debug.apk`) without reading contents
+* **What was actually done**:
+  - Verified byte-for-byte workspace parity with GitHub `main` (`745d146b209e74264b3e6709a4d10856639e256c`) before editing (`0` diffs; no `.git` directory in container; no `MASTER_PLAN.md` present).
+  - Applied restrained Habits text-area vertical padding adjustments (`8dp -> 4dp` on Habits/Tasks, `6dp -> 3dp` on Sub-habits) preserving `>= 48dp` touch targets and 4-column date alignment.
+  - Simplified `ExpenseComposerScreen` and `ExpenseAddProductDialog` with clear hierarchy, responsive wide/narrow Date+Shop layout, single pinned `Add Product` action in `Scaffold.bottomBar`, and keyboard-safe scrollable dialog + pinned footer, removing all 3 duplicate Add Product entry points (`expense_composer_fab_add_product`, `expense_composer_empty_add_product`, `expense_composer_inline_add_product`).
+  - Audited every Android screen, tab, toolbar, list, modal, floating popup, map overlay, and dialog for `WindowInsets` under edge-to-edge (API 24–36) and fixed every status-bar/cutout, navigation-bar, and IME overlap or double-padding issue without modifying data models, Room v7 schema/migrations, repository behavior, or map engine lifecycle.
+* **How it was verified**:
+  - Local Gradle build & fresh unit/UI tests (offline Robolectric):
+    * `JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --rerun-tasks --console=plain` -> `BUILD SUCCESSFUL`:
+      - `ExampleUnitTest`: 69/69, `ExpenseFunctionalTest`: 9/9, `ExpenseTabUiTest`: 9/9, `HabitsFunctionalTest`: 13/13, `HabitsTabFoundationTest`: 14/14, `MapActivationSeamTest`: 34/34, `NotesStage1Test`: 32/32, `PoiCategoryHighlightTest`: 8/8, `SystemInsetsUiTest`: 3/3.
+      - **Total: 191/191 passed, 0 failed, 0 errors, 0 skipped.**
+    * `./gradlew :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+      - `:app:lintDebug`: **0 errors**, 70 non-blocking warnings across repo (`0` Kotlin warnings in modified files; 4 non-blocking `UnusedResources` in `strings.xml` from removed duplicate Expense labels).
+      - `:app:assembleDebug`: built `app/build/outputs/apk/debug/app-debug.apk` (`77,030,800` bytes / `73.46 MiB`).
+  - **Not tested in this container**: Physical Android device / emulator visual, gesture-bar vs 3-button nav bar, display cutout, real soft-keyboard (IME) transitions, and live GitHub Actions CI run after export/push.
+* **Deviations from request**:
+  - Kept `ExpenseTabScreen.kt` `LazyColumn` bottom `contentPadding` at its original `96.dp` so expanded outing cards and delete controls comfortably clear transient snackbars above the bottom bar without altering `ExpenseTabScreen.kt`.
+  - Left 4 now-unused legacy Expense composer strings in `strings.xml` rather than deleting unrelated string IDs (`0` lint errors; non-blocking `UnusedResources` warnings only).
+* **Known issues / follow-up**:
+  - Next receipt entry MUST roll over to `receipts/RECEIPTS_005.md` to stay under the 500-line per-file cap.
+  - Export/push workspace changes to GitHub via AI Studio settings, confirm GitHub Actions CI passes, and run the On-Device Verification Guide across gesture navigation, 3-button navigation, display cutouts, and soft keyboard states.

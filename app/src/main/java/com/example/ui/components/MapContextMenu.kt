@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -111,22 +116,29 @@ fun MapContextMenu(
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
+        val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
         val maxWidthPx = constraints.maxWidth.toFloat()
         val maxHeightPx = constraints.maxHeight.toFloat()
+
+        val safeTopInsetPx = WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(density).toFloat()
+        val safeBottomInsetPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+        val safeLeftInsetPx = WindowInsets.displayCutout.getLeft(density, layoutDirection).toFloat()
+        val safeRightInsetPx = WindowInsets.displayCutout.getRight(density, layoutDirection).toFloat()
 
         val menuWidthDp = minOf(294.dp, maxWidth - 28.dp)
         val menuWidthPx = with(density) { menuWidthDp.toPx() }
         val estimatedHeightPx = with(density) { 360.dp.toPx() }
         val marginPx = with(density) { 12.dp.toPx() }
-        val topMarginPx = with(density) { 96.dp.toPx() }
-        val bottomMarginPx = with(density) { 74.dp.toPx() }
+        val minX = marginPx + safeLeftInsetPx
+        val maxX = (maxWidthPx - menuWidthPx - marginPx - safeRightInsetPx).coerceAtLeast(minX)
+        val topMarginPx = safeTopInsetPx + with(density) { 72.dp.toPx() }
+        val bottomMarginPx = safeBottomInsetPx + with(density) { 64.dp.toPx() }
         val pinGapPx = with(density) { 16.dp.toPx() }
 
         val targetX = state.screenX ?: (maxWidthPx / 2f)
         val targetY = state.screenY ?: (maxHeightPx * 0.52f)
 
-        val clampedX = (targetX - menuWidthPx / 2f)
-            .coerceIn(marginPx, (maxWidthPx - menuWidthPx - marginPx).coerceAtLeast(marginPx))
+        val clampedX = (targetX - menuWidthPx / 2f).coerceIn(minX, maxX)
 
         val placeAbove = targetY - estimatedHeightPx - pinGapPx >= topMarginPx
         val clampedY = (if (placeAbove) targetY - estimatedHeightPx - pinGapPx else targetY + pinGapPx)

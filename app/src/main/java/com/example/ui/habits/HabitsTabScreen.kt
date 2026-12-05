@@ -491,7 +491,7 @@ private fun HabitGridRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .heightIn(min = 58.dp)
+            .heightIn(min = 48.dp)
             .alpha(if (item.isPaused && !isSelected) 0.72f else 1f)
             .testTag("habit_row_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
@@ -501,7 +501,7 @@ private fun HabitGridRowItem(
                 .weight(1f)
                 .fillMaxHeight()
                 .then(infoClickModifier)
-                .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
                 .testTag("habit_info_${item.id}"),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -692,7 +692,7 @@ private fun SubHabitGridRowItem(
                         Modifier
                     }
                 )
-                .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 18.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -827,7 +827,7 @@ private fun TaskGridRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .heightIn(min = 64.dp)
+            .heightIn(min = 48.dp)
             .alpha(if (item.isPaused && !isSelected) 0.72f else 1f)
             .testTag("task_row_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
@@ -837,7 +837,7 @@ private fun TaskGridRowItem(
                 .weight(1f)
                 .fillMaxHeight()
                 .then(infoClickModifier)
-                .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                .padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
                 .testTag("task_info_${item.id}"),
             verticalAlignment = Alignment.CenterVertically
         ) {

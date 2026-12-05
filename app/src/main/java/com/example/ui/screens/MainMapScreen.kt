@@ -248,7 +248,14 @@ fun MainMapScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 58.dp)
+            )
+        },
         containerColor = Color.Transparent
     ) { _ ->
         Box(

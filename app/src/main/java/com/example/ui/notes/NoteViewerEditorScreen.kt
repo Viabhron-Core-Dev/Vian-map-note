@@ -10,18 +10,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -82,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -132,7 +141,6 @@ fun NoteViewerEditorScreen(
         modifier = modifier
             .fillMaxSize()
             .background(activeColor.editorPaperBackground)
-            .imePadding()
             .testTag("note_editor_screen")
     ) {
         // Saturated contrast-safe header
@@ -144,8 +152,13 @@ fun NoteViewerEditorScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars
+                            .union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                    .testTag("note_editor_header"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -375,6 +388,11 @@ fun NoteViewerEditorScreen(
         HorizontalDivider(thickness = 0.75.dp, color = activeColor.editorHeaderDividerColor)
 
         // Main note content surface
+        val viewModeBottomInset = if (!editorState.isEditing) {
+            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        } else {
+            0.dp
+        }
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -387,6 +405,7 @@ fun NoteViewerEditorScreen(
                         isEditing = editorState.isEditing,
                         activeColor = activeColor,
                         focusRequester = bodyFocusRequester,
+                        bottomInsetPadding = viewModeBottomInset,
                         onBodyChange = onBodyChange,
                         onEnterEditMode = onEnterEditMode
                     )
@@ -396,6 +415,7 @@ fun NoteViewerEditorScreen(
                         items = note.items,
                         isEditing = editorState.isEditing,
                         activeColor = activeColor,
+                        bottomInsetPadding = viewModeBottomInset,
                         onToggleItem = onToggleChecklistItem,
                         onOpenAddDialog = onOpenAddChecklistDialog,
                         onOpenEditDialog = onOpenEditChecklistDialog,
@@ -406,19 +426,24 @@ fun NoteViewerEditorScreen(
             }
         }
 
-        // Edit-mode bottom toolbar (Undo / Redo)
+        // Edit-mode bottom toolbar (Undo / Redo) — rises above keyboard without double-padding nav bar
         if (editorState.isEditing) {
             Surface(
                 color = activeColor.editorPaperBackground,
                 tonalElevation = 1.dp,
-                shadowElevation = 4.dp
+                shadowElevation = 4.dp,
+                modifier = Modifier.testTag("note_editor_bottom_bar")
             ) {
                 Column {
                     HorizontalDivider(thickness = 0.75.dp, color = activeColor.editorHeaderDividerColor)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
+                            .windowInsetsPadding(
+                                WindowInsets.ime
+                                    .union(WindowInsets.navigationBars)
+                                    .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                            )
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -552,6 +577,7 @@ private fun TextNotePaperBody(
     isEditing: Boolean,
     activeColor: NoteColor,
     focusRequester: FocusRequester,
+    bottomInsetPadding: Dp,
     onBodyChange: (String) -> Unit,
     onEnterEditMode: () -> Unit
 ) {
@@ -612,7 +638,7 @@ private fun TextNotePaperBody(
                         )
                     }
                 }
-                .padding(horizontal = 18.dp, vertical = topPad)
+                .padding(start = 18.dp, end = 18.dp, top = topPad, bottom = topPad + bottomInsetPadding)
                 .testTag("note_paper_surface")
         ) {
             if (isEditing) {
@@ -708,6 +734,7 @@ private fun ChecklistNoteBody(
     items: List<NoteChecklistItem>,
     isEditing: Boolean,
     activeColor: NoteColor,
+    bottomInsetPadding: Dp,
     onToggleItem: (String) -> Unit,
     onOpenAddDialog: () -> Unit,
     onOpenEditDialog: (NoteChecklistItem) -> Unit,
@@ -722,6 +749,7 @@ private fun ChecklistNoteBody(
     }
     LazyColumn(
         state = listState,
+        contentPadding = PaddingValues(bottom = bottomInsetPadding + 16.dp),
         modifier = Modifier
             .fillMaxSize()
             .testTag(if (isEditing) "checklist_edit_list" else "checklist_view_list")

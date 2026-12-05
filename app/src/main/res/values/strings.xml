@@ -239,8 +239,8 @@
     <string name="expense_composer_products_heading">Products</string>
     <string name="expense_composer_items_count_heading">Products (%1$d)</string>
     <string name="expense_composer_total_label">Total: %1$s</string>
-    <string name="expense_receipt_empty_title">Your receipt is empty</string>
-    <string name="expense_receipt_empty_subtitle">Tap + to add your first item to this outing.</string>
+    <string name="expense_receipt_empty_title">No products yet</string>
+    <string name="expense_receipt_empty_subtitle">Use Add Product below to add items to this outing.</string>
     <string name="expense_add_another_product_action">Add Another Product</string>
 
     <!-- Expense Dialogs & Overlays -->
@@ -260,7 +260,7 @@
     <string name="expense_product_subcategory_label">Subcategory</string>
     <string name="expense_product_comment_label">Comments (Optional)</string>
     <string name="expense_product_comment_placeholder">Brand, freshness, promo note…</string>
-    <string name="expense_product_done_action">Add Item</string>
+    <string name="expense_product_done_action">Add Product</string>
 
     <string name="expense_currency_dialog_title">Default Currency</string>
     <string name="expense_currency_dialog_note">Applies to new outings only. Saved outings retain their original currency without conversion.</string>

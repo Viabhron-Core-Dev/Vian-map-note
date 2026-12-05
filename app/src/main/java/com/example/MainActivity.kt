@@ -44,9 +44,13 @@ class MainActivity : ComponentActivity() {
             mapFeature.activate(this)
         }
 
-        // Force light status bar appearance (dark icons) so system bar icons remain readable
+        // Force light status and navigation bar appearance (dark icons) so system bar icons remain readable on light surfaces
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
                 android.graphics.Color.TRANSPARENT,
                 android.graphics.Color.TRANSPARENT
             )

@@ -71,6 +71,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
+import org.robolectric.annotation.Config
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -1243,5 +1244,115 @@ class HabitsTabFoundationTest {
             "Expected visible separation between cards (comboBottom=${comboCardBounds.bottom}, taskTop=${taskCardBounds.top})",
             taskCardBounds.top >= comboCardBounds.bottom + 6.dp
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h800dp")
+    fun habits_14_compactVerticalTextPaddingPreservesReadabilityAlignmentAndTouchTargets() {
+        val simpleHabit = HabitGridItem.HabitRow(
+            id = "h_compact_yesno",
+            name = "Hydrate",
+            kind = HabitKind.YES_NO,
+            scheduleSummary = "Daily",
+            progressFraction = 0.75f,
+            dayCells = List(4) { HabitDayCellState.CompletedCheck }
+        )
+        val comboHabit = HabitGridItem.HabitRow(
+            id = "h_compact_combo",
+            name = "Night Wind Down",
+            kind = HabitKind.COMBINATION,
+            scheduleSummary = "Daily",
+            progressFraction = 0.5f,
+            dayCells = List(4) { HabitDayCellState.CombinationPartial(50) },
+            subHabits = listOf(
+                SubHabitGridRow(
+                    id = "s_compact",
+                    name = "Journal",
+                    dayCells = List(4) { HabitDayCellState.CompletedCheck }
+                ),
+                SubHabitGridRow(
+                    id = "s_compact_meta",
+                    name = "Stretch",
+                    targetLabel = "10 min",
+                    dayCells = List(4) { HabitDayCellState.CompletedCheck }
+                )
+            )
+        )
+        val task = HabitGridItem.TaskRow(
+            id = "t_compact",
+            name = "Ship Release",
+            completedUnits = 3,
+            totalQuota = 5,
+            unitLabel = "steps",
+            deadlineLabel = "Due tomorrow",
+            status = TaskQuotaStatus.IN_PROGRESS,
+            dailyUnits = listOf(1, 1, 1, 0)
+        )
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                HabitsTabScreen(
+                    items = listOf(simpleHabit, comboHabit, task),
+                    dateColumns = testDates,
+                    expandedCombinationIds = setOf("h_compact_combo")
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Text labels remain visible and unclipped
+        composeTestRule.onNodeWithText("Hydrate").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Night Wind Down").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Journal").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Stretch").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ship Release").assertIsDisplayed()
+
+        // Habit row: exact 4dp vertical text-area padding and >= 48dp touch target
+        val habitRowBounds = composeTestRule.onNodeWithTag("habit_row_h_compact_yesno").getUnclippedBoundsInRoot()
+        val habitTitleBounds = composeTestRule.onNodeWithText("Hydrate").getUnclippedBoundsInRoot()
+        val habitRowHeight = habitRowBounds.bottom - habitRowBounds.top
+        val habitTopPad = habitTitleBounds.top - habitRowBounds.top
+        assertTrue("Expected habit row >= 48dp, was $habitRowHeight", habitRowHeight >= 48.dp)
+        assertTrue("Expected compact habit top text padding ~4dp, was $habitTopPad", habitTopPad in 3.5.dp..4.5.dp)
+
+        // Sub-habit rows: single-line keeps >= 48dp min touch target; multi-line shows exact 3dp vertical padding
+        val subRowBounds = composeTestRule.onNodeWithTag("subhabit_row_h_compact_combo_s_compact").getUnclippedBoundsInRoot()
+        val subRowHeight = subRowBounds.bottom - subRowBounds.top
+        assertTrue("Expected sub-habit row >= 48dp, was $subRowHeight", subRowHeight >= 48.dp)
+
+        val subMetaRowBounds = composeTestRule.onNodeWithTag("subhabit_row_h_compact_combo_s_compact_meta").getUnclippedBoundsInRoot()
+        val subMetaTitleBounds = composeTestRule.onNodeWithText("Stretch").getUnclippedBoundsInRoot()
+        val subMetaSubtitleBounds = composeTestRule.onNodeWithText("10 min").getUnclippedBoundsInRoot()
+        val subTopPad = subMetaTitleBounds.top - subMetaRowBounds.top
+        val subBottomPad = subMetaRowBounds.bottom - subMetaSubtitleBounds.bottom
+        assertTrue("Expected compact sub-habit top text padding ~3dp, was $subTopPad", subTopPad in 2.5.dp..3.5.dp)
+        assertTrue("Expected compact sub-habit bottom text padding ~3dp, was $subBottomPad", subBottomPad in 2.5.dp..3.5.dp)
+
+        // Task row: exact 4dp top text-area padding and >= 48dp touch target
+        val taskRowBounds = composeTestRule.onNodeWithTag("task_row_t_compact").getUnclippedBoundsInRoot()
+        val taskTitleBounds = composeTestRule.onNodeWithText("Ship Release").getUnclippedBoundsInRoot()
+        val taskRowHeight = taskRowBounds.bottom - taskRowBounds.top
+        val taskTopPad = taskTitleBounds.top - taskRowBounds.top
+        assertTrue("Expected task row >= 48dp, was $taskRowHeight", taskRowHeight >= 48.dp)
+        assertTrue("Expected compact task top text padding ~4dp, was $taskTopPad", taskTopPad in 3.5.dp..4.5.dp)
+
+        // All interactive cells and toggle targets stay >= 48dp and stay aligned to date headers
+        val comboToggleBounds = composeTestRule.onNodeWithTag("habit_combo_toggle_h_compact_combo").getUnclippedBoundsInRoot()
+        assertTrue((comboToggleBounds.right - comboToggleBounds.left) >= 48.dp)
+        assertTrue((comboToggleBounds.bottom - comboToggleBounds.top) >= 48.dp)
+
+        for (i in 0 until 4) {
+            val header = composeTestRule.onNodeWithTag("habits_date_header_$i").getUnclippedBoundsInRoot()
+            val habitCell = composeTestRule.onNodeWithTag("habit_cell_h_compact_yesno_$i").getUnclippedBoundsInRoot()
+            val subCell = composeTestRule.onNodeWithTag("subhabit_cell_h_compact_combo_s_compact_$i").getUnclippedBoundsInRoot()
+            val taskCell = composeTestRule.onNodeWithTag("task_cell_t_compact_$i").getUnclippedBoundsInRoot()
+
+            assertTrue((habitCell.bottom - habitCell.top) >= 48.dp)
+            assertTrue((subCell.bottom - subCell.top) >= 48.dp)
+            assertTrue((taskCell.bottom - taskCell.top) >= 48.dp)
+            assertTrue(abs((header.left - habitCell.left).value) <= 1f)
+            assertTrue(abs((header.left - subCell.left).value) <= 1f)
+            assertTrue(abs((header.left - taskCell.left).value) <= 1f)
+        }
     }
 }
