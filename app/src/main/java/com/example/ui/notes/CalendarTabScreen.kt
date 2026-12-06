@@ -2,6 +2,7 @@ package com.example.ui.notes
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -10,15 +11,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.EventNote
+import androidx.compose.material.icons.automirrored.outlined.ViewList
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,13 +41,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -252,10 +261,17 @@ internal fun resolveVerticalMonthSwipeDelta(
 
 private val CALENDAR_SWIPE_THRESHOLD = 56.dp
 
+internal enum class CalendarDisplayMode {
+    CALENDAR,
+    LIST
+}
+
 /**
- * Pure display shell for the Calendar tab inside the Notes workspace.
- * Supports Sunday-first 4/5/6-row month grids, live current-date highlighting refreshed on resume,
- * and single-step vertical swipe month navigation (swipe up = next month, swipe down = previous).
+ * Display shell for the Calendar tab inside the Notes workspace.
+ * Supports two display modes (Calendar month grid & List empty state) while preserving [displayedMonth]:
+ * - Calendar mode fills the available content area proportionally across 4/5/6 week rows,
+ *   uses Sunday-first columns, refreshes Today highlight on resume, and supports vertical month swipe.
+ * - List mode presents an honest empty state with no fake events or creation controls.
  */
 @Composable
 fun CalendarTabScreen(
@@ -267,6 +283,7 @@ fun CalendarTabScreen(
     var displayedMonth by rememberSaveable(stateSaver = CalendarYearMonth.Saver) {
         mutableStateOf(today.yearMonth)
     }
+    var displayMode by rememberSaveable { mutableStateOf(CalendarDisplayMode.CALENDAR) }
 
     DisposableEffect(lifecycleOwner, todayProvider) {
         val observer = LifecycleEventObserver { _, event ->
@@ -291,11 +308,12 @@ fun CalendarTabScreen(
     }
     val swipeThresholdPx = with(LocalDensity.current) { CALENDAR_SWIPE_THRESHOLD.toPx() }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .pointerInput(swipeThresholdPx) {
+            .pointerInput(swipeThresholdPx, displayMode) {
+                if (displayMode != CalendarDisplayMode.CALENDAR) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val pointerId = down.id
@@ -334,164 +352,169 @@ fun CalendarTabScreen(
                     }
                 }
             }
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("calendar_tab_root")
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("calendar_tab_root"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .testTag("calendar_month_card")
-        ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 14.dp)
-            ) {
-                val maxAvailableHeight = maxHeight
-                val weekCount = monthGrid.weeks.size
-                val compactMode = maxAvailableHeight.value.isFinite() && maxAvailableHeight < 340.dp
-                val cellHeight = if (compactMode) {
-                    if (weekCount >= 6) 36.dp else 40.dp
-                } else {
-                    44.dp
-                }
-                val rowSpacing = if (compactMode && weekCount >= 6) 2.dp else 4.dp
-                val circleSize = if (compactMode) 32.dp else 36.dp
+        CalendarModeSwitchRow(
+            displayMode = displayMode,
+            onSelectMode = { displayMode = it }
+        )
 
-                Column(
-                    modifier = Modifier.fillMaxWidth()
+        when (displayMode) {
+            CalendarDisplayMode.CALENDAR -> {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .testTag("calendar_month_card")
                 ) {
-                    Text(
-                        text = monthYearLabel,
-                        style = if (compactMode) {
-                            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        } else {
-                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                        },
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .padding(horizontal = 6.dp)
-                            .testTag("calendar_month_year_heading")
-                    )
-
-                    Spacer(modifier = Modifier.height(if (compactMode) 8.dp else 12.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("calendar_weekday_header_row"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CALENDAR_WEEKDAY_LABELS.forEachIndexed { index, weekday ->
-                            Text(
-                                text = weekday,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.2.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("calendar_weekday_$index")
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(if (compactMode) 6.dp else 8.dp))
-                    HorizontalDivider(
-                        thickness = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
-                    )
-                    Spacer(modifier = Modifier.height(if (compactMode) 6.dp else 8.dp))
-
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("calendar_month_grid"),
-                        verticalArrangement = Arrangement.spacedBy(rowSpacing)
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
                     ) {
-                        monthGrid.weeks.forEachIndexed { rowIndex, weekCells ->
-                            Row(
+                        Text(
+                            text = monthYearLabel,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp)
+                                .testTag("calendar_month_year_heading")
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("calendar_weekday_header_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CALENDAR_WEEKDAY_LABELS.forEachIndexed { index, weekday ->
+                                Text(
+                                    text = weekday,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.2.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("calendar_weekday_$index")
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            val weekCount = monthGrid.weeks.size.coerceAtLeast(1)
+                            val rowSpacing = if (maxHeight < 220.dp && weekCount >= 6) 2.dp else 4.dp
+                            val perRowHeight = ((maxHeight - rowSpacing * (weekCount - 1)) / weekCount)
+                                .coerceAtLeast(28.dp)
+                            val circleSize = (perRowHeight - 6.dp).coerceIn(26.dp, 40.dp)
+                            val dayFontSize = if (perRowHeight < 38.dp) 13.sp else 15.sp
+
+                            Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("calendar_week_row_$rowIndex"),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .fillMaxSize()
+                                    .testTag("calendar_month_grid"),
+                                verticalArrangement = Arrangement.spacedBy(rowSpacing)
                             ) {
-                                weekCells.forEach { cell ->
-                                    when (cell) {
-                                        is CalendarGridCell.Blank -> {
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = cellHeight)
-                                                    .testTag("calendar_blank_cell_${rowIndex}_${cell.columnIndex}")
-                                            )
-                                        }
-                                        is CalendarGridCell.Day -> {
-                                            val todayCd = if (cell.isToday) {
-                                                stringResource(
-                                                    id = R.string.calendar_today_cd,
-                                                    monthYearLabel,
-                                                    cell.dayOfMonth
-                                                )
-                                            } else {
-                                                null
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = cellHeight)
-                                                    .let { base ->
-                                                        if (todayCd != null) {
-                                                            base.semantics {
-                                                                contentDescription = todayCd
-                                                            }
-                                                        } else {
-                                                            base
-                                                        }
-                                                    }
-                                                    .testTag(
-                                                        "calendar_day_cell_${displayedMonth.year}_${displayedMonth.month}_${cell.dayOfMonth}"
-                                                    ),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (cell.isToday) {
+                                monthGrid.weeks.forEachIndexed { rowIndex, weekCells ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .testTag("calendar_week_row_$rowIndex"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        weekCells.forEach { cell ->
+                                            when (cell) {
+                                                is CalendarGridCell.Blank -> {
                                                     Box(
                                                         modifier = Modifier
-                                                            .size(circleSize)
-                                                            .clip(CircleShape)
-                                                            .background(MaterialTheme.colorScheme.primary)
-                                                            .testTag("calendar_today_indicator"),
+                                                            .weight(1f)
+                                                            .fillMaxHeight()
+                                                            .testTag("calendar_blank_cell_${rowIndex}_${cell.columnIndex}")
+                                                    )
+                                                }
+                                                is CalendarGridCell.Day -> {
+                                                    val todayCd = if (cell.isToday) {
+                                                        stringResource(
+                                                            id = R.string.calendar_today_cd,
+                                                            monthYearLabel,
+                                                            cell.dayOfMonth
+                                                        )
+                                                    } else {
+                                                        null
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .fillMaxHeight()
+                                                            .let { base ->
+                                                                if (todayCd != null) {
+                                                                    base.semantics {
+                                                                        contentDescription = todayCd
+                                                                    }
+                                                                } else {
+                                                                    base
+                                                                }
+                                                            }
+                                                            .testTag(
+                                                                "calendar_day_cell_${displayedMonth.year}_${displayedMonth.month}_${cell.dayOfMonth}"
+                                                            ),
                                                         contentAlignment = Alignment.Center
                                                     ) {
-                                                        Text(
-                                                            text = cell.dayOfMonth.toString(),
-                                                            fontSize = 14.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.onPrimary,
-                                                            textAlign = TextAlign.Center,
-                                                            maxLines = 1
-                                                        )
+                                                        if (cell.isToday) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(circleSize)
+                                                                    .clip(CircleShape)
+                                                                    .background(MaterialTheme.colorScheme.primary)
+                                                                    .testTag("calendar_today_indicator"),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = cell.dayOfMonth.toString(),
+                                                                    fontSize = dayFontSize,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                                    textAlign = TextAlign.Center,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        } else {
+                                                            Text(
+                                                                text = cell.dayOfMonth.toString(),
+                                                                fontSize = dayFontSize,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = MaterialTheme.colorScheme.onSurface,
+                                                                textAlign = TextAlign.Center,
+                                                                maxLines = 1
+                                                            )
+                                                        }
                                                     }
-                                                } else {
-                                                    Text(
-                                                        text = cell.dayOfMonth.toString(),
-                                                        fontSize = 14.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        textAlign = TextAlign.Center,
-                                                        maxLines = 1
-                                                    )
                                                 }
                                             }
                                         }
@@ -502,6 +525,145 @@ fun CalendarTabScreen(
                     }
                 }
             }
+            CalendarDisplayMode.LIST -> {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .testTag("calendar_list_empty_state")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.EventNote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = stringResource(id = R.string.calendar_list_empty_title),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = stringResource(id = R.string.calendar_list_empty_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CalendarModeSwitchRow(
+    displayMode: CalendarDisplayMode,
+    onSelectMode: (CalendarDisplayMode) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("calendar_mode_switch")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            CalendarModeSwitchOption(
+                label = stringResource(id = R.string.calendar_mode_calendar),
+                icon = Icons.Outlined.CalendarMonth,
+                isSelected = displayMode == CalendarDisplayMode.CALENDAR,
+                onClick = { onSelectMode(CalendarDisplayMode.CALENDAR) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("calendar_mode_calendar")
+            )
+            CalendarModeSwitchOption(
+                label = stringResource(id = R.string.calendar_mode_list),
+                icon = Icons.AutoMirrored.Outlined.ViewList,
+                isSelected = displayMode == CalendarDisplayMode.LIST,
+                onClick = { onSelectMode(CalendarDisplayMode.LIST) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("calendar_mode_list")
+            )
+        }
+    }
+}
+
+@Composable
+private fun CalendarModeSwitchOption(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (isSelected) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .semantics { selected = isSelected }
+            .clickable(role = Role.Tab, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

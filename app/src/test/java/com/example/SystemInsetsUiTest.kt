@@ -304,4 +304,60 @@ class SystemInsetsUiTest {
         composeTestRule.onNodeWithTag("expense_product_done_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_product_cancel_button").assertIsDisplayed()
     }
+
+    @Test
+    @org.robolectric.annotation.Config(qualifiers = "w320dp-h560dp")
+    fun insets_04_expenseAddProductDialogStaysWithinSafeBoundsWithNavBarAndImeOnCompactScreen() {
+        val (notesVm, habitsVm, expenseVm) = createViewModels(NotesBottomTab.EXPENSE)
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(
+                    onReturnToMap = {},
+                    notesViewModel = notesVm,
+                    habitsViewModel = habitsVm,
+                    expenseViewModel = expenseVm
+                )
+            }
+        }
+        awaitCondition { !expenseVm.uiState.value.isLoading }
+
+        composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
+        composeTestRule.waitForIdle()
+        dispatchSimulatedInsets(statusBarDp = 24, navBarDp = 48, imeDp = 0)
+
+        composeTestRule.onNodeWithTag("expense_composer_add_product_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Verify dialog header, body, and Cancel/Add Product footer stay above 48dp nav bar via host safeDrawing propagation
+        val composerRootBounds = composeTestRule.onNodeWithTag("expense_composer_screen").getUnclippedBoundsInRoot()
+        val dialogBounds = composeTestRule.onNodeWithTag("expense_add_product_dialog").getUnclippedBoundsInRoot()
+        val doneBounds = composeTestRule.onNodeWithTag("expense_product_done_button").getUnclippedBoundsInRoot()
+        val cancelBounds = composeTestRule.onNodeWithTag("expense_product_cancel_button").getUnclippedBoundsInRoot()
+
+        assertTrue("Dialog top (${dialogBounds.top}) must clear status bar", dialogBounds.top >= 24.dp - 1.dp)
+        assertTrue(
+            "Done button bottom (${doneBounds.bottom}) must stay above nav bar",
+            doneBounds.bottom <= composerRootBounds.bottom - 48.dp + 2.dp
+        )
+        assertTrue(
+            "Cancel button bottom (${cancelBounds.bottom}) must stay above nav bar",
+            cancelBounds.bottom <= composerRootBounds.bottom - 48.dp + 2.dp
+        )
+
+        // Dispatch IME 220dp -> dialog resizes and keeps Cancel/Add Product above IME
+        dispatchSimulatedInsets(statusBarDp = 24, navBarDp = 48, imeDp = 220)
+        val doneWithIme = composeTestRule.onNodeWithTag("expense_product_done_button").getUnclippedBoundsInRoot()
+        val dialogWithIme = composeTestRule.onNodeWithTag("expense_add_product_dialog").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Dialog bottom (${dialogWithIme.bottom}) must stay above 220dp IME",
+            dialogWithIme.bottom <= composerRootBounds.bottom - 220.dp + 2.dp
+        )
+        assertTrue(
+            "Add Product button (${doneWithIme.bottom}) must stay above 220dp IME",
+            doneWithIme.bottom <= composerRootBounds.bottom - 220.dp + 2.dp
+        )
+        composeTestRule.onNodeWithTag("expense_product_cancel_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("expense_product_done_button").assertIsDisplayed()
+    }
 }

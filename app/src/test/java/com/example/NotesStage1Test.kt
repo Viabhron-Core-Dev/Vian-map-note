@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -79,6 +80,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
+import java.util.Calendar
+import java.util.GregorianCalendar
+import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -371,7 +375,7 @@ class NotesStage1Test {
             composeTestRule.onAllNodesWithTag("note_row_${textNote.id}").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Existing text note opens in View mode
+        // Existing text note opens in View mode; Edit -> Back returns to View mode first, second Back returns to list
         composeTestRule.onNodeWithTag("note_row_${textNote.id}").performClick()
         composeTestRule.waitUntil(3_000L) {
             composeTestRule.onAllNodesWithTag("note_viewer_body").fetchSemanticsNodes().isNotEmpty()
@@ -381,6 +385,9 @@ class NotesStage1Test {
         composeTestRule.onNodeWithTag("note_editor_edit_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("note_editor_mode_badge").assertTextContains("Editing")
+        composeTestRule.onNodeWithTag("note_editor_back_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("note_editor_mode_badge").assertTextContains("Viewing")
         composeTestRule.onNodeWithTag("note_editor_back_button").performClick()
         composeTestRule.waitUntil(3_000L) {
             composeTestRule.onAllNodesWithTag("note_row_${checklistNote.id}").fetchSemanticsNodes().isNotEmpty()
@@ -410,6 +417,7 @@ class NotesStage1Test {
         repository.addChecklistItem(checklistFallback.id, "Buy Coffee")
 
         val expectedDate = NoteFormatting.formatDateYyyyMmDd(emptyTextFallback.createdAt)
+        val expectedChecklistDate = NoteFormatting.formatDateDdMmYyyy(checklistFallback.createdAt)
         val reloadedBody = repository.getNoteById(bodyFallback.id)!!
         val reloadedEmpty = repository.getNoteById(emptyTextFallback.id)!!
         val reloadedChecklist = repository.getNoteById(checklistFallback.id)!!
@@ -419,7 +427,19 @@ class NotesStage1Test {
         assertEquals("", reloadedEmpty.title)
         assertEquals(expectedDate, reloadedEmpty.displayTitle)
         assertEquals("", reloadedChecklist.title)
-        assertEquals("Buy Coffee", reloadedChecklist.displayTitle)
+        assertEquals(expectedChecklistDate, reloadedChecklist.displayTitle)
+
+        // Checklists remain searchable by item text even when untitled
+        val matchesByItem = NoteFormatting.filterActiveNotes(listOf(reloadedChecklist), "Coffee")
+        assertEquals(listOf(checklistFallback.id), matchesByItem.map { it.id })
+
+        // DD/MM/YYYY fallback respects device local timezone across UTC midnight
+        val cal = GregorianCalendar(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 5, 23, 30, 0)
+        }
+        assertEquals("05/12/2026", NoteFormatting.formatDateDdMmYyyy(cal.timeInMillis, timeZone = TimeZone.getTimeZone("UTC")))
+        assertEquals("06/12/2026", NoteFormatting.formatDateDdMmYyyy(cal.timeInMillis, timeZone = TimeZone.getTimeZone("Asia/Kolkata")))
     }
 
     @Test
@@ -1590,5 +1610,361 @@ class NotesStage1Test {
         assertEquals("Final Title Before Clear", saved.title)
         assertEquals("Final Body Before Clear", saved.body)
         assertEquals(NoteColor.BLUE, saved.color)
+    }
+
+    @Test
+    fun notes_33_fiveSlotBottomNavRendersIconsOnlyWithoutTextLabels() {
+        var selected = NotesBottomTab.NOTES
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesFiveSlotBottomBar(
+                    activeTab = selected,
+                    onSelectTab = { selected = it },
+                    onAddClick = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // No visible text labels under bottom navigation tabs
+        listOf("Notes", "Habits", "Expense", "Calendar").forEach { label ->
+            assertEquals(
+                "Bottom navigation must not render text label '$label'",
+                0,
+                composeTestRule.onAllNodesWithText(label).fetchSemanticsNodes().size
+            )
+        }
+
+        listOf(
+            "notes_bottom_nav_notes",
+            "notes_bottom_nav_habits",
+            "notes_bottom_nav_expense",
+            "notes_bottom_nav_calendar",
+            "notes_bottom_nav_add"
+        ).forEach { tag ->
+            val bounds = composeTestRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertTrue("$tag width must be >= 48dp", (bounds.right - bounds.left) >= 48.dp)
+            assertTrue("$tag height must be >= 48dp", (bounds.bottom - bounds.top) >= 48.dp)
+        }
+
+        composeTestRule.onNodeWithTag("notes_bottom_nav_calendar").performClick()
+        assertEquals(NotesBottomTab.CALENDAR, selected)
+        composeTestRule.onNodeWithTag("notes_bottom_nav_expense").performClick()
+        assertEquals(NotesBottomTab.EXPENSE, selected)
+    }
+
+    @Test
+    fun notes_34_checklistListRowsHaveNoChecklistIconAndShowDdMmYyyyFallback() {
+        val (untitledChecklist, titledChecklist, untitledText) = runBlocking {
+            val c1 = repository.createNote(type = NoteType.CHECKLIST, title = "")
+            repository.addChecklistItem(c1.id, "Oat Milk")
+            val c2 = repository.createNote(type = NoteType.CHECKLIST, title = "Hardware Run")
+            repository.addChecklistItem(c2.id, "Bolts")
+            val t1 = repository.createNote(type = NoteType.TEXT, title = "", body = "Field memo first line")
+            Triple(c1, c2, t1)
+        }
+        val expectedChecklistDate = NoteFormatting.formatDateDdMmYyyy(untitledChecklist.createdAt)
+
+        val vm = createViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+            }
+        }
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("note_row_${untitledChecklist.id}").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Checklist icons are completely removed from list rows
+        assertEquals(0, composeTestRule.onAllNodesWithTag("note_row_checklist_icon_${untitledChecklist.id}").fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("note_row_checklist_icon_${titledChecklist.id}").fetchSemanticsNodes().size)
+
+        // Color strip remains present; blank checklist displays local DD/MM/YYYY fallback; titled & text notes preserved
+        composeTestRule.onNodeWithTag("note_row_strip_${untitledChecklist.id}", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText(expectedChecklistDate).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Hardware Run").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Field memo first line").assertIsDisplayed()
+
+        // Search still finds blank-titled checklist via item text
+        composeTestRule.onNodeWithTag("notes_search_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("notes_search_input").performTextInput("Oat Milk")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("note_row_${untitledChecklist.id}").assertIsDisplayed()
+        assertEquals(0, composeTestRule.onAllNodesWithTag("note_row_${titledChecklist.id}").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun notes_35_checklistDragHandleEditModeOnlyPersistsReorderAndIntegratesUndoRedo() {
+        val checklist = runBlocking {
+            val c = repository.createNote(type = NoteType.CHECKLIST, title = "Errands")
+            val a = repository.addChecklistItem(c.id, "Alpha")!!
+            val b = repository.addChecklistItem(c.id, "Beta")!!
+            val g = repository.addChecklistItem(c.id, "Gamma")!!
+            repository.toggleChecklistItem(c.id, b.id, isChecked = true)
+            object {
+                val note = c
+                val a = a
+                val b = b
+                val g = g
+            }
+        }
+
+        val vm = createViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+            }
+        }
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("note_row_${checklist.note.id}").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("note_row_${checklist.note.id}").performClick()
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("checklist_view_list").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // View mode MUST NOT show drag handles
+        assertEquals(0, composeTestRule.onAllNodesWithTag("checklist_drag_handle_${checklist.a.id}").fetchSemanticsNodes().size)
+        assertEquals(0, composeTestRule.onAllNodesWithTag("checklist_drag_handle_${checklist.b.id}").fetchSemanticsNodes().size)
+
+        // Enter Edit mode -> drag handles appear for all items
+        composeTestRule.onNodeWithTag("note_editor_edit_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("checklist_drag_handle_${checklist.a.id}").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("checklist_drag_handle_${checklist.b.id}").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("checklist_drag_handle_${checklist.g.id}").assertIsDisplayed()
+
+        // Drag Alpha down past Beta and Gamma via its drag handle
+        val alphaHandleBounds = composeTestRule.onNodeWithTag("checklist_drag_handle_${checklist.a.id}").getUnclippedBoundsInRoot()
+        val gammaRowBounds = composeTestRule.onNodeWithTag("checklist_edit_item_${checklist.g.id}").getUnclippedBoundsInRoot()
+        val deltaYPx = with(composeTestRule.density) { (gammaRowBounds.bottom - alphaHandleBounds.top).toPx() }
+        composeTestRule.onNodeWithTag("checklist_drag_handle_${checklist.a.id}").performTouchInput {
+            swipe(
+                start = center,
+                end = center.copy(y = center.y + deltaYPx),
+                durationMillis = 400L
+            )
+        }
+        composeTestRule.waitForIdle()
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+
+        // Must NOT have opened edit dialog or deleted any item
+        assertEquals(0, composeTestRule.onAllNodesWithTag("checklist_item_dialog").fetchSemanticsNodes().size)
+        val reorderedDb = runBlocking { repository.getNoteById(checklist.note.id)!! }
+        assertEquals(listOf("Beta", "Gamma", "Alpha"), reorderedDb.items.map { it.text })
+        assertEquals(listOf(0, 1, 2), reorderedDb.items.map { it.sortOrder })
+        assertTrue(reorderedDb.items.first { it.id == checklist.b.id }.isChecked)
+
+        // Undo restores original order in DB; Redo restores new order in DB
+        composeTestRule.onNodeWithTag("note_editor_undo_button").assertIsEnabled().performClick()
+        composeTestRule.waitForIdle()
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        assertEquals(
+            listOf("Alpha", "Beta", "Gamma"),
+            runBlocking { repository.getNoteById(checklist.note.id)!!.items.map { it.text } }
+        )
+
+        composeTestRule.onNodeWithTag("note_editor_redo_button").assertIsEnabled().performClick()
+        composeTestRule.waitForIdle()
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        assertEquals(
+            listOf("Beta", "Gamma", "Alpha"),
+            runBlocking { repository.getNoteById(checklist.note.id)!!.items.map { it.text } }
+        )
+    }
+
+    @Test
+    fun notes_36_checklistItemLimitEnforces200CharsAndPreservesLegacyLongItems() {
+        val legacy240 = "L".repeat(240)
+        val noteWithLegacy = runBlocking {
+            val c = repository.createNote(type = NoteType.CHECKLIST, title = "Limit Test")
+            repository.addChecklistItem(c.id, "Short")
+            // Insert legacy >200 char row directly in Room to simulate pre-existing user data
+            db.notesDao().addChecklistItemAtomic(
+                noteId = c.id,
+                item = NoteChecklistItemEntity(
+                    id = "legacy_240",
+                    noteId = c.id,
+                    text = legacy240,
+                    isChecked = false,
+                    sortOrder = 1,
+                    createdAt = 1_700_000_000_000L,
+                    updatedAt = 1_700_000_000_000L
+                ),
+                modifiedAt = 1_700_000_000_000L
+            )
+            repository.getNoteById(c.id)!!
+        }
+
+        val vm = createViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+            }
+        }
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("note_row_${noteWithLegacy.id}").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("note_row_${noteWithLegacy.id}").performClick()
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("checklist_view_item_legacy_240").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Legacy >200 item remains intact & readable without truncation
+        assertEquals(240, vm.uiState.value.editor!!.note.items.first { it.id == "legacy_240" }.text.length)
+
+        composeTestRule.onNodeWithTag("note_editor_edit_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // New item clamps pasted/typed text > 200 to 200 and rejects blank via NEXT
+        composeTestRule.onNodeWithTag("checklist_add_item_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("checklist_item_dialog_input").performTextReplacement("   ")
+        composeTestRule.onNodeWithTag("checklist_item_dialog_next").assertIsNotEnabled()
+
+        val overLimitInput = "A".repeat(250)
+        composeTestRule.onNodeWithTag("checklist_item_dialog_input").performTextReplacement(overLimitInput)
+        composeTestRule.waitForIdle()
+        assertEquals(200, vm.uiState.value.editor?.checklistDialogState?.text?.length)
+        composeTestRule.onNodeWithTag("checklist_item_dialog_counter", useUnmergedTree = true).assertTextContains("200/200")
+        composeTestRule.onNodeWithTag("checklist_item_dialog_ok").performClick()
+        composeTestRule.waitForIdle()
+
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        val afterAdd = runBlocking { repository.getNoteById(noteWithLegacy.id)!! }
+        assertEquals(200, afterAdd.items.last().text.length)
+
+        // Legacy 240-char item opens in edit dialog without truncation, allows shortening & saving
+        composeTestRule.onNodeWithTag("checklist_edit_item_legacy_240").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("checklist_item_dialog_counter", useUnmergedTree = true).assertTextContains("240/240")
+        val shortened = "L".repeat(215)
+        composeTestRule.onNodeWithTag("checklist_item_dialog_input").performTextReplacement(shortened)
+        composeTestRule.waitForIdle()
+        assertEquals(215, vm.uiState.value.editor?.checklistDialogState?.text?.length)
+        composeTestRule.onNodeWithTag("checklist_item_dialog_ok").performClick()
+        composeTestRule.waitForIdle()
+
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        val afterShorten = runBlocking { repository.getNoteById(noteWithLegacy.id)!! }
+        assertEquals(215, afterShorten.items.first { it.id == "legacy_240" }.text.length)
+    }
+
+    @Test
+    fun notes_37_editorBackPriorityHandlesDialogColorPickerEditToViewAndViewToList() {
+        val checklist = runBlocking {
+            val c = repository.createNote(type = NoteType.CHECKLIST, title = "Back Flow Checklist")
+            repository.addChecklistItem(c.id, "First Item")
+            c
+        }
+        val vm = createViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+            }
+        }
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("note_row_${checklist.id}").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open checklist -> View mode -> Edit mode -> open checklist dialog & color picker
+        composeTestRule.onNodeWithTag("note_row_${checklist.id}").performClick()
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("note_editor_edit_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("note_editor_edit_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("note_editor_title_input").performTextReplacement("Updated Title")
+
+        composeTestRule.onNodeWithTag("checklist_add_item_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("checklist_item_dialog").assertIsDisplayed()
+
+        // Priority 1: Back dismisses checklist item dialog only (remains in Edit mode)
+        vm.onEditorBackPressed()
+        composeTestRule.waitForIdle()
+        assertEquals(0, composeTestRule.onAllNodesWithTag("checklist_item_dialog").fetchSemanticsNodes().size)
+        composeTestRule.onNodeWithTag("note_editor_mode_badge").assertTextContains("Editing")
+
+        // Priority 2: Back dismisses color picker only (remains in Edit mode)
+        composeTestRule.onNodeWithTag("note_editor_color_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("note_color_picker_dialog").assertIsDisplayed()
+        vm.onEditorBackPressed()
+        composeTestRule.waitForIdle()
+        assertEquals(0, composeTestRule.onAllNodesWithTag("note_color_picker_dialog").fetchSemanticsNodes().size)
+        composeTestRule.onNodeWithTag("note_editor_mode_badge").assertTextContains("Editing")
+
+        // Priority 3: Back in Edit mode flushes edits & transitions to Viewing mode of SAME note
+        vm.onEditorBackPressed()
+        composeTestRule.waitUntil(3_000L) {
+            vm.uiState.value.editor?.isEditing == false
+        }
+        composeTestRule.onNodeWithTag("note_editor_mode_badge").assertTextContains("Viewing")
+        composeTestRule.onNodeWithTag("note_viewer_title").assertTextContains("Updated Title")
+        assertEquals("Updated Title", runBlocking { repository.getNoteById(checklist.id)!!.title })
+
+        // Priority 4: Back in Viewing mode returns to Notes list
+        vm.onEditorBackPressed()
+        composeTestRule.waitUntil(3_000L) {
+            vm.uiState.value.editor == null
+        }
+        composeTestRule.onNodeWithTag("notes_list").assertIsDisplayed()
+
+        // Erased brand-new draft discards cleanly on Back instead of leaving empty DB row
+        composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
+        composeTestRule.onNodeWithTag("notes_add_text_note").performClick()
+        composeTestRule.waitForIdle()
+        val draftId = vm.uiState.value.editor!!.note.id
+        composeTestRule.onNodeWithTag("note_editor_body_input").performTextInput("Temp")
+        composeTestRule.onNodeWithTag("note_editor_body_input").performTextReplacement("")
+        vm.onEditorBackPressed()
+        composeTestRule.waitUntil(3_000L) { vm.uiState.value.editor == null }
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        assertNull(runBlocking { db.notesDao().getNoteById(draftId) })
+    }
+
+    @Test
+    fun notes_38_ruledPaperFillsEmptyShortAndLongNotesWithoutDriftAcrossViewAndEdit() {
+        // Pure empty-note rule coverage across full viewport height
+        val emptyPositions = computeRuledLinePositions(
+            lineBaselinesPx = emptyList(),
+            topOffsetPx = 24f,
+            fallbackStepPx = 90f,
+            snugDescentPx = 7.5f,
+            totalHeightPx = 900f
+        )
+        assertTrue("Empty note must fill viewport with ruled lines", emptyPositions.size >= 9)
+        for (i in 1 until emptyPositions.size) {
+            assertEquals(90f, emptyPositions[i] - emptyPositions[i - 1], 0.01f)
+        }
+        assertTrue(emptyPositions.last() <= 900f && emptyPositions.last() > 800f)
+
+        // UI empty & 1-line check across Edit -> View
+        val vm = createViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
+        composeTestRule.onNodeWithTag("notes_add_text_note").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("note_paper_surface").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("note_editor_body_input").performTextInput("Single line test")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("note_editor_done_button").performClick()
+        awaitCondition { vm.uiState.value.editor?.isEditing == false }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("note_paper_surface").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("note_viewer_body").assertTextContains("Single line test")
     }
 }

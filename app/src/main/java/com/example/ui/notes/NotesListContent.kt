@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
@@ -49,7 +48,6 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.notes.NoteFormatting
 import com.example.data.notes.NoteRecord
-import com.example.data.notes.NoteType
 
 /**
  * Legacy ColorNote-style vertical flat list:
@@ -166,7 +164,7 @@ private fun NoteListRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .heightIn(min = 68.dp)
+            .heightIn(min = 70.dp)
             .testTag("note_row_${note.id}")
             .background(rowBg)
             .combinedClickable(
@@ -201,22 +199,10 @@ private fun NoteListRow(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (note.noteType == NoteType.CHECKLIST) {
-                Icon(
-                    imageVector = Icons.Outlined.CheckBox,
-                    contentDescription = "Checklist",
-                    tint = Color(0xFF475569),
-                    modifier = Modifier
-                        .padding(end = 8.dp)
-                        .size(17.dp)
-                        .testTag("note_row_checklist_icon_${note.id}")
-                )
-            }
-
             Text(
                 text = note.displayTitle,
-                fontSize = 16.sp,
-                lineHeight = 22.sp,
+                fontSize = 17.sp,
+                lineHeight = 23.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color(0xFF1A1A1A),
                 maxLines = 2,
@@ -228,7 +214,7 @@ private fun NoteListRow(
 
             Text(
                 text = NoteFormatting.formatListRowDate(note.modifiedAt),
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 color = Color(0xFF525252),
                 maxLines = 1
             )

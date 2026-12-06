@@ -3,11 +3,13 @@ package com.example.ui.notes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -47,6 +49,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -208,13 +212,7 @@ fun NotesHostScreen(
 
     BackHandler {
         when {
-            openedEditor != null -> {
-                when {
-                    openedEditor.checklistDialogState != null -> notesViewModel.cancelChecklistDialog()
-                    openedEditor.showColorPicker -> notesViewModel.dismissEditorColorPicker()
-                    else -> notesViewModel.onEditorBackPressed()
-                }
-            }
+            openedEditor != null -> notesViewModel.onEditorBackPressed()
             uiState.activeTab == NotesBottomTab.HABITS && habitsViewModel.handleBackPress() -> Unit
             uiState.activeTab == NotesBottomTab.EXPENSE && expenseViewModel.handleBackPress() -> Unit
             uiState.showBulkColorPicker -> notesViewModel.dismissBulkColorPicker()
@@ -247,6 +245,7 @@ fun NotesHostScreen(
                 onToggleChecklistItem = { notesViewModel.toggleChecklistItemInViewOrEdit(it) },
                 onOpenAddChecklistDialog = { notesViewModel.openAddChecklistItemDialog() },
                 onOpenEditChecklistDialog = { notesViewModel.openEditChecklistItemDialog(it) },
+                onReorderChecklistItems = { notesViewModel.reorderChecklistItems(it) },
                 onDeleteChecklistItem = { notesViewModel.deleteChecklistItem(it) },
                 onDialogTextChange = { notesViewModel.updateChecklistDialogText(it) },
                 onDialogNext = { notesViewModel.confirmChecklistDialogNext() },
@@ -912,6 +911,15 @@ private fun ExpenseComposerOverlays(
     expenseUiState: ExpenseWorkspaceUiState,
     expenseViewModel: ExpenseViewModel
 ) {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val safeDrawing = WindowInsets.safeDrawing
+    val hostSafeDrawingInsets = WindowInsets(
+        left = safeDrawing.getLeft(density, layoutDirection),
+        top = safeDrawing.getTop(density),
+        right = safeDrawing.getRight(density, layoutDirection),
+        bottom = safeDrawing.getBottom(density)
+    )
     composer.addProductDialog?.let { dialogState ->
         ExpenseAddProductDialog(
             state = dialogState,
@@ -921,7 +929,8 @@ private fun ExpenseComposerOverlays(
             onUpdate = { expenseViewModel.updateAddProductDialog(it) },
             onApplySuggestion = { expenseViewModel.applyItemSuggestion(it) },
             onConfirm = { expenseViewModel.submitAddProductDialog() },
-            onDismiss = { expenseViewModel.dismissAddProductDialog() }
+            onDismiss = { expenseViewModel.dismissAddProductDialog() },
+            hostSafeDrawingInsets = hostSafeDrawingInsets
         )
     }
 

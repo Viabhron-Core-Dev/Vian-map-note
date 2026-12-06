@@ -6,6 +6,7 @@ import com.example.data.db.NoteWithChecklistItems
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 enum class NoteType(val dbValue: String) {
     TEXT(NoteEntity.TYPE_TEXT),
@@ -72,7 +73,7 @@ data class NoteRecord(
     /**
      * Display-only fallback title. Never written back to [title].
      * - Text note: explicit title; otherwise first non-empty body line trimmed; otherwise yyyy-MM-dd creation date.
-     * - Checklist: explicit title; otherwise first checklist item text trimmed; otherwise yyyy-MM-dd creation date.
+     * - Checklist: explicit title; otherwise dd/MM/yyyy local creation date.
      */
     val displayTitle: String
         get() {
@@ -85,13 +86,7 @@ data class NoteRecord(
                         .firstOrNull { it.isNotEmpty() }
                     firstBodyLine ?: NoteFormatting.formatDateYyyyMmDd(createdAt)
                 }
-                NoteType.CHECKLIST -> {
-                    val firstItemText = items
-                        .sortedBy { it.sortOrder }
-                        .map { it.text.trim() }
-                        .firstOrNull { it.isNotEmpty() }
-                    firstItemText ?: NoteFormatting.formatDateYyyyMmDd(createdAt)
-                }
+                NoteType.CHECKLIST -> NoteFormatting.formatDateDdMmYyyy(createdAt)
             }
         }
 
@@ -132,8 +127,44 @@ data class NoteRecord(
 }
 
 object NoteFormatting {
-    fun formatDateYyyyMmDd(timestampMs: Long, locale: Locale = Locale.getDefault()): String {
-        val formatter = SimpleDateFormat("yyyy-MM-dd", locale)
+    const val MAX_CHECKLIST_ITEM_LENGTH = 200
+
+    /**
+     * Enforces [MAX_CHECKLIST_ITEM_LENGTH] for new or normal checklist items while allowing
+     * pre-existing items that already exceeded [MAX_CHECKLIST_ITEM_LENGTH] to remain readable
+     * and be shortened cleanly without silently discarding their legacy characters.
+     */
+    fun clampChecklistItemInput(
+        newText: String,
+        previousText: String = ""
+    ): String {
+        val effectiveLimit = maxOf(MAX_CHECKLIST_ITEM_LENGTH, previousText.length)
+        return if (newText.length <= effectiveLimit) {
+            newText
+        } else {
+            newText.take(effectiveLimit)
+        }
+    }
+
+    fun formatDateYyyyMmDd(
+        timestampMs: Long,
+        locale: Locale = Locale.getDefault(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        val formatter = SimpleDateFormat("yyyy-MM-dd", locale).apply {
+            this.timeZone = timeZone
+        }
+        return formatter.format(Date(timestampMs))
+    }
+
+    fun formatDateDdMmYyyy(
+        timestampMs: Long,
+        locale: Locale = Locale.getDefault(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        val formatter = SimpleDateFormat("dd/MM/yyyy", locale).apply {
+            this.timeZone = timeZone
+        }
         return formatter.format(Date(timestampMs))
     }
 

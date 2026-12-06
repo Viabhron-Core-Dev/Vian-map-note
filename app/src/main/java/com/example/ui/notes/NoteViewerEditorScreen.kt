@@ -5,7 +5,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,7 +39,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -66,8 +70,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,13 +82,17 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -93,6 +103,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.notes.NoteChecklistItem
 import com.example.data.notes.NoteColor
@@ -115,6 +126,7 @@ fun NoteViewerEditorScreen(
     onToggleChecklistItem: (String) -> Unit,
     onOpenAddChecklistDialog: () -> Unit,
     onOpenEditChecklistDialog: (NoteChecklistItem) -> Unit,
+    onReorderChecklistItems: (List<String>) -> Unit,
     onDeleteChecklistItem: (String) -> Unit,
     onDialogTextChange: (String) -> Unit,
     onDialogNext: () -> Unit,
@@ -187,7 +199,8 @@ fun NoteViewerEditorScreen(
                             singleLine = true,
                             textStyle = TextStyle(
                                 color = activeColor.editorHeaderForeground,
-                                fontSize = 19.sp,
+                                fontSize = 20.sp,
+                                lineHeight = 25.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             cursorBrush = SolidColor(activeColor.editorHeaderForeground),
@@ -196,7 +209,8 @@ fun NoteViewerEditorScreen(
                                     Text(
                                         text = stringResource(id = R.string.notes_title_placeholder),
                                         color = activeColor.editorHeaderForeground.copy(alpha = 0.65f),
-                                        fontSize = 19.sp,
+                                        fontSize = 20.sp,
+                                        lineHeight = 25.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -212,7 +226,8 @@ fun NoteViewerEditorScreen(
                         Text(
                             text = note.title.ifBlank { note.displayTitle },
                             color = activeColor.editorHeaderForeground,
-                            fontSize = 19.sp,
+                            fontSize = 20.sp,
+                            lineHeight = 25.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -419,6 +434,7 @@ fun NoteViewerEditorScreen(
                         onToggleItem = onToggleChecklistItem,
                         onOpenAddDialog = onOpenAddChecklistDialog,
                         onOpenEditDialog = onOpenEditChecklistDialog,
+                        onReorderItems = onReorderChecklistItems,
                         onDeleteItem = onDeleteChecklistItem,
                         onEnterEditMode = onEnterEditMode
                     )
@@ -537,7 +553,7 @@ internal fun computeRuledLinePositions(
     if (totalHeightPx <= 0f || fallbackStepPx <= 1f) return emptyList()
     val positions = mutableListOf<Float>()
     val stepPx = if (lineBaselinesPx.size >= 2) {
-        (lineBaselinesPx.last() - lineBaselinesPx[lineBaselinesPx.size - 2])
+        ((lineBaselinesPx.last() - lineBaselinesPx.first()) / (lineBaselinesPx.size - 1))
             .takeIf { it > 1f } ?: fallbackStepPx
     } else {
         fallbackStepPx
@@ -553,7 +569,7 @@ internal fun computeRuledLinePositions(
             }
         }
         var nextY = lastRuleY + stepPx
-        while (nextY < totalHeightPx) {
+        while (nextY <= totalHeightPx) {
             if (nextY >= 0f) {
                 positions.add(nextY)
             }
@@ -561,7 +577,7 @@ internal fun computeRuledLinePositions(
         }
     } else {
         var y = topOffsetPx + fallbackStepPx
-        while (y < totalHeightPx) {
+        while (y <= totalHeightPx) {
             if (y >= 0f) {
                 positions.add(y)
             }
@@ -582,12 +598,12 @@ private fun TextNotePaperBody(
     onEnterEditMode: () -> Unit
 ) {
     val lineHeightSp = 30.sp
-    val fontSizeSp = 16.sp
-    val topPad = 10.dp
+    val fontSizeSp = 18.sp
+    val topPad = 8.dp
     val density = LocalDensity.current
     val lineHeightPx = with(density) { lineHeightSp.toPx() }
     val topPadPx = with(density) { topPad.toPx() }
-    val snugDescentPx = with(density) { 3.5.sp.toPx() }
+    val snugDescentPx = with(density) { 2.5.sp.toPx() }
     val scrollState = rememberScrollState()
     val textLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
 
@@ -706,7 +722,7 @@ private fun ChecklistAddItemRow(
         color = activeColor.editorPaperBackground,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
+            .heightIn(min = 56.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -721,7 +737,7 @@ private fun ChecklistAddItemRow(
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = stringResource(id = R.string.notes_checklist_add_item),
-                fontSize = 16.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = activeColor.saturatedStrip
             )
@@ -738,15 +754,37 @@ private fun ChecklistNoteBody(
     onToggleItem: (String) -> Unit,
     onOpenAddDialog: () -> Unit,
     onOpenEditDialog: (NoteChecklistItem) -> Unit,
+    onReorderItems: (List<String>) -> Unit,
     onDeleteItem: (String) -> Unit,
     onEnterEditMode: () -> Unit
 ) {
     val listState = rememberLazyListState()
+    val sortedItems = remember(items) { items.sortedBy { it.sortOrder } }
+    var workingItems by remember { mutableStateOf(sortedItems) }
+    var draggedItemId by remember { mutableStateOf<String?>(null) }
+    var dragDeltaY by remember { mutableFloatStateOf(0f) }
+
+    val latestSortedItems by rememberUpdatedState(sortedItems)
+    val latestOnReorderItems by rememberUpdatedState(onReorderItems)
+
+    LaunchedEffect(sortedItems, draggedItemId) {
+        if (draggedItemId == null) {
+            workingItems = sortedItems
+        }
+    }
+
     LaunchedEffect(isEditing) {
-        if (isEditing && listState.firstVisibleItemIndex <= 1 && listState.firstVisibleItemScrollOffset == 0) {
+        if (!isEditing) {
+            draggedItemId = null
+            dragDeltaY = 0f
+            workingItems = sortedItems
+        } else if (listState.firstVisibleItemIndex <= 1 && listState.firstVisibleItemScrollOffset == 0) {
             listState.scrollToItem(0)
         }
     }
+
+    val dragHandleCd = stringResource(id = R.string.notes_checklist_reorder_item_cd)
+
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(bottom = bottomInsetPadding + 16.dp),
@@ -765,7 +803,7 @@ private fun ChecklistNoteBody(
             }
         }
 
-        if (items.isEmpty()) {
+        if (workingItems.isEmpty()) {
             if (isEditing) {
                 item(key = "edit_empty_space") {
                     Spacer(
@@ -800,50 +838,174 @@ private fun ChecklistNoteBody(
             }
         } else {
             items(
-                items = items.sortedBy { it.sortOrder },
+                items = workingItems,
                 key = { it.id }
             ) { item ->
                 if (isEditing) {
-                    Row(
+                    val isDragging = draggedItemId == item.id
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 54.dp)
-                            .clickable { onOpenEditDialog(item) }
-                            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
-                            .testTag("checklist_edit_item_${item.id}"),
-                        verticalAlignment = Alignment.CenterVertically
+                            .zIndex(if (isDragging) 1f else 0f)
+                            .graphicsLayer {
+                                translationY = if (isDragging) dragDeltaY else 0f
+                            }
                     ) {
-                        Text(
-                            text = item.text,
-                            fontSize = 16.sp,
-                            color = if (item.isChecked) {
-                                activeColor.editorPaperMutedText
-                            } else {
-                                activeColor.editorPaperText
-                            },
-                            textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(vertical = 8.dp)
-                        )
-                        IconButton(
-                            onClick = { onDeleteItem(item.id) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("checklist_delete_item_${item.id}")
+                        Surface(
+                            color = if (isDragging) activeColor.listBackground else activeColor.editorPaperBackground,
+                            shadowElevation = if (isDragging) 4.dp else 0.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(id = R.string.notes_checklist_delete_item_cd),
-                                tint = activeColor.editorPaperMutedText
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                var handleCoords by remember(item.id) {
+                                    mutableStateOf<LayoutCoordinates?>(null)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .onGloballyPositioned { handleCoords = it }
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription = dragHandleCd
+                                        }
+                                        .pointerInput(item.id, isEditing) {
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val dragStart = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                                                    change.consume()
+                                                } ?: return@awaitEachGesture
+                                                val anchorCoords = handleCoords ?: return@awaitEachGesture
+                                                val startInfo = listState.layoutInfo.visibleItemsInfo
+                                                    .firstOrNull { it.key == item.id }
+                                                    ?: return@awaitEachGesture
+                                                val startWindowY = anchorCoords.localToWindow(dragStart.position).y
+                                                val startItemSize = startInfo.size.toFloat()
+                                                val startCenterY = startInfo.offset.toFloat() + (startItemSize / 2f)
+                                                var currentSlotOffset = startInfo.offset.toFloat()
+                                                draggedItemId = item.id
+                                                dragDeltaY = 0f
+
+                                                val completed = drag(dragStart.id) { change ->
+                                                    change.consume()
+                                                    val currentCoords = handleCoords ?: return@drag
+                                                    val currentWindowY = currentCoords.localToWindow(change.position).y
+                                                    val draggedCenterY = startCenterY + (currentWindowY - startWindowY)
+                                                    var localDelta = draggedCenterY - (currentSlotOffset + (startItemSize / 2f))
+
+                                                    while (true) {
+                                                        val currentIndex = workingItems.indexOfFirst { it.id == item.id }
+                                                        if (currentIndex == -1) break
+                                                        val visibleInfos = listState.layoutInfo.visibleItemsInfo
+                                                        if (localDelta > 0f && currentIndex < workingItems.lastIndex) {
+                                                            val nextItem = workingItems[currentIndex + 1]
+                                                            val nextSize = visibleInfos
+                                                                .firstOrNull { it.key == nextItem.id }
+                                                                ?.size
+                                                                ?.toFloat()
+                                                                ?: break
+                                                            val nextMidY = currentSlotOffset + startItemSize + (nextSize / 2f)
+                                                            if (draggedCenterY > nextMidY) {
+                                                                val updated = workingItems.toMutableList()
+                                                                updated[currentIndex] = nextItem
+                                                                updated[currentIndex + 1] = workingItems[currentIndex]
+                                                                workingItems = updated
+                                                                currentSlotOffset += nextSize
+                                                                localDelta = draggedCenterY - (currentSlotOffset + (startItemSize / 2f))
+                                                                continue
+                                                            }
+                                                        } else if (localDelta < 0f && currentIndex > 0) {
+                                                            val prevItem = workingItems[currentIndex - 1]
+                                                            val prevSize = visibleInfos
+                                                                .firstOrNull { it.key == prevItem.id }
+                                                                ?.size
+                                                                ?.toFloat()
+                                                                ?: break
+                                                            val prevMidY = currentSlotOffset - (prevSize / 2f)
+                                                            if (draggedCenterY < prevMidY) {
+                                                                val updated = workingItems.toMutableList()
+                                                                updated[currentIndex] = prevItem
+                                                                updated[currentIndex - 1] = workingItems[currentIndex]
+                                                                workingItems = updated
+                                                                currentSlotOffset -= prevSize
+                                                                localDelta = draggedCenterY - (currentSlotOffset + (startItemSize / 2f))
+                                                                continue
+                                                            }
+                                                        }
+                                                        break
+                                                    }
+                                                    dragDeltaY = localDelta
+                                                }
+
+                                                if (completed) {
+                                                    val finalIds = workingItems.map { it.id }
+                                                    draggedItemId = null
+                                                    dragDeltaY = 0f
+                                                    if (finalIds != latestSortedItems.map { it.id }) {
+                                                        latestOnReorderItems(finalIds)
+                                                    }
+                                                } else {
+                                                    draggedItemId = null
+                                                    dragDeltaY = 0f
+                                                    workingItems = latestSortedItems
+                                                }
+                                            }
+                                        }
+                                        .testTag("checklist_drag_handle_${item.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DragHandle,
+                                        contentDescription = null,
+                                        tint = activeColor.editorPaperMutedText
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clickable(enabled = draggedItemId == null) { onOpenEditDialog(item) }
+                                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                                        .testTag("checklist_edit_item_${item.id}"),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = item.text,
+                                        fontSize = 18.sp,
+                                        lineHeight = 24.sp,
+                                        color = if (item.isChecked) {
+                                            activeColor.editorPaperMutedText
+                                        } else {
+                                            activeColor.editorPaperText
+                                        },
+                                        textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteItem(item.id) },
+                                    enabled = draggedItemId == null,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("checklist_delete_item_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = stringResource(id = R.string.notes_checklist_delete_item_cd),
+                                        tint = activeColor.editorPaperMutedText
+                                    )
+                                }
+                            }
                         }
+                        HorizontalDivider(thickness = 0.75.dp, color = activeColor.editorRuleLineColor)
                     }
                 } else {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 54.dp)
                             .clickable { onToggleItem(item.id) }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                             .testTag("checklist_view_item_${item.id}"),
@@ -861,7 +1023,8 @@ private fun ChecklistNoteBody(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = item.text,
-                            fontSize = 16.sp,
+                            fontSize = 18.sp,
+                            lineHeight = 24.sp,
                             color = if (item.isChecked) {
                                 activeColor.editorPaperMutedText
                             } else {
@@ -873,14 +1036,14 @@ private fun ChecklistNoteBody(
                                 .padding(end = 12.dp, top = 8.dp, bottom = 8.dp)
                         )
                     }
+                    HorizontalDivider(thickness = 0.75.dp, color = activeColor.editorRuleLineColor)
                 }
-                HorizontalDivider(thickness = 0.75.dp, color = activeColor.editorRuleLineColor)
             }
         }
 
         if (isEditing) {
             item(key = "add_item_footer") {
-                if (items.isEmpty()) {
+                if (workingItems.isEmpty()) {
                     HorizontalDivider(thickness = 0.75.dp, color = activeColor.editorRuleLineColor)
                 }
                 ChecklistAddItemRow(
@@ -929,6 +1092,13 @@ fun ChecklistItemDialog(
                 singleLine = true,
                 placeholder = {
                     Text(text = stringResource(id = R.string.notes_checklist_item_hint))
+                },
+                supportingText = {
+                    Text(
+                        text = "${state.text.length}/${state.maxLength}",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.testTag("checklist_item_dialog_counter")
+                    )
                 },
                 modifier = Modifier
                     .fillMaxWidth()

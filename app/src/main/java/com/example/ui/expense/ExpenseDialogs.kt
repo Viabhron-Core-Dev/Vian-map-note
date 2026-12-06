@@ -1,5 +1,6 @@
 package com.example.ui.expense
 
+import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -52,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +72,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import com.example.R
 import com.example.data.expense.ExpenseCategories
 import com.example.data.expense.ExpenseCurrencyCatalog
@@ -88,7 +95,8 @@ fun ExpenseAddProductDialog(
     onUpdate: ((ExpenseAddProductDialogState) -> ExpenseAddProductDialogState) -> Unit,
     onApplySuggestion: (ExpenseItemSuggestion) -> Unit,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hostSafeDrawingInsets: WindowInsets = WindowInsets(0, 0, 0, 0)
 ) {
     val currency = remember(currencyCode, currencyMinorDigits) {
         ExpenseCurrencyCatalog.resolve(currencyCode, currencyMinorDigits)
@@ -118,13 +126,30 @@ fun ExpenseAddProductDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        Box(
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        @Suppress("DEPRECATION")
+        SideEffect {
+            if (dialogWindow != null) {
+                dialogWindow.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+                WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
+                dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+                dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+                ViewCompat.requestApplyInsets(dialogWindow.decorView)
+            }
+        }
+        val effectiveSafeDrawing = WindowInsets.safeDrawing.union(hostSafeDrawingInsets)
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .windowInsetsPadding(effectiveSafeDrawing)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center
         ) {
+            val maxDialogHeight = maxHeight
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -133,6 +158,7 @@ fun ExpenseAddProductDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
+                    .heightIn(max = maxDialogHeight)
                     .testTag("expense_add_product_dialog")
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {

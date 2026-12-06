@@ -82,7 +82,7 @@ class NotesRepository(
         noteId: String,
         text: String
     ): NoteChecklistItem? = withContext(Dispatchers.IO) {
-        val trimmed = text.trim()
+        val trimmed = NoteFormatting.clampChecklistItemInput(text.trim(), "").trim()
         if (trimmed.isEmpty()) return@withContext null
         val parent = notesDao.getNoteById(noteId) ?: return@withContext null
         val now = clock()
@@ -122,7 +122,9 @@ class NotesRepository(
         itemId: String,
         newText: String
     ): NoteRecord? = withContext(Dispatchers.IO) {
-        val trimmed = newText.trim()
+        val existing = notesDao.getChecklistItemsForNote(noteId)
+            .firstOrNull { it.id == itemId } ?: return@withContext null
+        val trimmed = NoteFormatting.clampChecklistItemInput(newText.trim(), existing.text).trim()
         if (trimmed.isEmpty()) return@withContext null
         val now = clock()
         val updated = notesDao.updateChecklistItemTextAtomic(

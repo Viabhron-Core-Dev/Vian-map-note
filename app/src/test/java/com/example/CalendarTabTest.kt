@@ -504,4 +504,51 @@ class CalendarTabTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("expense_tab_root").assertIsDisplayed()
     }
+
+    @Test
+    @Config(qualifiers = "w420dp-h800dp")
+    fun calendar_11_fullAreaGridAndCalendarListModeSwitchPreservesDisplayedMonth() {
+        var fakeToday = CalendarLocalDate(2026, 12, 5)
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                CalendarTabScreen(todayProvider = { fakeToday })
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Month card fills nearly the full available height
+        val rootBounds = composeTestRule.onNodeWithTag("calendar_tab_root").getUnclippedBoundsInRoot()
+        val cardBounds = composeTestRule.onNodeWithTag("calendar_month_card").getUnclippedBoundsInRoot()
+        val gridBounds = composeTestRule.onNodeWithTag("calendar_month_grid").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Month card height (${cardBounds.bottom - cardBounds.top}) should expand across available area (root=${rootBounds.bottom - rootBounds.top})",
+            (cardBounds.bottom - cardBounds.top) >= (rootBounds.bottom - rootBounds.top) * 0.75f
+        )
+        assertTrue(
+            "Grid should fill card proportionally (grid=${gridBounds.bottom - gridBounds.top})",
+            (gridBounds.bottom - gridBounds.top) >= 300.dp
+        )
+
+        // Swipe up -> January 2027, then toggle List mode -> honest empty state, then back to Calendar -> still January 2027
+        composeTestRule.onNodeWithTag("calendar_tab_root").performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("calendar_month_year_heading").assertTextEquals("January 2027")
+
+        composeTestRule.onNodeWithTag("calendar_mode_list").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("calendar_mode_list").assertIsSelected()
+        composeTestRule.onNodeWithTag("calendar_list_empty_state").assertIsDisplayed()
+        composeTestRule.onAllNodesWithTag("calendar_month_card").assertCountEquals(0)
+
+        composeTestRule.onNodeWithTag("calendar_mode_calendar").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("calendar_mode_calendar").assertIsSelected()
+        composeTestRule.onNodeWithTag("calendar_month_year_heading").assertTextEquals("January 2027")
+
+        // Navigate up to Feb 2027 (4-row Feb) -> all rows fit cleanly without clipping
+        composeTestRule.onNodeWithTag("calendar_tab_root").performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("calendar_month_year_heading").assertTextEquals("February 2027")
+        composeTestRule.onNodeWithTag("calendar_day_cell_2027_2_28").assertIsDisplayed()
+    }
 }

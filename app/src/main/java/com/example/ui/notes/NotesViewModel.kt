@@ -85,7 +85,8 @@ data class NoteEditorUiState(
 
 data class ChecklistItemDialogState(
     val editingItemId: String? = null,
-    val text: String = ""
+    val text: String = "",
+    val maxLength: Int = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH
 ) {
     val isEditExisting: Boolean get() = editingItemId != null
 }
@@ -168,6 +169,7 @@ class NotesViewModel @JvmOverloads constructor(
     private var workerJob: Job? = null
     private val latestRecordedRevisionBySession = mutableMapOf<Long, Long>()
     private val persistedRevisionBySession = mutableMapOf<Long, Long>()
+    private val lastPersistedNoteBySession = mutableMapOf<Long, NoteRecord>()
     private val tombstonedNoteIds = mutableSetOf<String>()
     private var nextEditorSessionId: Long = 0L
     private var pendingDirtySave: PendingNoteSave? = null
@@ -175,6 +177,7 @@ class NotesViewModel @JvmOverloads constructor(
     private var clearDrainJob: Job? = null
     private var autosaveJob: Job? = null
     private var openNoteJob: Job? = null
+    private var editorTransitionJob: Job? = null
 
     @Volatile
     internal var onBeforeRepositorySaveForTesting: (suspend (sessionId: Long, revision: Long, note: NoteRecord) -> Unit)? = null
@@ -395,6 +398,7 @@ class NotesViewModel @JvmOverloads constructor(
     // ---- Note opening & creation ----
 
     fun createNewNote(type: NoteType) {
+        editorTransitionJob?.cancel()
         openNoteJob?.cancel()
         autosaveJob?.cancel()
         dispatchPendingSaveToPersistenceScope()
@@ -438,6 +442,7 @@ class NotesViewModel @JvmOverloads constructor(
     }
 
     fun openExistingNote(noteId: String) {
+        editorTransitionJob?.cancel()
         openNoteJob?.cancel()
         autosaveJob?.cancel()
         val previousNoteId = _uiState.value.editor?.note?.id
@@ -453,7 +458,9 @@ class NotesViewModel @JvmOverloads constructor(
 
             val newSessionId = synchronized(persistenceLock) {
                 tombstonedNoteIds.remove(loaded.id)
-                ++nextEditorSessionId
+                val sid = ++nextEditorSessionId
+                lastPersistedNoteBySession[sid] = loaded
+                sid
             }
             _uiState.value = _uiState.value.copy(
                 showAddChooser = false,
@@ -489,12 +496,15 @@ class NotesViewModel @JvmOverloads constructor(
     fun finishEditingToViewMode() {
         val editor = _uiState.value.editor ?: return
         if (!editor.isEditing) return
-        viewModelScope.launch {
+        if (editorTransitionJob?.isActive == true) return
+        val expectedSessionId = editor.sessionId
+        editorTransitionJob = viewModelScope.launch {
             val flushed = flushPendingEditorSave()
             val latest = _uiState.value.editor ?: return@launch
-            if (latest.isNewNoteSession && !latest.note.hasAnyUserContent && !latest.isPersistedInDb) {
-                // Nothing entered on a brand-new note: close cleanly without saving a blank note
-                _uiState.value = _uiState.value.copy(editor = null)
+            if (latest.sessionId != expectedSessionId) return@launch
+            if (latest.isNewNoteSession && !latest.note.hasAnyUserContent) {
+                // Blank or erased brand-new draft: discard cleanly without leaving a blank note row
+                closeEditorSafely()
                 return@launch
             }
             if (flushed != null) {
@@ -504,14 +514,18 @@ class NotesViewModel @JvmOverloads constructor(
                         isEditing = false,
                         isNewNoteSession = false,
                         isPersistedInDb = true,
-                        baselineForExistingEdit = null
+                        baselineForExistingEdit = null,
+                        showColorPicker = false,
+                        checklistDialogState = null
                     )
                 )
             } else {
                 _uiState.value = _uiState.value.copy(
                     editor = latest.copy(
                         isEditing = false,
-                        baselineForExistingEdit = null
+                        baselineForExistingEdit = null,
+                        showColorPicker = false,
+                        checklistDialogState = null
                     )
                 )
             }
@@ -547,12 +561,22 @@ class NotesViewModel @JvmOverloads constructor(
     }
 
     fun onEditorBackPressed() {
-        viewModelScope.launch {
-            closeEditorSafely()
+        val editor = _uiState.value.editor ?: return
+        when {
+            editor.checklistDialogState != null -> cancelChecklistDialog()
+            editor.showColorPicker -> dismissEditorColorPicker()
+            editor.isEditing -> finishEditingToViewMode()
+            else -> {
+                if (editorTransitionJob?.isActive == true) return
+                editorTransitionJob = viewModelScope.launch {
+                    closeEditorSafely()
+                }
+            }
         }
     }
 
     fun discardEditorChangesOrNewNote() {
+        editorTransitionJob?.cancel()
         openNoteJob?.cancel()
         val editor = _uiState.value.editor ?: return
         autosaveJob?.cancel()
@@ -598,6 +622,7 @@ class NotesViewModel @JvmOverloads constructor(
     }
 
     fun deleteOpenedNote() {
+        editorTransitionJob?.cancel()
         openNoteJob?.cancel()
         val editor = _uiState.value.editor ?: return
         autosaveJob?.cancel()
@@ -812,18 +837,24 @@ class NotesViewModel @JvmOverloads constructor(
         val editor = _uiState.value.editor ?: return
         _uiState.value = _uiState.value.copy(
             editor = editor.copy(
-                checklistDialogState = ChecklistItemDialogState(editingItemId = null, text = "")
+                checklistDialogState = ChecklistItemDialogState(
+                    editingItemId = null,
+                    text = "",
+                    maxLength = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH
+                )
             )
         )
     }
 
     fun openEditChecklistItemDialog(item: NoteChecklistItem) {
         val editor = _uiState.value.editor ?: return
+        val maxLen = maxOf(NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH, item.text.length)
         _uiState.value = _uiState.value.copy(
             editor = editor.copy(
                 checklistDialogState = ChecklistItemDialogState(
                     editingItemId = item.id,
-                    text = item.text
+                    text = item.text,
+                    maxLength = maxLen
                 )
             )
         )
@@ -832,8 +863,14 @@ class NotesViewModel @JvmOverloads constructor(
     fun updateChecklistDialogText(text: String) {
         val editor = _uiState.value.editor ?: return
         val dialog = editor.checklistDialogState ?: return
+        val clamped = NoteFormatting.clampChecklistItemInput(text, dialog.text)
         _uiState.value = _uiState.value.copy(
-            editor = editor.copy(checklistDialogState = dialog.copy(text = text))
+            editor = editor.copy(
+                checklistDialogState = dialog.copy(
+                    text = clamped,
+                    maxLength = maxOf(NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH, clamped.length)
+                )
+            )
         )
     }
 
@@ -845,14 +882,18 @@ class NotesViewModel @JvmOverloads constructor(
     fun confirmChecklistDialogNext() {
         val editor = _uiState.value.editor ?: return
         val dialog = editor.checklistDialogState ?: return
-        val trimmed = dialog.text.trim()
+        val trimmed = NoteFormatting.clampChecklistItemInput(dialog.text.trim(), "").trim()
         if (trimmed.isEmpty()) return
 
         commitChecklistItemFromDialog(editingItemId = null, itemText = trimmed)
         val latestEditor = _uiState.value.editor ?: return
         _uiState.value = _uiState.value.copy(
             editor = latestEditor.copy(
-                checklistDialogState = ChecklistItemDialogState(editingItemId = null, text = "")
+                checklistDialogState = ChecklistItemDialogState(
+                    editingItemId = null,
+                    text = "",
+                    maxLength = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH
+                )
             )
         )
     }
@@ -865,7 +906,12 @@ class NotesViewModel @JvmOverloads constructor(
     fun confirmChecklistDialogOk() {
         val editor = _uiState.value.editor ?: return
         val dialog = editor.checklistDialogState ?: return
-        val trimmed = dialog.text.trim()
+        val previousItemText = if (dialog.editingItemId != null) {
+            editor.note.items.firstOrNull { it.id == dialog.editingItemId }?.text ?: ""
+        } else {
+            ""
+        }
+        val trimmed = NoteFormatting.clampChecklistItemInput(dialog.text.trim(), previousItemText).trim()
         if (trimmed.isNotEmpty()) {
             commitChecklistItemFromDialog(editingItemId = dialog.editingItemId, itemText = trimmed)
         }
@@ -888,6 +934,14 @@ class NotesViewModel @JvmOverloads constructor(
     }
 
     private fun commitChecklistItemFromDialog(editingItemId: String?, itemText: String) {
+        val editor = _uiState.value.editor ?: return
+        val previousText = if (editingItemId != null) {
+            editor.note.items.firstOrNull { it.id == editingItemId }?.text ?: ""
+        } else {
+            ""
+        }
+        val boundedText = NoteFormatting.clampChecklistItemInput(itemText.trim(), previousText).trim()
+        if (boundedText.isEmpty()) return
         val now = clock()
         applyNoteMutation(
             recordUndo = true,
@@ -898,7 +952,7 @@ class NotesViewModel @JvmOverloads constructor(
                 note.items + NoteChecklistItem(
                     id = UUID.randomUUID().toString(),
                     noteId = note.id,
-                    text = itemText,
+                    text = boundedText,
                     isChecked = false,
                     sortOrder = nextOrder,
                     createdAt = now,
@@ -907,13 +961,52 @@ class NotesViewModel @JvmOverloads constructor(
             } else {
                 note.items.map { item ->
                     if (item.id == editingItemId) {
-                        item.copy(text = itemText, updatedAt = now)
+                        item.copy(text = boundedText, updatedAt = now)
                     } else {
                         item
                     }
                 }
             }
             note.copy(items = nextItems)
+        }
+    }
+
+    fun reorderChecklistItems(orderedItemIds: List<String>) {
+        val editor = _uiState.value.editor ?: return
+        if (!editor.isEditing || editor.note.noteType != NoteType.CHECKLIST || editor.note.items.size < 2) {
+            return
+        }
+        val currentSorted = editor.note.items.sortedBy { it.sortOrder }
+        val itemsById = currentSorted.associateBy { it.id }
+        val seen = HashSet<String>(currentSorted.size)
+        val reordered = ArrayList<NoteChecklistItem>(currentSorted.size)
+        for (id in orderedItemIds) {
+            val match = itemsById[id]
+            if (match != null && seen.add(id)) {
+                reordered.add(match)
+            }
+        }
+        for (item in currentSorted) {
+            if (seen.add(item.id)) {
+                reordered.add(item)
+            }
+        }
+        if (reordered.map { it.id } == currentSorted.map { it.id }) {
+            return
+        }
+        val now = clock()
+        applyNoteMutation(
+            recordUndo = true,
+            persistImmediately = true
+        ) { note ->
+            val updatedItems = reordered.mapIndexed { index, item ->
+                if (item.sortOrder != index) {
+                    item.copy(sortOrder = index, updatedAt = now)
+                } else {
+                    item
+                }
+            }
+            note.copy(items = updatedItems)
         }
     }
 
@@ -1165,6 +1258,37 @@ class NotesViewModel @JvmOverloads constructor(
         dispatchPendingSaveToPersistenceScope()
     }
 
+    private fun isPureChecklistOrderChange(previous: NoteRecord, next: NoteRecord): Boolean {
+        if (previous.id != next.id) return false
+        if (previous.noteType != NoteType.CHECKLIST || next.noteType != NoteType.CHECKLIST) return false
+        if (previous.title != next.title ||
+            previous.body != next.body ||
+            previous.color != next.color ||
+            previous.isArchived != next.isArchived ||
+            previous.isDeleted != next.isDeleted
+        ) {
+            return false
+        }
+        val prevSorted = previous.items.sortedBy { it.sortOrder }
+        val nextSorted = next.items.sortedBy { it.sortOrder }
+        if (prevSorted.size != nextSorted.size || prevSorted.size < 2) return false
+        val prevById = prevSorted.associateBy { it.id }
+        if (prevById.size != prevSorted.size) return false
+        var orderChanged = false
+        for (idx in nextSorted.indices) {
+            val prevAtIdx = prevSorted[idx]
+            val nextItem = nextSorted[idx]
+            val matchingPrev = prevById[nextItem.id] ?: return false
+            if (matchingPrev.text != nextItem.text || matchingPrev.isChecked != nextItem.isChecked) {
+                return false
+            }
+            if (prevAtIdx.id != nextItem.id) {
+                orderChanged = true
+            }
+        }
+        return orderChanged
+    }
+
     /**
      * Serializes database writes through [saveMutex] using an immutable [PendingNoteSave] snapshot
      * keyed by editor session ID and monotonic [PendingNoteSave.revision] so stale snapshots,
@@ -1180,17 +1304,25 @@ class NotesViewModel @JvmOverloads constructor(
 
             onBeforeRepositorySaveForTesting?.invoke(snapshot.sessionId, snapshot.revision, snapshot.note)
 
-            val shouldSkipAfterHook = synchronized(persistenceLock) {
-                shouldSkipSnapshotLocked(snapshot)
+            val (shouldSkipAfterHook, previousPersisted) = synchronized(persistenceLock) {
+                shouldSkipSnapshotLocked(snapshot) to lastPersistedNoteBySession[snapshot.sessionId]
             }
             if (shouldSkipAfterHook) return@withLock null
 
             val saved = withContext(NonCancellable) {
-                repository.saveNote(snapshot.note)
+                if (previousPersisted != null && isPureChecklistOrderChange(previousPersisted, snapshot.note)) {
+                    repository.reorderChecklistItems(
+                        noteId = snapshot.note.id,
+                        orderedItemIds = snapshot.note.items.sortedBy { it.sortOrder }.map { it.id }
+                    ) ?: repository.saveNote(snapshot.note)
+                } else {
+                    repository.saveNote(snapshot.note)
+                }
             }
             synchronized(persistenceLock) {
                 val prev = persistedRevisionBySession[snapshot.sessionId] ?: 0L
                 persistedRevisionBySession[snapshot.sessionId] = maxOf(prev, snapshot.revision)
+                lastPersistedNoteBySession[snapshot.sessionId] = saved
             }
 
             _uiState.update { currentState ->
