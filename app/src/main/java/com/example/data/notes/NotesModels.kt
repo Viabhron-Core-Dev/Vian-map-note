@@ -18,6 +18,11 @@ enum class NoteType(val dbValue: String) {
     }
 }
 
+enum class ChecklistInsertPosition {
+    TOP,
+    BOTTOM
+}
+
 enum class NoteSortOrder(val label: String) {
     MODIFIED("Modified"),
     CREATED("Created"),
@@ -73,7 +78,7 @@ data class NoteRecord(
     /**
      * Display-only fallback title. Never written back to [title].
      * - Text note: explicit title; otherwise first non-empty body line trimmed; otherwise yyyy-MM-dd creation date.
-     * - Checklist: explicit title; otherwise dd/MM/yyyy local creation date.
+     * - Checklist: explicit title; otherwise [dd/MM/yyyy] local creation date.
      */
     val displayTitle: String
         get() {
@@ -86,7 +91,7 @@ data class NoteRecord(
                         .firstOrNull { it.isNotEmpty() }
                     firstBodyLine ?: NoteFormatting.formatDateYyyyMmDd(createdAt)
                 }
-                NoteType.CHECKLIST -> NoteFormatting.formatDateDdMmYyyy(createdAt)
+                NoteType.CHECKLIST -> "[${NoteFormatting.formatDateDdMmYyyy(createdAt)}]"
             }
         }
 

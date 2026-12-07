@@ -178,17 +178,34 @@ interface NotesDao {
     suspend fun addChecklistItemAtomic(
         noteId: String,
         item: NoteChecklistItemEntity,
-        modifiedAt: Long
+        modifiedAt: Long,
+        insertAtStart: Boolean = false
     ) {
         val existing = getChecklistItemsForNote(noteId)
-        val nextSortOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
-        upsertChecklistItem(
-            item.copy(
-                noteId = noteId,
-                sortOrder = nextSortOrder,
-                updatedAt = modifiedAt
+        if (insertAtStart) {
+            existing.forEachIndexed { index, existingItem ->
+                val targetOrder = index + 1
+                if (existingItem.sortOrder != targetOrder) {
+                    updateChecklistItemSortOrder(existingItem.id, targetOrder, modifiedAt)
+                }
+            }
+            upsertChecklistItem(
+                item.copy(
+                    noteId = noteId,
+                    sortOrder = 0,
+                    updatedAt = modifiedAt
+                )
             )
-        )
+        } else {
+            val nextSortOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            upsertChecklistItem(
+                item.copy(
+                    noteId = noteId,
+                    sortOrder = nextSortOrder,
+                    updatedAt = modifiedAt
+                )
+            )
+        }
         touchNoteModifiedAt(noteId, modifiedAt)
     }
 

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -31,14 +32,18 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
 import com.example.data.db.AppDatabaseContract
 import com.example.data.db.NoteChecklistItemEntity
 import com.example.data.db.NoteEntity
+import com.example.data.notes.ChecklistInsertPosition
 import com.example.data.notes.NoteColor
 import com.example.data.notes.NoteFormatting
 import com.example.data.notes.NoteSortOrder
@@ -55,8 +60,11 @@ import com.example.ui.notes.NotesFiveSlotBottomBar
 import com.example.ui.notes.NotesHostScreen
 import com.example.ui.notes.NotesShareHelper
 import com.example.ui.notes.NotesViewModel
+import com.example.ui.notes.RuledPaperMetrics
 import com.example.ui.notes.computeConcaveCradleOffsetY
-import com.example.ui.notes.computeRuledLinePositions
+import com.example.ui.notes.computeRuledBackgroundLineYs
+import com.example.ui.notes.computeRuledPaperMetrics
+import com.example.ui.notes.createPaperTextStyle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -416,11 +424,14 @@ class NotesStage1Test {
         val checklistFallback = repository.createNote(type = NoteType.CHECKLIST, title = "")
         repository.addChecklistItem(checklistFallback.id, "Buy Coffee")
 
+        val titledChecklist = repository.createNote(type = NoteType.CHECKLIST, title = "Hardware Run")
+
         val expectedDate = NoteFormatting.formatDateYyyyMmDd(emptyTextFallback.createdAt)
-        val expectedChecklistDate = NoteFormatting.formatDateDdMmYyyy(checklistFallback.createdAt)
+        val expectedChecklistDate = "[${NoteFormatting.formatDateDdMmYyyy(checklistFallback.createdAt)}]"
         val reloadedBody = repository.getNoteById(bodyFallback.id)!!
         val reloadedEmpty = repository.getNoteById(emptyTextFallback.id)!!
         val reloadedChecklist = repository.getNoteById(checklistFallback.id)!!
+        val reloadedTitledChecklist = repository.getNoteById(titledChecklist.id)!!
 
         assertEquals("", reloadedBody.title)
         assertEquals("First non-empty line", reloadedBody.displayTitle)
@@ -428,6 +439,7 @@ class NotesStage1Test {
         assertEquals(expectedDate, reloadedEmpty.displayTitle)
         assertEquals("", reloadedChecklist.title)
         assertEquals(expectedChecklistDate, reloadedChecklist.displayTitle)
+        assertEquals("Hardware Run", reloadedTitledChecklist.displayTitle)
 
         // Checklists remain searchable by item text even when untitled
         val matchesByItem = NoteFormatting.filterActiveNotes(listOf(reloadedChecklist), "Coffee")
@@ -575,7 +587,8 @@ class NotesStage1Test {
             runBlocking { repository.getNoteById(openedNoteId)?.items?.size == 3 }
         }
         val saved = runBlocking { repository.getNoteById(openedNoteId)!! }
-        assertEquals(listOf("Milk", "Eggs", "Bread"), saved.items.map { it.text })
+        // Each Top Add invocation inserts at the beginning while preserving NEXT position
+        assertEquals(listOf("Bread", "Eggs", "Milk"), saved.items.map { it.text })
     }
 
     @Test
@@ -878,31 +891,6 @@ class NotesStage1Test {
 
     @Test
     fun notes_17_ruledPaperPositioningWrappedParagraphsViewEditAndLongScroll() {
-        // 1. Verify exact snug baseline-to-rule positioning and empty-space continuation
-        val lineStepPx = 90f
-        val topOffsetPx = 30f
-        val snugDescentPx = 10.5f
-        // Simulated baselines for wrapped 2-line paragraph + blank newline + line 4
-        val baselines = listOf(78f, 168f, 258f, 348f)
-        val positions = computeRuledLinePositions(
-            lineBaselinesPx = baselines,
-            topOffsetPx = topOffsetPx,
-            fallbackStepPx = lineStepPx,
-            snugDescentPx = snugDescentPx,
-            totalHeightPx = 900f
-        )
-        assertTrue(positions.size >= 8)
-        baselines.forEachIndexed { idx, baseline ->
-            val expectedRuleY = topOffsetPx + baseline + snugDescentPx
-            assertEquals(expectedRuleY, positions[idx], 0.01f)
-            // Snug against baseline (~10.5px below baseline), NOT halfway (~45px below)
-            assertTrue((positions[idx] - (topOffsetPx + baseline)) < lineStepPx * 0.25f)
-        }
-        for (i in 1 until positions.size) {
-            assertEquals(lineStepPx, positions[i] - positions[i - 1], 0.01f)
-        }
-
-        // 2. Verify View and Edit modes render ruled paper surface with wrapped, multi-paragraph, scrollable note
         val longBody = buildString {
             append("Wrapped paragraph line that should wrap naturally across multiple visual lines on mobile widths without drifting away from its horizontal rules.\n\n\n")
             for (i in 1..45) {
@@ -914,7 +902,16 @@ class NotesStage1Test {
         }
 
         val vm = createViewModel()
+        lateinit var capturedMetrics: RuledPaperMetrics
         composeTestRule.setContent {
+            val density = LocalDensity.current
+            val topPadPx = with(density) { 8.dp.roundToPx().toFloat() }
+            val style = createPaperTextStyle(NoteColor.DEFAULT.editorPaperText)
+            capturedMetrics = computeRuledPaperMetrics(
+                textMeasurer = rememberTextMeasurer(),
+                style = style,
+                topOffsetPx = topPadPx
+            )
             MyApplicationTheme {
                 NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
             }
@@ -928,17 +925,70 @@ class NotesStage1Test {
             composeTestRule.onAllNodesWithTag("note_viewer_body").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("note_paper_surface").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("note_paper_background").assertIsDisplayed()
+
+        // Measure actual live View-mode TextLayoutResult and verify every line baseline aligns with RuledPaperBackground
+        val viewLayouts = mutableListOf<TextLayoutResult>()
+        val viewNode = composeTestRule.onNodeWithTag("note_viewer_body").fetchSemanticsNode()
+        assertTrue(viewNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(viewLayouts) == true)
+        val viewLayout = viewLayouts.first()
+        assertTrue("Long wrapped note should span >= 48 visual lines", viewLayout.lineCount >= 48)
+
+        val surfaceBounds = composeTestRule.onNodeWithTag("note_paper_surface").getUnclippedBoundsInRoot()
+        val surfaceHeightPx = with(composeTestRule.density) { (surfaceBounds.bottom - surfaceBounds.top).toPx() }
+        val backgroundBounds = composeTestRule.onNodeWithTag("note_paper_background").getUnclippedBoundsInRoot()
+        assertEquals(surfaceBounds.top.value, backgroundBounds.top.value, 0.5f)
+        assertEquals(surfaceBounds.bottom.value, backgroundBounds.bottom.value, 0.5f)
+
+        val ruleYs = computeRuledBackgroundLineYs(
+            firstRuleYFromTopPx = capturedMetrics.firstRuleYFromTopPx,
+            pitchPx = capturedMetrics.pitchPx,
+            totalHeightPx = surfaceHeightPx
+        )
+        assertTrue(ruleYs.size >= viewLayout.lineCount)
+        for (lineIdx in 0 until viewLayout.lineCount) {
+            val actualBaselineFromSurfaceTop = capturedMetrics.topOffsetPx + viewLayout.getLineBaseline(lineIdx)
+            val delta = ruleYs[lineIdx] - actualBaselineFromSurfaceTop
+            assertEquals(
+                "Drift at line $lineIdx: expected rule offset ${capturedMetrics.ruleOffsetFromBaselinePx}, got $delta",
+                capturedMetrics.ruleOffsetFromBaselinePx,
+                delta,
+                1.0f
+            )
+            assertTrue("Rule at line $lineIdx must stay snug below baseline", delta in 0f..(capturedMetrics.pitchPx * 0.18f))
+        }
+
         composeTestRule.onNodeWithTag("note_paper_scroll_container").performTouchInput { swipeUp() }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("note_paper_surface").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("note_paper_background").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("note_editor_edit_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("note_paper_surface").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("note_paper_background").assertIsDisplayed()
         composeTestRule.onNodeWithTag("note_editor_body_input").assertIsDisplayed()
+
+        val editLayouts = mutableListOf<TextLayoutResult>()
+        val editNode = composeTestRule.onNodeWithTag("note_editor_body_input").fetchSemanticsNode()
+        assertTrue(editNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(editLayouts) == true)
+        val editLayout = editLayouts.first()
+        assertTrue("Edit-mode wrapped note should span >= 48 visual lines", editLayout.lineCount >= 48)
+        for (lineIdx in 0 until editLayout.lineCount) {
+            val actualBaselineFromSurfaceTop = capturedMetrics.topOffsetPx + editLayout.getLineBaseline(lineIdx)
+            val delta = ruleYs[lineIdx] - actualBaselineFromSurfaceTop
+            assertEquals(
+                "Edit-mode drift at line $lineIdx: expected ${capturedMetrics.ruleOffsetFromBaselinePx}, got $delta",
+                capturedMetrics.ruleOffsetFromBaselinePx,
+                delta,
+                1.0f
+            )
+        }
+
         composeTestRule.onNodeWithTag("note_paper_scroll_container").performTouchInput { swipeUp() }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("note_paper_surface").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("note_paper_background").assertIsDisplayed()
     }
 
     @Test
@@ -1663,7 +1713,7 @@ class NotesStage1Test {
             val t1 = repository.createNote(type = NoteType.TEXT, title = "", body = "Field memo first line")
             Triple(c1, c2, t1)
         }
-        val expectedChecklistDate = NoteFormatting.formatDateDdMmYyyy(untitledChecklist.createdAt)
+        val expectedChecklistDate = "[${NoteFormatting.formatDateDdMmYyyy(untitledChecklist.createdAt)}]"
 
         val vm = createViewModel()
         composeTestRule.setContent {
@@ -1679,12 +1729,22 @@ class NotesStage1Test {
         assertEquals(0, composeTestRule.onAllNodesWithTag("note_row_checklist_icon_${untitledChecklist.id}").fetchSemanticsNodes().size)
         assertEquals(0, composeTestRule.onAllNodesWithTag("note_row_checklist_icon_${titledChecklist.id}").fetchSemanticsNodes().size)
 
-        // Color strip remains present; blank checklist displays local DD/MM/YYYY fallback; titled & text notes preserved
+        // Color strip remains present; blank checklist displays bracketed [DD/MM/YYYY] fallback; titled & text notes preserved
         composeTestRule.onNodeWithTag("note_row_strip_${untitledChecklist.id}", useUnmergedTree = true)
             .assertIsDisplayed()
         composeTestRule.onNodeWithText(expectedChecklistDate).assertIsDisplayed()
         composeTestRule.onNodeWithText("Hardware Run").assertIsDisplayed()
         composeTestRule.onNodeWithText("Field memo first line").assertIsDisplayed()
+
+        // Open untitled checklist: viewer shows bracketed date without mutating saved blank title
+        composeTestRule.onNodeWithTag("note_row_${untitledChecklist.id}").performClick()
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("note_viewer_title").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("note_viewer_title").assertTextContains(expectedChecklistDate)
+        assertEquals("", runBlocking { repository.getNoteById(untitledChecklist.id)!!.title })
+        composeTestRule.onNodeWithTag("note_editor_back_button").performClick()
+        composeTestRule.waitUntil(3_000L) { vm.uiState.value.editor == null }
 
         // Search still finds blank-titled checklist via item text
         composeTestRule.onNodeWithTag("notes_search_button").performClick()
@@ -1836,7 +1896,8 @@ class NotesStage1Test {
 
         runBlocking { vm.awaitPendingPersistenceForTesting() }
         val afterAdd = runBlocking { repository.getNoteById(noteWithLegacy.id)!! }
-        assertEquals(200, afterAdd.items.last().text.length)
+        assertEquals(200, afterAdd.items.first().text.length)
+        assertEquals("legacy_240", afterAdd.items.last().id)
 
         // Legacy 240-char item opens in edit dialog without truncation, allows shortening & saving
         composeTestRule.onNodeWithTag("checklist_edit_item_legacy_240").performClick()
@@ -1930,33 +1991,97 @@ class NotesStage1Test {
 
     @Test
     fun notes_38_ruledPaperFillsEmptyShortAndLongNotesWithoutDriftAcrossViewAndEdit() {
-        // Pure empty-note rule coverage across full viewport height
-        val emptyPositions = computeRuledLinePositions(
-            lineBaselinesPx = emptyList(),
-            topOffsetPx = 24f,
-            fallbackStepPx = 90f,
-            snugDescentPx = 7.5f,
-            totalHeightPx = 900f
-        )
-        assertTrue("Empty note must fill viewport with ruled lines", emptyPositions.size >= 9)
-        for (i in 1 until emptyPositions.size) {
-            assertEquals(90f, emptyPositions[i] - emptyPositions[i - 1], 0.01f)
-        }
-        assertTrue(emptyPositions.last() <= 900f && emptyPositions.last() > 800f)
-
-        // UI empty & 1-line check across Edit -> View
         val vm = createViewModel()
+        lateinit var standardMetrics: RuledPaperMetrics
+        lateinit var scaledMetrics: RuledPaperMetrics
+        lateinit var shortTwoLineLayout: TextLayoutResult
+        lateinit var scaledLongLayout: TextLayoutResult
+
+        val shortText = "First line\nSecond line"
+        val longWrappedText = buildString {
+            append("A long wrapped paragraph designed to test multi-line wrapping alignment at non-standard density and large font scale without accumulating drift across 60 lines.\n\n")
+            for (i in 1..58) {
+                append("Entry row $i\n")
+            }
+        }
+
         composeTestRule.setContent {
+            // Measure standard density (2.625f, 1.0f) and large fontScale (2.75f, 1.3f) with actual TextMeasurer
+            val standardDensity = Density(density = 2.625f, fontScale = 1.0f)
+            CompositionLocalProvider(LocalDensity provides standardDensity) {
+                val tm = rememberTextMeasurer()
+                val style = createPaperTextStyle(NoteColor.DEFAULT.editorPaperText)
+                val topPx = with(standardDensity) { 8.dp.roundToPx().toFloat() }
+                standardMetrics = computeRuledPaperMetrics(tm, style, topPx)
+                shortTwoLineLayout = tm.measure(
+                    text = shortText,
+                    style = style,
+                    constraints = androidx.compose.ui.unit.Constraints(maxWidth = 900)
+                )
+            }
+            val scaledDensity = Density(density = 2.75f, fontScale = 1.3f)
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                val tm = rememberTextMeasurer()
+                val style = createPaperTextStyle(NoteColor.DEFAULT.editorPaperText)
+                val topPx = with(scaledDensity) { 8.dp.roundToPx().toFloat() }
+                scaledMetrics = computeRuledPaperMetrics(tm, style, topPx)
+                scaledLongLayout = tm.measure(
+                    text = longWrappedText,
+                    style = style,
+                    constraints = androidx.compose.ui.unit.Constraints(maxWidth = 820)
+                )
+            }
             MyApplicationTheme {
                 NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
             }
         }
         composeTestRule.waitForIdle()
 
+        // 1. Empty paper fills full viewport height with uniform pitchPx and valid first rule baseline
+        val emptyRuleYs = computeRuledBackgroundLineYs(
+            firstRuleYFromTopPx = standardMetrics.firstRuleYFromTopPx,
+            pitchPx = standardMetrics.pitchPx,
+            totalHeightPx = 1200f
+        )
+        assertTrue("Empty paper must fill viewport with ruled lines", emptyRuleYs.size >= 14)
+        for (i in 1 until emptyRuleYs.size) {
+            assertEquals(standardMetrics.pitchPx, emptyRuleYs[i] - emptyRuleYs[i - 1], 0.01f)
+        }
+        assertTrue(emptyRuleYs.last() <= 1200f && emptyRuleYs.last() > 1100f)
+
+        // 2. Short 2-line note aligns identically against independent background metrics
+        for (lineIdx in 0 until shortTwoLineLayout.lineCount) {
+            val expectedRuleY = standardMetrics.topOffsetPx +
+                shortTwoLineLayout.getLineBaseline(lineIdx) +
+                standardMetrics.ruleOffsetFromBaselinePx
+            assertEquals(expectedRuleY, emptyRuleYs[lineIdx], 0.5f)
+        }
+
+        // 3. Long wrapped note at density=2.75 & fontScale=1.3x has ZERO cumulative drift even at line 60
+        assertTrue(scaledLongLayout.lineCount >= 60)
+        val scaledRuleYs = computeRuledBackgroundLineYs(
+            firstRuleYFromTopPx = scaledMetrics.firstRuleYFromTopPx,
+            pitchPx = scaledMetrics.pitchPx,
+            totalHeightPx = scaledLongLayout.size.height + scaledMetrics.topOffsetPx + 200f
+        )
+        assertTrue(scaledRuleYs.size >= scaledLongLayout.lineCount)
+        for (lineIdx in 0 until scaledLongLayout.lineCount) {
+            val actualBaselineFromTop = scaledMetrics.topOffsetPx + scaledLongLayout.getLineBaseline(lineIdx)
+            val delta = scaledRuleYs[lineIdx] - actualBaselineFromTop
+            assertEquals(
+                "Font-scaled drift at line $lineIdx",
+                scaledMetrics.ruleOffsetFromBaselinePx,
+                delta,
+                1.0f
+            )
+        }
+
+        // 4. UI empty -> Edit -> View renders independent RuledPaperBackground identically
         composeTestRule.onNodeWithTag("notes_bottom_nav_add").performClick()
         composeTestRule.onNodeWithTag("notes_add_text_note").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("note_paper_surface").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("note_paper_background").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("note_editor_body_input").performTextInput("Single line test")
         composeTestRule.waitForIdle()
@@ -1965,6 +2090,135 @@ class NotesStage1Test {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("note_paper_surface").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("note_paper_background").assertIsDisplayed()
         composeTestRule.onNodeWithTag("note_viewer_body").assertTextContains("Single line test")
+    }
+
+    @Test
+    fun notes_39_checklistTopAndBottomAddPositionsNextOrderUndoRedoAndDragReorder() {
+        val (checklist, existing1, existing2) = runBlocking {
+            val c = repository.createNote(type = NoteType.CHECKLIST, title = "Position Test")
+            val i1 = repository.addChecklistItem(c.id, "Existing 1")!!
+            val i2 = repository.addChecklistItem(c.id, "Existing 2")!!
+            Triple(c, i1, i2)
+        }
+
+        val vm = createViewModel()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NotesHostScreen(onReturnToMap = {}, notesViewModel = vm)
+            }
+        }
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("note_row_${checklist.id}").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("note_row_${checklist.id}").performClick()
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("note_editor_edit_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("note_editor_edit_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // 1. Bottom Add with repeated NEXT -> OK appends at end in sequence
+        composeTestRule.onNodeWithTag("checklist_add_item_bottom_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            ChecklistInsertPosition.BOTTOM,
+            vm.uiState.value.editor?.checklistDialogState?.insertPosition
+        )
+        composeTestRule.onNodeWithTag("checklist_item_dialog_input").performTextInput("Bottom A")
+        composeTestRule.onNodeWithTag("checklist_item_dialog_next").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            ChecklistInsertPosition.BOTTOM,
+            vm.uiState.value.editor?.checklistDialogState?.insertPosition
+        )
+        composeTestRule.onNodeWithTag("checklist_item_dialog_input").performTextInput("Bottom B")
+        composeTestRule.onNodeWithTag("checklist_item_dialog_ok").performClick()
+        composeTestRule.waitForIdle()
+
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        val afterBottom = runBlocking { repository.getNoteById(checklist.id)!! }
+        assertEquals(listOf("Existing 1", "Existing 2", "Bottom A", "Bottom B"), afterBottom.items.map { it.text })
+        assertEquals(listOf(0, 1, 2, 3), afterBottom.items.map { it.sortOrder })
+        assertEquals(existing1.id, afterBottom.items[0].id)
+        assertEquals(existing2.id, afterBottom.items[1].id)
+
+        // 2. Top Add with repeated NEXT -> OK inserts at beginning while preserving insertPosition = TOP
+        composeTestRule.onNodeWithTag("checklist_add_item_button").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            ChecklistInsertPosition.TOP,
+            vm.uiState.value.editor?.checklistDialogState?.insertPosition
+        )
+        composeTestRule.onNodeWithTag("checklist_item_dialog_input").performTextInput("Top A")
+        composeTestRule.onNodeWithTag("checklist_item_dialog_next").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            ChecklistInsertPosition.TOP,
+            vm.uiState.value.editor?.checklistDialogState?.insertPosition
+        )
+        composeTestRule.onNodeWithTag("checklist_item_dialog_input").performTextInput("Top B")
+        composeTestRule.onNodeWithTag("checklist_item_dialog_ok").performClick()
+        composeTestRule.waitForIdle()
+
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        val afterTop = runBlocking { repository.getNoteById(checklist.id)!! }
+        assertEquals(
+            listOf("Top B", "Top A", "Existing 1", "Existing 2", "Bottom A", "Bottom B"),
+            afterTop.items.map { it.text }
+        )
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), afterTop.items.map { it.sortOrder })
+        assertEquals(6, afterTop.items.map { it.id }.toSet().size)
+        assertEquals(existing1.id, afterTop.items[2].id)
+        assertEquals(existing2.id, afterTop.items[3].id)
+
+        // 3. Undo & Redo preserve exact insertion order
+        composeTestRule.onNodeWithTag("note_editor_undo_button").performClick()
+        composeTestRule.waitForIdle()
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        assertEquals(
+            listOf("Top A", "Existing 1", "Existing 2", "Bottom A", "Bottom B"),
+            runBlocking { repository.getNoteById(checklist.id)!!.items.map { it.text } }
+        )
+
+        composeTestRule.onNodeWithTag("note_editor_undo_button").performClick()
+        composeTestRule.waitForIdle()
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        assertEquals(
+            listOf("Existing 1", "Existing 2", "Bottom A", "Bottom B"),
+            runBlocking { repository.getNoteById(checklist.id)!!.items.map { it.text } }
+        )
+
+        composeTestRule.onNodeWithTag("note_editor_redo_button").performClick()
+        composeTestRule.waitForIdle()
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        val afterRedo = runBlocking { repository.getNoteById(checklist.id)!! }
+        assertEquals(
+            listOf("Top A", "Existing 1", "Existing 2", "Bottom A", "Bottom B"),
+            afterRedo.items.map { it.text }
+        )
+
+        // 4. Drag reorder still works cleanly after Top/Bottom insertions
+        val topAItem = afterRedo.items.first { it.text == "Top A" }
+        val topAHandleBounds = composeTestRule.onNodeWithTag("checklist_drag_handle_${topAItem.id}").getUnclippedBoundsInRoot()
+        val existing1RowBounds = composeTestRule.onNodeWithTag("checklist_edit_item_${existing1.id}").getUnclippedBoundsInRoot()
+        val deltaYPx = with(composeTestRule.density) { (existing1RowBounds.bottom - topAHandleBounds.top).toPx() }
+        composeTestRule.onNodeWithTag("checklist_drag_handle_${topAItem.id}").performTouchInput {
+            swipe(
+                start = center,
+                end = center.copy(y = center.y + deltaYPx),
+                durationMillis = 400L
+            )
+        }
+        composeTestRule.waitForIdle()
+        runBlocking { vm.awaitPendingPersistenceForTesting() }
+        val afterDrag = runBlocking { repository.getNoteById(checklist.id)!! }
+        assertEquals(
+            listOf("Existing 1", "Top A", "Existing 2", "Bottom A", "Bottom B"),
+            afterDrag.items.map { it.text }
+        )
+        assertEquals(listOf(0, 1, 2, 3, 4), afterDrag.items.map { it.sortOrder })
     }
 }

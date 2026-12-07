@@ -243,7 +243,7 @@ fun NotesHostScreen(
                 onUndo = { notesViewModel.undoEditorChange() },
                 onRedo = { notesViewModel.redoEditorChange() },
                 onToggleChecklistItem = { notesViewModel.toggleChecklistItemInViewOrEdit(it) },
-                onOpenAddChecklistDialog = { notesViewModel.openAddChecklistItemDialog() },
+                onOpenAddChecklistDialog = { position -> notesViewModel.openAddChecklistItemDialog(position) },
                 onOpenEditChecklistDialog = { notesViewModel.openEditChecklistItemDialog(it) },
                 onReorderChecklistItems = { notesViewModel.reorderChecklistItems(it) },
                 onDeleteChecklistItem = { notesViewModel.deleteChecklistItem(it) },

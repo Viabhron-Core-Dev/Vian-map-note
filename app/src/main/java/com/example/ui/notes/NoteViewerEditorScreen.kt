@@ -1,7 +1,7 @@
 package com.example.ui.notes
 
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,10 +78,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -94,9 +94,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.R
+import com.example.data.notes.ChecklistInsertPosition
 import com.example.data.notes.NoteChecklistItem
 import com.example.data.notes.NoteColor
 import com.example.data.notes.NoteFormatting
@@ -124,7 +126,7 @@ fun NoteViewerEditorScreen(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToggleChecklistItem: (String) -> Unit,
-    onOpenAddChecklistDialog: () -> Unit,
+    onOpenAddChecklistDialog: (ChecklistInsertPosition) -> Unit,
     onOpenEditChecklistDialog: (NoteChecklistItem) -> Unit,
     onReorderChecklistItems: (List<String>) -> Unit,
     onDeleteChecklistItem: (String) -> Unit,
@@ -543,48 +545,105 @@ fun NoteViewerEditorScreen(
     }
 }
 
-internal fun computeRuledLinePositions(
-    lineBaselinesPx: List<Float>,
-    topOffsetPx: Float,
-    fallbackStepPx: Float,
-    snugDescentPx: Float,
+private val PAPER_FONT_SIZE = 18.sp
+private val PAPER_LINE_HEIGHT = 30.sp
+private val PAPER_TOP_PADDING = 8.dp
+private val PAPER_HORIZONTAL_PADDING = 18.dp
+private val PAPER_RULE_STROKE = 1.dp
+
+internal fun createPaperTextStyle(textColor: Color): TextStyle = TextStyle(
+    color = textColor,
+    fontSize = PAPER_FONT_SIZE,
+    lineHeight = PAPER_LINE_HEIGHT,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Bottom,
+        trim = LineHeightStyle.Trim.None
+    )
+)
+
+internal data class RuledPaperMetrics(
+    val topOffsetPx: Float,
+    val firstBaselinePx: Float,
+    val descentPx: Float,
+    val ruleOffsetFromBaselinePx: Float,
+    val pitchPx: Float
+) {
+    val firstRuleYFromTopPx: Float
+        get() = topOffsetPx + firstBaselinePx + ruleOffsetFromBaselinePx
+}
+
+internal fun computeRuledPaperMetrics(
+    textMeasurer: TextMeasurer,
+    style: TextStyle,
+    topOffsetPx: Float
+): RuledPaperMetrics {
+    val sample = textMeasurer.measure(
+        text = "Agjpqy\nAgjpqy",
+        style = style,
+        softWrap = false,
+        maxLines = 2
+    )
+    val firstBaseline = sample.getLineBaseline(0)
+    val secondBaseline = if (sample.lineCount >= 2) sample.getLineBaseline(1) else 0f
+    val lineHeightFromBounds = (sample.getLineBottom(0) - sample.getLineTop(0)).coerceAtLeast(1f)
+    val pitch = (secondBaseline - firstBaseline).takeIf { it > 1f } ?: lineHeightFromBounds
+    val descent = (sample.getLineBottom(0) - firstBaseline).coerceAtLeast(0f)
+    val ruleOffset = (descent * 0.30f).coerceAtMost(pitch * 0.18f)
+    return RuledPaperMetrics(
+        topOffsetPx = topOffsetPx,
+        firstBaselinePx = firstBaseline,
+        descentPx = descent,
+        ruleOffsetFromBaselinePx = ruleOffset,
+        pitchPx = pitch
+    )
+}
+
+internal fun computeRuledBackgroundLineYs(
+    firstRuleYFromTopPx: Float,
+    pitchPx: Float,
     totalHeightPx: Float
 ): List<Float> {
-    if (totalHeightPx <= 0f || fallbackStepPx <= 1f) return emptyList()
-    val positions = mutableListOf<Float>()
-    val stepPx = if (lineBaselinesPx.size >= 2) {
-        ((lineBaselinesPx.last() - lineBaselinesPx.first()) / (lineBaselinesPx.size - 1))
-            .takeIf { it > 1f } ?: fallbackStepPx
-    } else {
-        fallbackStepPx
+    if (totalHeightPx <= 0f || pitchPx <= 1f) return emptyList()
+    val result = ArrayList<Float>()
+    var index = 0
+    while (true) {
+        val y = firstRuleYFromTopPx + (index * pitchPx)
+        if (y > totalHeightPx) break
+        if (y >= 0f) {
+            result.add(y)
+        }
+        index++
     }
+    return result
+}
 
-    if (lineBaselinesPx.isNotEmpty()) {
-        var lastRuleY = 0f
-        for (baseline in lineBaselinesPx) {
-            val ruleY = topOffsetPx + baseline + snugDescentPx
-            lastRuleY = ruleY
-            if (ruleY in 0f..totalHeightPx) {
-                positions.add(ruleY)
-            }
-        }
-        var nextY = lastRuleY + stepPx
-        while (nextY <= totalHeightPx) {
-            if (nextY >= 0f) {
-                positions.add(nextY)
-            }
-            nextY += stepPx
-        }
-    } else {
-        var y = topOffsetPx + fallbackStepPx
-        while (y <= totalHeightPx) {
+@Composable
+internal fun RuledPaperBackground(
+    metrics: RuledPaperMetrics,
+    ruleColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val strokePx = with(LocalDensity.current) { PAPER_RULE_STROKE.toPx() }
+    Canvas(modifier = modifier) {
+        if (size.height <= 0f || metrics.pitchPx <= 1f) return@Canvas
+        val firstY = metrics.firstRuleYFromTopPx
+        val pitch = metrics.pitchPx
+        var index = 0
+        while (true) {
+            val y = firstY + (index * pitch)
+            if (y > size.height) break
             if (y >= 0f) {
-                positions.add(y)
+                drawLine(
+                    color = ruleColor,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = strokePx
+                )
             }
-            y += fallbackStepPx
+            index++
         }
     }
-    return positions
 }
 
 @Composable
@@ -597,26 +656,21 @@ private fun TextNotePaperBody(
     onBodyChange: (String) -> Unit,
     onEnterEditMode: () -> Unit
 ) {
-    val lineHeightSp = 30.sp
-    val fontSizeSp = 18.sp
-    val topPad = 8.dp
     val density = LocalDensity.current
-    val lineHeightPx = with(density) { lineHeightSp.toPx() }
-    val topPadPx = with(density) { topPad.toPx() }
-    val snugDescentPx = with(density) { 2.5.sp.toPx() }
+    val topPadPx = with(density) { PAPER_TOP_PADDING.roundToPx().toFloat() }
     val scrollState = rememberScrollState()
-    val textLayoutState = remember { mutableStateOf<TextLayoutResult?>(null) }
+    val textMeasurer = rememberTextMeasurer()
 
-    val paperTextStyle = TextStyle(
-        color = activeColor.editorPaperText,
-        fontSize = fontSizeSp,
-        lineHeight = lineHeightSp,
-        platformStyle = PlatformTextStyle(includeFontPadding = false),
-        lineHeightStyle = LineHeightStyle(
-            alignment = LineHeightStyle.Alignment.Bottom,
-            trim = LineHeightStyle.Trim.None
+    val paperTextStyle = remember(activeColor) {
+        createPaperTextStyle(activeColor.editorPaperText)
+    }
+    val paperMetrics = remember(textMeasurer, paperTextStyle, topPadPx, density.density, density.fontScale) {
+        computeRuledPaperMetrics(
+            textMeasurer = textMeasurer,
+            style = paperTextStyle,
+            topOffsetPx = topPadPx
         )
-    )
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -629,82 +683,76 @@ private fun TextNotePaperBody(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = minHeightDp)
-                .drawBehind {
-                    val layout = textLayoutState.value
-                    val baselines = if (layout != null && layout.lineCount > 0) {
-                        List(layout.lineCount) { index -> layout.getLineBaseline(index) }
-                    } else {
-                        emptyList()
-                    }
-                    val rulePositions = computeRuledLinePositions(
-                        lineBaselinesPx = baselines,
-                        topOffsetPx = topPadPx,
-                        fallbackStepPx = lineHeightPx,
-                        snugDescentPx = snugDescentPx,
-                        totalHeightPx = size.height
-                    )
-                    val ruleColor = activeColor.editorRuleLineColor
-                    val stroke = 1.dp.toPx()
-                    for (ruleY in rulePositions) {
-                        drawLine(
-                            color = ruleColor,
-                            start = Offset(0f, ruleY),
-                            end = Offset(size.width, ruleY),
-                            strokeWidth = stroke
-                        )
-                    }
-                }
-                .padding(start = 18.dp, end = 18.dp, top = topPad, bottom = topPad + bottomInsetPadding)
                 .testTag("note_paper_surface")
         ) {
-            if (isEditing) {
-                BasicTextField(
-                    value = body,
-                    onValueChange = onBodyChange,
-                    textStyle = paperTextStyle,
-                    cursorBrush = SolidColor(activeColor.saturatedStrip),
-                    onTextLayout = { textLayoutState.value = it },
-                    decorationBox = { innerTextField ->
-                        if (body.isEmpty()) {
-                            Text(
-                                text = stringResource(id = R.string.notes_body_placeholder),
-                                style = paperTextStyle.copy(
-                                    color = activeColor.editorPaperMutedText.copy(alpha = 0.65f)
-                                )
-                            )
-                        }
-                        innerTextField()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = (minHeightDp - (topPad * 2)).coerceAtLeast(120.dp))
-                        .focusRequester(focusRequester)
-                        .testTag("note_editor_body_input")
-                )
-            } else {
-                val viewModifier = Modifier
+            RuledPaperBackground(
+                metrics = paperMetrics,
+                ruleColor = activeColor.editorRuleLineColor,
+                modifier = Modifier
+                    .matchParentSize()
+                    .testTag("note_paper_background")
+            )
+
+            Box(
+                modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = (minHeightDp - (topPad * 2)).coerceAtLeast(120.dp))
-                    .pointerInput(onEnterEditMode) {
-                        detectTapGestures(onDoubleTap = { onEnterEditMode() })
-                    }
-                    .testTag("note_viewer_body")
-                if (body.isEmpty()) {
-                    Text(
-                        text = stringResource(id = R.string.notes_viewer_empty_body),
-                        style = paperTextStyle.copy(
-                            color = activeColor.editorPaperMutedText.copy(alpha = 0.7f)
-                        ),
-                        onTextLayout = { textLayoutState.value = it },
-                        modifier = viewModifier
+                    .padding(
+                        start = PAPER_HORIZONTAL_PADDING,
+                        end = PAPER_HORIZONTAL_PADDING,
+                        top = PAPER_TOP_PADDING,
+                        bottom = PAPER_TOP_PADDING + bottomInsetPadding
+                    )
+            ) {
+                val contentMinHeight = (minHeightDp - (PAPER_TOP_PADDING * 2) - bottomInsetPadding)
+                    .coerceAtLeast(120.dp)
+                if (isEditing) {
+                    BasicTextField(
+                        value = body,
+                        onValueChange = onBodyChange,
+                        textStyle = paperTextStyle,
+                        cursorBrush = SolidColor(activeColor.saturatedStrip),
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (body.isEmpty()) {
+                                    Text(
+                                        text = stringResource(id = R.string.notes_body_placeholder),
+                                        style = paperTextStyle.copy(
+                                            color = activeColor.editorPaperMutedText.copy(alpha = 0.65f)
+                                        )
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = contentMinHeight)
+                            .focusRequester(focusRequester)
+                            .testTag("note_editor_body_input")
                     )
                 } else {
-                    Text(
-                        text = body,
-                        style = paperTextStyle,
-                        onTextLayout = { textLayoutState.value = it },
-                        modifier = viewModifier
-                    )
+                    val viewModifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = contentMinHeight)
+                        .pointerInput(onEnterEditMode) {
+                            detectTapGestures(onDoubleTap = { onEnterEditMode() })
+                        }
+                        .testTag("note_viewer_body")
+                    if (body.isEmpty()) {
+                        Text(
+                            text = stringResource(id = R.string.notes_viewer_empty_body),
+                            style = paperTextStyle.copy(
+                                color = activeColor.editorPaperMutedText.copy(alpha = 0.7f)
+                            ),
+                            modifier = viewModifier
+                        )
+                    } else {
+                        Text(
+                            text = body,
+                            style = paperTextStyle,
+                            modifier = viewModifier
+                        )
+                    }
                 }
             }
         }
@@ -752,7 +800,7 @@ private fun ChecklistNoteBody(
     activeColor: NoteColor,
     bottomInsetPadding: Dp,
     onToggleItem: (String) -> Unit,
-    onOpenAddDialog: () -> Unit,
+    onOpenAddDialog: (ChecklistInsertPosition) -> Unit,
     onOpenEditDialog: (NoteChecklistItem) -> Unit,
     onReorderItems: (List<String>) -> Unit,
     onDeleteItem: (String) -> Unit,
@@ -796,7 +844,7 @@ private fun ChecklistNoteBody(
             item(key = "add_item_header") {
                 ChecklistAddItemRow(
                     activeColor = activeColor,
-                    onClick = onOpenAddDialog,
+                    onClick = { onOpenAddDialog(ChecklistInsertPosition.TOP) },
                     modifier = Modifier.testTag("checklist_add_item_button")
                 )
                 HorizontalDivider(thickness = 0.75.dp, color = activeColor.editorRuleLineColor)
@@ -1048,7 +1096,7 @@ private fun ChecklistNoteBody(
                 }
                 ChecklistAddItemRow(
                     activeColor = activeColor,
-                    onClick = onOpenAddDialog,
+                    onClick = { onOpenAddDialog(ChecklistInsertPosition.BOTTOM) },
                     modifier = Modifier.testTag("checklist_add_item_bottom_button")
                 )
                 HorizontalDivider(thickness = 0.75.dp, color = activeColor.editorRuleLineColor)

@@ -80,7 +80,8 @@ class NotesRepository(
 
     suspend fun addChecklistItem(
         noteId: String,
-        text: String
+        text: String,
+        insertPosition: ChecklistInsertPosition = ChecklistInsertPosition.BOTTOM
     ): NoteChecklistItem? = withContext(Dispatchers.IO) {
         val trimmed = NoteFormatting.clampChecklistItemInput(text.trim(), "").trim()
         if (trimmed.isEmpty()) return@withContext null
@@ -95,7 +96,12 @@ class NotesRepository(
             createdAt = now,
             updatedAt = now
         )
-        notesDao.addChecklistItemAtomic(parent.id, itemEntity, now)
+        notesDao.addChecklistItemAtomic(
+            noteId = parent.id,
+            item = itemEntity,
+            modifiedAt = now,
+            insertAtStart = insertPosition == ChecklistInsertPosition.TOP
+        )
         notesDao.getChecklistItemsForNote(parent.id)
             .firstOrNull { it.id == itemEntity.id }
             ?.let(NoteChecklistItem::fromEntity)

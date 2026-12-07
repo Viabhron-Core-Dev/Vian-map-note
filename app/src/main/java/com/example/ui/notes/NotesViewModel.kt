@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.db.AppDatabase
+import com.example.data.notes.ChecklistInsertPosition
 import com.example.data.notes.NoteChecklistItem
 import com.example.data.notes.NoteColor
 import com.example.data.notes.NoteFormatting
@@ -86,7 +87,8 @@ data class NoteEditorUiState(
 data class ChecklistItemDialogState(
     val editingItemId: String? = null,
     val text: String = "",
-    val maxLength: Int = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH
+    val maxLength: Int = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH,
+    val insertPosition: ChecklistInsertPosition = ChecklistInsertPosition.BOTTOM
 ) {
     val isEditExisting: Boolean get() = editingItemId != null
 }
@@ -833,14 +835,17 @@ class NotesViewModel @JvmOverloads constructor(
         }
     }
 
-    fun openAddChecklistItemDialog() {
+    fun openAddChecklistItemDialog(
+        insertPosition: ChecklistInsertPosition = ChecklistInsertPosition.BOTTOM
+    ) {
         val editor = _uiState.value.editor ?: return
         _uiState.value = _uiState.value.copy(
             editor = editor.copy(
                 checklistDialogState = ChecklistItemDialogState(
                     editingItemId = null,
                     text = "",
-                    maxLength = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH
+                    maxLength = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH,
+                    insertPosition = insertPosition
                 )
             )
         )
@@ -885,14 +890,19 @@ class NotesViewModel @JvmOverloads constructor(
         val trimmed = NoteFormatting.clampChecklistItemInput(dialog.text.trim(), "").trim()
         if (trimmed.isEmpty()) return
 
-        commitChecklistItemFromDialog(editingItemId = null, itemText = trimmed)
+        commitChecklistItemFromDialog(
+            editingItemId = null,
+            itemText = trimmed,
+            insertPosition = dialog.insertPosition
+        )
         val latestEditor = _uiState.value.editor ?: return
         _uiState.value = _uiState.value.copy(
             editor = latestEditor.copy(
                 checklistDialogState = ChecklistItemDialogState(
                     editingItemId = null,
                     text = "",
-                    maxLength = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH
+                    maxLength = NoteFormatting.MAX_CHECKLIST_ITEM_LENGTH,
+                    insertPosition = dialog.insertPosition
                 )
             )
         )
@@ -913,7 +923,11 @@ class NotesViewModel @JvmOverloads constructor(
         }
         val trimmed = NoteFormatting.clampChecklistItemInput(dialog.text.trim(), previousItemText).trim()
         if (trimmed.isNotEmpty()) {
-            commitChecklistItemFromDialog(editingItemId = dialog.editingItemId, itemText = trimmed)
+            commitChecklistItemFromDialog(
+                editingItemId = dialog.editingItemId,
+                itemText = trimmed,
+                insertPosition = dialog.insertPosition
+            )
         }
         val latestEditor = _uiState.value.editor ?: return
         _uiState.value = _uiState.value.copy(
@@ -933,7 +947,11 @@ class NotesViewModel @JvmOverloads constructor(
         )
     }
 
-    private fun commitChecklistItemFromDialog(editingItemId: String?, itemText: String) {
+    private fun commitChecklistItemFromDialog(
+        editingItemId: String?,
+        itemText: String,
+        insertPosition: ChecklistInsertPosition = ChecklistInsertPosition.BOTTOM
+    ) {
         val editor = _uiState.value.editor ?: return
         val previousText = if (editingItemId != null) {
             editor.note.items.firstOrNull { it.id == editingItemId }?.text ?: ""
@@ -948,16 +966,27 @@ class NotesViewModel @JvmOverloads constructor(
             persistImmediately = true
         ) { note ->
             val nextItems = if (editingItemId == null) {
-                val nextOrder = (note.items.maxOfOrNull { it.sortOrder } ?: -1) + 1
-                note.items + NoteChecklistItem(
+                val sortedExisting = note.items.sortedBy { it.sortOrder }
+                val newItem = NoteChecklistItem(
                     id = UUID.randomUUID().toString(),
                     noteId = note.id,
                     text = boundedText,
                     isChecked = false,
-                    sortOrder = nextOrder,
+                    sortOrder = 0,
                     createdAt = now,
                     updatedAt = now
                 )
+                val combined = when (insertPosition) {
+                    ChecklistInsertPosition.TOP -> listOf(newItem) + sortedExisting
+                    ChecklistInsertPosition.BOTTOM -> sortedExisting + newItem
+                }
+                combined.mapIndexed { index, item ->
+                    if (item.sortOrder != index) {
+                        item.copy(sortOrder = index)
+                    } else {
+                        item
+                    }
+                }
             } else {
                 note.items.map { item ->
                     if (item.id == editingItemId) {
