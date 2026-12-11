@@ -10,9 +10,9 @@ package com.example.data.db
  */
 object AppDatabaseContract {
     const val DATABASE_NAME = "map_app_master.db"
-    const val CURRENT_VERSION = 7
+    const val CURRENT_VERSION = 8
 
-    // Active shared tables (v7):
+    // Active shared tables (v8):
     // - retained_tiles
     // - osm_pois, osm_buildings, osm_regions, osm_roads
     // - routing_graph_tiles
@@ -29,4 +29,8 @@ object AppDatabaseContract {
     // - task_progress_logs (Append-only dated finite Task quota progress increments)
     // - expense_outings (Expense shopping outings with snapshotted ISO currency and optional soft Map Place ID)
     // - expense_items (Expense line items linked to expense_outings via ON DELETE RESTRICT FK)
+    // - mp_areas (Memory Palace Phase 1 Areas with local inch coordinates, independent of GPS)
+    // - mp_buildings (Memory Palace Phase 1 Buildings with nullable areaId ON DELETE SET NULL FK)
+    // - mp_floors (Memory Palace Phase 1 Floors with nullable buildingId ON DELETE SET NULL FK)
+    // - mp_rooms (Memory Palace Phase 1 Rooms with nullable floorId ON DELETE SET NULL FK)
 }

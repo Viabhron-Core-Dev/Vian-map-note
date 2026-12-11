@@ -626,7 +626,11 @@ interface SavedAreaDao {
         HabitRecordEntity::class,
         TaskProgressLogEntity::class,
         ExpenseOutingEntity::class,
-        ExpenseItemEntity::class
+        ExpenseItemEntity::class,
+        MemoryPalaceAreaEntity::class,
+        MemoryPalaceBuildingEntity::class,
+        MemoryPalaceFloorEntity::class,
+        MemoryPalaceRoomEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
     exportSchema = true
@@ -644,6 +648,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun notesDao(): NotesDao
     abstract fun habitsDao(): HabitsDao
     abstract fun expenseDao(): ExpenseDao
+    abstract fun memoryPalaceDao(): MemoryPalaceDao
 
     companion object {
         @Volatile
@@ -1054,6 +1059,110 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_areas` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `localX` REAL,
+                        `localY` REAL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `deletedAt` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_areas_isDeleted_sortOrder_modifiedAt` ON `mp_areas` (`isDeleted`, `sortOrder`, `modifiedAt`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_buildings` (
+                        `id` TEXT NOT NULL,
+                        `areaId` TEXT,
+                        `name` TEXT NOT NULL,
+                        `localX` REAL,
+                        `localY` REAL,
+                        `rotationDegrees` REAL NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `deletedAt` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`areaId`) REFERENCES `mp_areas`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_buildings_areaId` ON `mp_buildings` (`areaId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_buildings_isDeleted_areaId_sortOrder` ON `mp_buildings` (`isDeleted`, `areaId`, `sortOrder`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_floors` (
+                        `id` TEXT NOT NULL,
+                        `buildingId` TEXT,
+                        `name` TEXT NOT NULL,
+                        `levelIndex` INTEGER NOT NULL,
+                        `elevationLocal` REAL,
+                        `localX` REAL,
+                        `localY` REAL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `deletedAt` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`buildingId`) REFERENCES `mp_buildings`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_floors_buildingId` ON `mp_floors` (`buildingId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_floors_isDeleted_buildingId_levelIndex` ON `mp_floors` (`isDeleted`, `buildingId`, `levelIndex`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_rooms` (
+                        `id` TEXT NOT NULL,
+                        `floorId` TEXT,
+                        `name` TEXT NOT NULL,
+                        `localX` REAL,
+                        `localY` REAL,
+                        `localZ` REAL,
+                        `rotationDegrees` REAL NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `deletedAt` INTEGER,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`floorId`) REFERENCES `mp_floors`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_rooms_floorId` ON `mp_rooms` (`floorId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_rooms_isDeleted_floorId_sortOrder` ON `mp_rooms` (`isDeleted`, `floorId`, `sortOrder`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -1067,7 +1176,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .fallbackToDestructiveMigration(false)
                     .build().also { instance = it }

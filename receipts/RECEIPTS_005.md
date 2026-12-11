@@ -95,3 +95,106 @@
   - Updated existing `notes_05` and `notes_06` assertions in `NotesStage1Test.kt` because Edit-mode Back now transitions to View mode before returning to the Notes list and blank-titled checklists now render `dd/MM/yyyy` creation date instead of `"Checklist"` / first item text.
 * **Known issues / follow-up**:
   - Export/push workspace changes to GitHub via AI Studio settings, verify GitHub Actions CI passes on the pushed commit, and run the On-Device Verification Guide on physical Android hardware.
+
+---
+
+### Entry 2026-12-10T14:38:00-08:00 — Snapshot Duplicate Repair, Build Verification & Security Artifact Cleanup
+* **Summary**: Investigate `"The dev server didn't start, please fix it"` alongside snapshot-sync modifications in `NotesModels.kt` and `NotesViewModel.kt`, repair duplicate `ChecklistInsertPosition` declarations breaking compilation, verify all builds/tests, and remove container-generated keystore/APK artifacts.
+* **Exact files touched**:
+  - Modified:
+    * `app/src/main/java/com/example/data/notes/NotesModels.kt` (removed duplicate `enum class ChecklistInsertPosition` declaration introduced by snapshot merge)
+    * `app/src/main/java/com/example/ui/notes/NotesViewModel.kt` (removed duplicate `import com.example.data.notes.ChecklistInsertPosition`)
+    * `receipts/RECEIPTS_005.md` (appended this entry)
+  - Security hygiene cleanup (contents never read or logged):
+    * Deleted container-generated `debug.keystore`, `debug.keystore.base64`, and `.build-outputs/app-debug.apk`.
+* **What was actually done**:
+  - Identified that snapshot awareness sync left duplicate `enum class ChecklistInsertPosition` in `NotesModels.kt` and duplicate `ChecklistInsertPosition` import in `NotesViewModel.kt`, breaking Android Kotlin compilation.
+  - Removed both duplicates cleanly without altering logic or other modules.
+  - Confirmed this project is a native Android Kotlin/Compose app (`app/build.gradle.kts`, no `package.json` or HTTP server on port 3000), while `nginx` (`:8080`) and `control-plane-api` (`:8000`) are running healthy.
+* **How it was verified**:
+  - Local Gradle build & fresh unit/UI tests (offline Robolectric `16-robolectric-13921718-i7`):
+    * `./gradlew :app:compileDebugKotlin --rerun-tasks --console=plain` -> `BUILD SUCCESSFUL`
+    * `JAVA_TOOL_OPTIONS="..." ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --console=plain` -> **211/211 passed** across all 10 suites (`0 failed, 0 errors, 0 skipped`).
+    * `./gradlew :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`.
+  - Post-cleanup workspace security scan confirmed zero `.keystore`, `.jks`, `.p12`, `.base64`, `.env`, or `.apk`/`.aab` files remain outside `app/build/`.
+  - **Not tested**: Live Android emulator/device preview stream (no physical device/emulator attached in container).
+* **Deviations from request**:
+  - Did not add a Node/HTTP dev server on port `3000` because this is a native Android Kotlin project.
+* **Known issues / follow-up**:
+  - Note that triggering AI Studio's Android container preview build regenerates gitignored `debug.keystore`, `debug.keystore.base64`, and `.build-outputs/app-debug.apk`; verify they stay absent before pushing/exporting to GitHub.
+
+---
+
+### Entry 2026-12-11T10:50:00-08:00 — Approved Security Cleanup & Memory Palace Phase 1 Schema Proposal Gate
+* **Summary**: Execute approved cleanup of root-level generated keystore/APK artifacts after verifying `app/build.gradle.kts` signing fallback, verify current Room v7 database state, and present the Memory Palace Phase 1 schema proposal for approval prior to any database or code edits.
+* **Exact files touched**:
+  - Deleted (approved security hygiene cleanup; contents never read or logged):
+    * `debug.keystore`
+    * `debug.keystore.base64`
+    * `.build-outputs/app-debug.apk`
+  - Modified:
+    * `receipts/RECEIPTS_005.md` (appended this entry)
+* **What was actually done**:
+  - Inspected `app/build.gradle.kts` lines 27–60 and confirmed `debug` buildType uses `debugConfig` (`${rootDir}/debug.keystore`) only when both the file and env password exist, otherwise falling back cleanly to AGP's default `debug` signing config; `.gitignore` left intact.
+  - Deleted `debug.keystore`, `debug.keystore.base64`, and `.build-outputs/app-debug.apk` and verified via `find`/`ls` that all three (as well as `.env`) are absent outside `app/build/`.
+  - Verified `AppDatabaseContract.CURRENT_VERSION == 7`, 19 entities, `MIGRATION_1_2`..`MIGRATION_6_7`, `.fallbackToDestructiveMigration(false)`, exported schemas `4.json`..`7.json`, and all 5 DB-version test files (`ExampleUnitTest.kt`, `NotesStage1Test.kt`, `HabitsFunctionalTest.kt`, `ExpenseFunctionalTest.kt`, `MapActivationSeamTest.kt`).
+  - Zero production source or schema edits made pending user approval of the Phase 1 schema proposal.
+* **How it was verified**:
+  - Workspace filesystem verification only (`find` + `ls -la . .build-outputs` confirmed zero keystore/APK/`.env` files outside `app/build/`); no build or test run executed because no application code was modified.
+* **Deviations from request**:
+  - None. Held strictly at the Section 6 Schema Design Approval Gate.
+* **Known issues / follow-up**:
+  - Awaiting user approval of the Memory Palace Phase 1 schema proposal (and confirmation on open design decisions) before implementing v7 -> v8 entities, DAO, repository, migration, and tests.
+
+---
+
+### Entry 2026-12-11T11:48:00-08:00 — Memory Palace Phase 1: Spatial Data Foundation (Room v7 → v8)
+* **Summary**: Implement approved Memory Palace Phase 1 spatial data foundation only (Area/Building/Floor/Room entities with adjacent nullable FKs, local inch coordinates, ancestor-aware soft-delete/restore & `ON DELETE SET NULL` permanent delete, DAO, repository, additive Room v7 → v8 migration, `8.json` export, and focused tests).
+* **Exact files touched**:
+  - Created:
+    * `app/src/main/java/com/example/data/db/MemoryPalaceEntities.kt` (`MemoryPalaceAreaEntity`, `MemoryPalaceBuildingEntity`, `MemoryPalaceFloorEntity`, `MemoryPalaceRoomEntity`, `MemoryPalaceDao` with `@Upsert`, adjacent nullable FKs using `ON DELETE SET NULL`, 7 indexes, ancestor-aware active queries, soft-delete preserving child FKs, restore, and permanent deletion)
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceModels.kt` (`MemoryPalaceUnits`, finite-validated local inch placement types, domain models, drafts, `MemoryPalaceHierarchySnapshot`, `MemoryPalaceRoomAncestry`, entity mappers)
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceRepository.kt` (serialized CRUD, reparenting/detaching preserving stable IDs, finite coordinate & parent validation, active hierarchy snapshot & ancestry queries, soft-delete/restore/permanent deletion)
+    * `app/schemas/com.example.data.db.AppDatabase/8.json` (authentic KSP-exported Room v8 schema: 23 entities, `identityHash = 954049e986ff4097a401d13104153d65`)
+    * `app/src/test/java/com/example/MemoryPalacePhase1Test.kt` (7 focused Robolectric/Room tests `mp_01`–`mp_07`)
+  - Modified:
+    * `app/src/main/java/com/example/data/db/AppDatabaseContract.kt` (`CURRENT_VERSION = 8`, documented `mp_areas`, `mp_buildings`, `mp_floors`, `mp_rooms`)
+    * `app/src/main/java/com/example/data/db/AppDatabase.kt` (registered 4 Memory Palace entities, exposed `memoryPalaceDao()`, added additive `MIGRATION_7_8`, registered in `getInstance()`, kept `MIGRATION_1_2`..`MIGRATION_6_7` and `.fallbackToDestructiveMigration(false)`)
+    * `app/src/test/java/com/example/ExampleUnitTest.kt` (added `MIGRATION_7_8` in v1/v2 migration tests; updated `test69` expected table set and historical `4, 5, 6, 7` schema check)
+    * `app/src/test/java/com/example/NotesStage1Test.kt` (updated `CURRENT_VERSION` check to 8 and added `MIGRATION_7_8`)
+    * `app/src/test/java/com/example/HabitsFunctionalTest.kt` (updated `CURRENT_VERSION` checks to 8 and added `MIGRATION_7_8`)
+    * `app/src/test/java/com/example/ExpenseFunctionalTest.kt` (updated `CURRENT_VERSION` check to 8 and added `MIGRATION_7_8`)
+    * `app/src/test/java/com/example/MapActivationSeamTest.kt` (updated `CURRENT_VERSION` checks to 8 and asserted `MIGRATION_7_8` versions)
+    * `BLUEPRINT.md` (appended 2026-12-11 Memory Palace Phase 1 ledger entry)
+    * `receipts/RECEIPTS_005.md` (appended this entry)
+  - Security hygiene cleanup (contents never read or logged):
+    * Deleted container-regenerated `debug.keystore`, `debug.keystore.base64`, and `.build-outputs/app-debug.apk`; verified clean workspace scan post-build.
+* **What was actually done**:
+  - Implemented all approved Phase 1 decisions strictly without adding any UI, Blueprint editor, furniture, Spatial Information, Notes/Tasks link tables, 3D renderer/dependencies, or changes to Map, Notes, Habits, Expense, build/signing configuration, or Log Keeper.
+  - Revised deletion behavior per user instruction: soft-deleting a parent preserves child FKs, active queries filter out records with soft-deleted self or ancestor via `LEFT JOIN`/`INNER JOIN`, restoring a parent immediately restores child visibility without reconstructing relationships (while keeping individually soft-deleted children hidden), and permanent deletion invokes SQLite `ON DELETE SET NULL` so surviving children become discoverable independent records.
+  - Verified generated `8.json` matches `MIGRATION_7_8` SQL (tables, column affinities, nullability, PKs, `ON DELETE SET NULL` FKs, and all 7 indexes) and confirmed `4.json`..`7.json` remain untouched.
+* **How it was verified**:
+  - Local Gradle build & fresh unit tests (offline Robolectric `16-robolectric-13921718-i7`):
+    * `JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --rerun-tasks --console=plain` -> `BUILD SUCCESSFUL`:
+      - `CalendarTabTest`: 11/11 passed
+      - `ExampleUnitTest`: 69/69 passed
+      - `ExpenseFunctionalTest`: 9/9 passed
+      - `ExpenseTabUiTest`: 9/9 passed
+      - `HabitsFunctionalTest`: 13/13 passed
+      - `HabitsTabFoundationTest`: 14/14 passed
+      - `MapActivationSeamTest`: 34/34 passed
+      - `MemoryPalacePhase1Test`: 7/7 passed (`mp_01`–`mp_07`)
+      - `NotesStage1Test`: 39/39 passed
+      - `PoiCategoryHighlightTest`: 8/8 passed
+      - `SystemInsetsUiTest`: 4/4 passed
+      - **Total: 217/217 passed, 0 failed, 0 errors, 0 skipped.**
+    * `./gradlew :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+      - `:app:lintDebug`: **0 errors**, 71 pre-existing warnings across legacy files (**0 issues** in touched DB / Memory Palace files).
+      - `:app:assembleDebug`: built `app/build/outputs/apk/debug/app-debug.apk` (`76,666,394` bytes).
+  - **Not tested in this container**: Physical Android device / emulator installation and live upgrade over a real user v7 database on hardware.
+* **Deviations from request**:
+  - None. Stopped strictly after Phase 1 awaiting user review.
+* **Known issues / follow-up**:
+  - Export/push changes to GitHub via AI Studio settings, confirm GitHub Actions CI passes on the pushed commit, verify real upgrade preservation on physical Android hardware, and await explicit approval before starting Phase 2.
+
+
