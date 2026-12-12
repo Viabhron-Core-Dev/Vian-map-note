@@ -321,3 +321,15 @@
 * **Known issues / follow-up**:
   - User must export/push this verified workspace to GitHub `main` via AI Studio settings, confirm the live GitHub Actions `Build Debug APK` workflow runs green on all jobs (Prepare Robolectric Dependency, Compile, Unit Tests, Lint, Assemble APK), and execute the On-Device Verification Guide on physical Android hardware.
 
+---
+
+### Entry 2026-12-12T13:26:00-08:00 — Dev Server Notice Diagnostic Check
+* **Timestamp**: 2026-12-12T13:26:00-08:00
+* **Summary of request**: Investigate `"The dev server didn't start, please fix it"`.
+* **Exact files touched**: `receipts/RECEIPTS_005.md` (this entry only; zero source, build, or config files modified).
+* **What was actually done**: Verified running container processes, ports, workspace files, and Android compilation. Confirmed this is a native Android Kotlin/Jetpack Compose project (`app/build.gradle.kts`) with no web `package.json` or HTTP dev server on port 3000; did not add a dummy web server and did not recreate `debug.keystore` or `.build-outputs/app-debug.apk`.
+* **How it was verified**: Local Gradle check `./gradlew :app:compileDebugKotlin --console=plain` -> `BUILD SUCCESSFUL in 2s` (`app/build/outputs/apk/debug/app-debug.apk` present at 74M; zero keystores/secrets outside `app/build/`).
+* **Deviations from request**: None — no web dev server exists in a native Android project.
+* **Known issues / follow-up**: Workspace is clean and ready to export/push to GitHub for the GitHub Actions APK build.
+
+
