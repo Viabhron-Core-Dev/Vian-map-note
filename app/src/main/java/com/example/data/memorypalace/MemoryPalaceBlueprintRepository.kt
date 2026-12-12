@@ -306,8 +306,7 @@ class MemoryPalaceBlueprintRepository(
                 createdAt = now,
                 modifiedAt = now
             )
-            blueprintDao.upsertWall(entity)
-            blueprintDao.touchBlueprintModifiedAt(validRoomId, now)
+            blueprintDao.upsertWallAndTouchBlueprintTransaction(entity, now)
             entity.toDomain()
         }
     }
@@ -324,6 +323,11 @@ class MemoryPalaceBlueprintRepository(
                 ?: throw BlueprintValidationException(
                     BlueprintValidationErrorCode.WALL_NOT_FOUND,
                     "Wall not found."
+                )
+            memoryPalaceDao.getActiveRoomById(existingEntity.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
                 )
             val bp = blueprintDao.getBlueprintByRoomId(existingEntity.roomId)
                 ?: throw BlueprintValidationException(
@@ -348,8 +352,9 @@ class MemoryPalaceBlueprintRepository(
             )
 
             val now = clock()
-            val updatedRows = blueprintDao.updateWallGeometry(
+            val updatedRows = blueprintDao.updateWallAndTouchBlueprintTransaction(
                 wallId = validWallId,
+                roomId = existingEntity.roomId,
                 startGridX = start.x,
                 startGridY = start.y,
                 endGridX = end.x,
@@ -358,7 +363,6 @@ class MemoryPalaceBlueprintRepository(
                 modifiedAt = now
             )
             check(updatedRows > 0) { "Failed to update Wall." }
-            blueprintDao.touchBlueprintModifiedAt(existingEntity.roomId, now)
 
             existingEntity.copy(
                 startGridX = start.x,
@@ -388,6 +392,11 @@ class MemoryPalaceBlueprintRepository(
                 ?: throw BlueprintValidationException(
                     BlueprintValidationErrorCode.WALL_NOT_FOUND,
                     "Wall not found."
+                )
+            memoryPalaceDao.getActiveRoomById(existingWall.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
                 )
             val attachedOpenings = blueprintDao.getOpeningsForWallOnce(validWallId)
             if (attachedOpenings.isNotEmpty() && !confirmDeleteOpenings) {
@@ -429,6 +438,11 @@ class MemoryPalaceBlueprintRepository(
                     BlueprintValidationErrorCode.WALL_NOT_FOUND,
                     "Target wall not found."
                 )
+            memoryPalaceDao.getActiveRoomById(wall.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
             val existingOpenings = blueprintDao.getOpeningsForWallOnce(validWallId).map { it.toDomain() }
 
             requireValidResult(
@@ -454,8 +468,7 @@ class MemoryPalaceBlueprintRepository(
                 createdAt = now,
                 modifiedAt = now
             )
-            blueprintDao.upsertOpening(entity)
-            blueprintDao.touchBlueprintModifiedAt(wall.roomId, now)
+            blueprintDao.upsertOpeningAndTouchBlueprintTransaction(entity, wall.roomId, now)
             entity.toDomain()
         }
     }
@@ -478,6 +491,11 @@ class MemoryPalaceBlueprintRepository(
                     BlueprintValidationErrorCode.WALL_NOT_FOUND,
                     "Owning wall not found."
                 )
+            memoryPalaceDao.getActiveRoomById(wall.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
             val nextType = type ?: BlueprintOpeningType.fromStorageKey(existingEntity.openingType)
             val siblingOpenings = blueprintDao.getOpeningsForWallOnce(wall.id).map { it.toDomain() }
 
@@ -493,15 +511,15 @@ class MemoryPalaceBlueprintRepository(
             )
 
             val now = clock()
-            val updatedRows = blueprintDao.updateOpeningGeometry(
+            val updatedRows = blueprintDao.updateOpeningAndTouchBlueprintTransaction(
                 openingId = validOpeningId,
+                roomId = wall.roomId,
                 openingType = nextType.storageKey,
                 offsetInches = offsetInches,
                 widthInches = widthInches,
                 modifiedAt = now
             )
             check(updatedRows > 0) { "Failed to update Opening." }
-            blueprintDao.touchBlueprintModifiedAt(wall.roomId, now)
 
             existingEntity.copy(
                 openingType = nextType.storageKey,
@@ -517,11 +535,20 @@ class MemoryPalaceBlueprintRepository(
             val validOpeningId = requireValidId(openingId, "Opening ID")
             val existingEntity = blueprintDao.getOpeningById(validOpeningId) ?: return@runCatching false
             val wall = blueprintDao.getWallById(existingEntity.wallId)
-            val deleted = blueprintDao.deleteOpeningById(validOpeningId) > 0
-            if (deleted && wall != null) {
-                blueprintDao.touchBlueprintModifiedAt(wall.roomId, clock())
-            }
-            deleted
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                    "Owning wall not found."
+                )
+            memoryPalaceDao.getActiveRoomById(wall.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            blueprintDao.deleteOpeningAndTouchBlueprintTransaction(
+                openingId = validOpeningId,
+                roomId = wall.roomId,
+                modifiedAt = clock()
+            ) > 0
         }
     }
 

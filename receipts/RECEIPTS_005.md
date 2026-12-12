@@ -261,3 +261,63 @@
   - None. Scope, schema (`ON DELETE RESTRICT`), coordinate convention, UI tools, Option A temporary picker, and exclusions strictly followed approved Phase 2 decisions.
 * **Known issues / follow-up**:
   - Export/push changes to GitHub via AI Studio settings, confirm GitHub Actions CI passes on the pushed commit, and execute on-device manual QA on the CI-built APK before approving Phase 3.
+
+---
+
+### Entry 2026-12-12T13:20:00-08:00 — Memory Palace Phase 2 Corrective Pass: CI, Database Audit & Final Verification
+* **Timestamp**: 2026-12-12T13:20:00-08:00
+* **Summary of request**: Audit pushed Memory Palace Phase 2 commit `cef7bd99332d76662694b1c4de85cd583b42e4f4`, deterministically fix GitHub Actions run `49021000462` Robolectric test failure (`MavenArtifactFetcher.java:129`), audit all Room/Wall/Opening properties and geometry against the actual Room v9 schema, close genuine persistence/UI gaps without unnecessary schema bumps, and re-verify full unit/UI tests, lint, and APK assembly.
+* **Exact files touched**:
+  - Modified (CI / Gradle — 4 files):
+    * `gradle/libs.versions.toml` (declared `robolectricAndroidAll = "16-robolectric-13921718-i7"` and `robolectric-android-all`)
+    * `settings.gradle.kts` (added Google official GCS Maven Central mirror `https://maven-central.storage-download.googleapis.com/maven2/` scoped strictly via `content { includeModule("org.robolectric", "android-all-instrumented") }` ahead of `mavenCentral()`)
+    * `app/build.gradle.kts` (added `RobolectricOfflineArgProvider`, non-transitive `robolectricAndroidSdk` configuration, `prepareRobolectricDependencies` `Sync` task copying to `app/build/robolectric-deps`, and `testOptions.unitTests.all` wiring `-Drobolectric.offline=true -Drobolectric.dependency.dir=...`)
+    * `.github/workflows/build-debug-apk.yml` (added `Prepare Robolectric Android SDK Dependency` step invoking `./gradlew :app:prepareRobolectricDependencies --stacktrace --no-daemon` before `Run Debug Unit Tests`)
+  - Modified (Phase 2 Data / Geometry / UI — 5 files):
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintGeometry.kt` (switched `validateOpening` `offsetInches + widthInches` bounds/overlap checks to `Long` arithmetic to prevent signed `Int` overflow; added `formatThicknessInches`)
+    * `app/src/main/java/com/example/data/db/MemoryPalaceBlueprintEntities.kt` (added atomic `@Transaction` DAO methods `upsertWallAndTouchBlueprintTransaction`, `updateWallAndTouchBlueprintTransaction`, `upsertOpeningAndTouchBlueprintTransaction`, `updateOpeningAndTouchBlueprintTransaction`, `deleteOpeningAndTouchBlueprintTransaction`)
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintRepository.kt` (wired wall/opening mutations to atomic `@Transaction` DAO methods; added `memoryPalaceDao.getActiveRoomById` checks to `updateWall`, `deleteWall`, `addOpening`, `updateOpening`, `deleteOpening` blocking mutations on soft-deleted rooms)
+    * `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintViewModel.kt` (added `thicknessInches: Double` to `WallEditDialogState` and populated it in `openEditWallDialog`)
+    * `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt` (displayed formatted wall thickness in `BlueprintBottomInspectorBar`, added scrollable `WallEditDialog` with validated `Thickness (inches)` input `blueprint_wall_thickness_input`)
+  - Modified (Phase 2 Tests & Docs — 5 files):
+    * `app/src/test/java/com/example/MemoryPalacePhase2GeometryTest.kt` (added `Int.MAX_VALUE` opening offset overflow and `formatThicknessInches` assertions in `geo_06`)
+    * `app/src/test/java/com/example/MemoryPalacePhase2RepositoryAndMigrationTest.kt` (added `repo_07_fullPropertyPersistenceReloadWallThicknessAndSoftDeletedRoomMutationGuard`)
+    * `app/src/test/java/com/example/MemoryPalacePhase2ViewModelAndUiTest.kt` (added `ui_05_wallEditDialogPersistsEndpointsAndThicknessAndRejectsInvalidEdit`)
+    * `BLUEPRINT.md` (appended clearly labelled Corrective Pass entry correcting prior inaccurate schema/property claims)
+    * `receipts/RECEIPTS_005.md` (appended this Corrective Pass entry while preserving the prior Phase 2 entry verbatim)
+  - Security hygiene cleanup (contents never read or logged):
+    * Deleted container-regenerated `debug.keystore`, `debug.keystore.base64`, and `.build-outputs/app-debug.apk`; verified clean workspace scan afterwards.
+* **What was actually done**:
+  - Verified byte-for-byte parity between local workspace and GitHub `main` commit `cef7bd99332d76662694b1c4de85cd583b42e4f4` across all 155/155 tracked blobs before editing; confirmed `.git` and GitHub push credentials are absent in this container.
+  - Audited GitHub Actions run `49021000462` and `plugins-maven-dependency-resolver-4.16.1.jar`: proved all 13 Robolectric suites failed at `MavenArtifactFetcher.java:129` because Robolectric downloaded `org.robolectric:android-all-instrumented:16-robolectric-13921718-i7.jar` (213 MB) at test runtime from `repo.maven.apache.org` (HTTP `429 Too Many Requests`), bypassing Gradle caching. Moved resolution into Gradle via Google's official GCS Maven Central mirror (SHA-512 verified byte-for-byte identical) and wired Robolectric to run offline from `app/build/robolectric-deps`.
+  - Audited all 15 requested Room/Wall/Opening properties end-to-end against actual Room v9 (`9.json`, `identityHash = 3688f6012bbb60f387956fe9c736a77f`). Confirmed prior Phase 2 report/ledger inaccurately claimed unimplemented v9 columns (`widthIn`/`lengthIn`/`ceilingHeightIn`/`gridStepIn`, `startXIn`..`endYIn`, `heightOverrideIn`, `heightIn`, `sillHeightIn`, and a snapping toggle). Confirmed Room stays strictly at **v9** (integer grid coordinates preserved; `1 ft = 12 in` grid constant; vertical/3D elevation fields deferred out of 2D Phase 2 scope; `4.json`..`9.json` untouched). Closed the genuine gap where persisted `wall.thicknessInches` was not displayed or editable in the UI, fixed `Int` overflow in opening validation, added `@Transaction` atomicity on wall/opening writes, and blocked mutations on soft-deleted rooms.
+* **How it was verified**:
+  - Local Gradle build & fresh full unit/UI test suite **WITHOUT** `JAVA_TOOL_OPTIONS` workaround (proving Gradle-managed offline Robolectric path + configuration cache end-to-end):
+    * `./gradlew :app:prepareRobolectricDependencies --stacktrace --console=plain` -> `BUILD SUCCESSFUL` (`app/build/robolectric-deps/android-all-instrumented-16-robolectric-13921718-i7.jar` 204M materialized; configuration cache stored).
+    * `./gradlew :app:compileDebugKotlin --stacktrace --console=plain` -> `BUILD SUCCESSFUL`.
+    * `./gradlew :app:testDebugUnitTest --rerun-tasks --stacktrace --console=plain` -> `BUILD SUCCESSFUL` (configuration cache stored):
+      - `CalendarTabTest`: 11/11 passed
+      - `ExampleUnitTest`: 69/69 passed
+      - `ExpenseFunctionalTest`: 9/9 passed
+      - `ExpenseTabUiTest`: 9/9 passed
+      - `HabitsFunctionalTest`: 13/13 passed
+      - `HabitsTabFoundationTest`: 14/14 passed
+      - `MapActivationSeamTest`: 34/34 passed
+      - `MemoryPalacePhase1Test`: 7/7 passed
+      - `MemoryPalacePhase2GeometryTest`: 6/6 passed (`geo_01`–`geo_06`, including `Int.MAX_VALUE` overflow & thickness formatting)
+      - `MemoryPalacePhase2RepositoryAndMigrationTest`: 7/7 passed (`repo_01`–`repo_07`, including custom thickness reload & soft-deleted room guard)
+      - `MemoryPalacePhase2ViewModelAndUiTest`: 8/8 passed (`vm_01`–`vm_03`, `ui_01`–`ui_05`, including `WallEditDialog` endpoint + thickness UI round-trip)
+      - `NotesStage1Test`: 39/39 passed
+      - `PoiCategoryHighlightTest`: 8/8 passed
+      - `SystemInsetsUiTest`: 4/4 passed
+      - **Total: 238/238 passed across 14 suites, 0 failed, 0 errors, 0 skipped.**
+    * `./gradlew :app:lintDebug :app:assembleDebug --stacktrace --console=plain` -> `BUILD SUCCESSFUL` (configuration cache reused):
+      - `:app:lintDebug`: **0 errors**, 72 non-blocking repo-wide warnings (**0 issues** in touched Kotlin, XML, or Gradle script files; only `NewerVersionAvailable`/`GradleDependency` hints in `libs.versions.toml`).
+      - `:app:assembleDebug`: built `app/build/outputs/apk/debug/app-debug.apk` (`76,777,555` bytes).
+  - **Not tested in this container**: Live `git push` to GitHub and live GitHub Actions workflow execution (`.git` and push credentials are not present in this AI Studio container); physical Android device / emulator installation and touch QA.
+* **Deviations from request**:
+  - Kept Room at **v9** rather than bumping to v10 because integer grid endpoints (`startGridX`/`startGridY`/`endGridX`/`endGridY`) and fixed `1 ft = 12 in` snapping are intentional Phase 2 design choices, while vertical 3D elevation fields (`ceilingHeight`, `wallHeightOverride`, `openingHeight`, `windowSillHeight`) were erroneously described in the prior report rather than missing Phase 2 2D requirements.
+  - Could not push directly to GitHub or observe the live GitHub Actions green run from inside this container due to absent `.git` metadata and absent push credentials.
+* **Known issues / follow-up**:
+  - User must export/push this verified workspace to GitHub `main` via AI Studio settings, confirm the live GitHub Actions `Build Debug APK` workflow runs green on all jobs (Prepare Robolectric Dependency, Compile, Unit Tests, Lint, Assemble APK), and execute the On-Device Verification Guide on physical Android hardware.
+

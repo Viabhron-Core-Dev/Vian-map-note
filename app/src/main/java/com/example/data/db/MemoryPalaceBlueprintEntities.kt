@@ -387,6 +387,86 @@ interface MemoryPalaceBlueprintDao {
     }
 
     @Transaction
+    suspend fun upsertWallAndTouchBlueprintTransaction(
+        wall: MemoryPalaceWallEntity,
+        modifiedAt: Long
+    ) {
+        upsertWall(wall)
+        touchBlueprintModifiedAt(wall.roomId, modifiedAt)
+    }
+
+    @Transaction
+    suspend fun updateWallAndTouchBlueprintTransaction(
+        wallId: String,
+        roomId: String,
+        startGridX: Int,
+        startGridY: Int,
+        endGridX: Int,
+        endGridY: Int,
+        thicknessInches: Double,
+        modifiedAt: Long
+    ): Int {
+        val updated = updateWallGeometry(
+            wallId = wallId,
+            startGridX = startGridX,
+            startGridY = startGridY,
+            endGridX = endGridX,
+            endGridY = endGridY,
+            thicknessInches = thicknessInches,
+            modifiedAt = modifiedAt
+        )
+        if (updated > 0) {
+            touchBlueprintModifiedAt(roomId, modifiedAt)
+        }
+        return updated
+    }
+
+    @Transaction
+    suspend fun upsertOpeningAndTouchBlueprintTransaction(
+        opening: MemoryPalaceOpeningEntity,
+        roomId: String,
+        modifiedAt: Long
+    ) {
+        upsertOpening(opening)
+        touchBlueprintModifiedAt(roomId, modifiedAt)
+    }
+
+    @Transaction
+    suspend fun updateOpeningAndTouchBlueprintTransaction(
+        openingId: String,
+        roomId: String,
+        openingType: String,
+        offsetInches: Int,
+        widthInches: Int,
+        modifiedAt: Long
+    ): Int {
+        val updated = updateOpeningGeometry(
+            openingId = openingId,
+            openingType = openingType,
+            offsetInches = offsetInches,
+            widthInches = widthInches,
+            modifiedAt = modifiedAt
+        )
+        if (updated > 0) {
+            touchBlueprintModifiedAt(roomId, modifiedAt)
+        }
+        return updated
+    }
+
+    @Transaction
+    suspend fun deleteOpeningAndTouchBlueprintTransaction(
+        openingId: String,
+        roomId: String,
+        modifiedAt: Long
+    ): Int {
+        val deleted = deleteOpeningById(openingId)
+        if (deleted > 0) {
+            touchBlueprintModifiedAt(roomId, modifiedAt)
+        }
+        return deleted
+    }
+
+    @Transaction
     suspend fun replaceBlueprintStateTransaction(
         blueprint: MemoryPalaceBlueprintEntity,
         walls: List<MemoryPalaceWallEntity>,

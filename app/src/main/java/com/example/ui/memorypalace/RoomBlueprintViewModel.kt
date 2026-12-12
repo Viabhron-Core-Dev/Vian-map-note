@@ -48,6 +48,7 @@ data class WallEditDialogState(
     val startY: Int,
     val endX: Int,
     val endY: Int,
+    val thicknessInches: Double = BlueprintCoordinateConvention.DEFAULT_WALL_THICKNESS_INCHES,
     val errorMessage: String? = null
 )
 
@@ -773,7 +774,8 @@ class RoomBlueprintViewModel(
                     startX = wall.start.x,
                     startY = wall.start.y,
                     endX = wall.end.x,
-                    endY = wall.end.y
+                    endY = wall.end.y,
+                    thicknessInches = wall.thicknessInches
                 ),
                 errorMessage = null
             )

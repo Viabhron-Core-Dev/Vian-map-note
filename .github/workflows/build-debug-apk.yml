@@ -33,6 +33,9 @@ jobs:
       - name: Compile Debug Sources
         run: ./gradlew :app:compileDebugKotlin --stacktrace --no-daemon
 
+      - name: Prepare Robolectric Android SDK Dependency
+        run: ./gradlew :app:prepareRobolectricDependencies --stacktrace --no-daemon
+
       - name: Run Debug Unit Tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 

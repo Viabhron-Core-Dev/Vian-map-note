@@ -89,6 +89,16 @@ object MemoryPalaceBlueprintGeometry {
         }
     }
 
+    fun formatThicknessInches(thicknessInches: Double): String {
+        if (!thicknessInches.isFinite() || thicknessInches <= 0.0) return "0 in"
+        val rounded = kotlin.math.round(thicknessInches)
+        return if (abs(thicknessInches - rounded) < 1e-4) {
+            "${rounded.toInt()} in"
+        } else {
+            String.format(Locale.US, "%.1f in", thicknessInches)
+        }
+    }
+
     // -------------------------------------------------------------------------
     // SCREEN <-> WORLD COORDINATE TRANSFORMS & SNAPPING
     // -------------------------------------------------------------------------
@@ -514,7 +524,9 @@ object MemoryPalaceBlueprintGeometry {
                 message = "${openingType.displayLabel} width ($widthInches in) exceeds wall length ($maxLen in)."
             )
         }
-        if (offsetInches + widthInches > maxLen) {
+        val candidateStart = offsetInches.toLong()
+        val candidateEnd = offsetInches.toLong() + widthInches.toLong()
+        if (candidateEnd > maxLen.toLong()) {
             return BlueprintValidationResult.Invalid(
                 code = BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS,
                 message = "${openingType.displayLabel} extends past the end of the wall " +
@@ -522,12 +534,10 @@ object MemoryPalaceBlueprintGeometry {
             )
         }
 
-        val candidateStart = offsetInches
-        val candidateEnd = offsetInches + widthInches
         for (other in existingOpeningsOnWall) {
             if (other.id == ignoreOpeningId) continue
-            val otherStart = other.offsetInches
-            val otherEnd = other.endOffsetInches
+            val otherStart = other.offsetInches.toLong()
+            val otherEnd = other.offsetInches.toLong() + other.widthInches.toLong()
             if (candidateStart < otherEnd && otherStart < candidateEnd) {
                 return BlueprintValidationResult.Invalid(
                     code = BlueprintValidationErrorCode.OVERLAPPING_OPENING,

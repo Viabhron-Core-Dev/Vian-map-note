@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -376,8 +377,8 @@ fun RoomBlueprintEditorScreen(
             state = wallEditState,
             dimensions = blueprintForDialogs.dimensions,
             onDismiss = { viewModel.dismissWallEditDialog() },
-            onConfirm = { start, end ->
-                viewModel.updateWall(wallEditState.wallId, start, end)
+            onConfirm = { start, end, thicknessInches ->
+                viewModel.updateWall(wallEditState.wallId, start, end, thicknessInches)
             }
         )
     }
@@ -1252,13 +1253,14 @@ private fun BlueprintBottomInspectorBar(
                 selectedWall != null -> {
                     val openingsCount = blueprint.openingsForWall(selectedWall.id).size
                     val lengthLabel = MemoryPalaceBlueprintGeometry.formatLengthFeet(selectedWall.lengthFeet)
+                    val thicknessLabel = MemoryPalaceBlueprintGeometry.formatThicknessInches(selectedWall.thicknessInches)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "Wall (${selectedWall.start.x}, ${selectedWall.start.y}) → (${selectedWall.end.x}, ${selectedWall.end.y}) · $lengthLabel · $openingsCount opening(s)",
+                            text = "Wall (${selectedWall.start.x}, ${selectedWall.start.y}) → (${selectedWall.end.x}, ${selectedWall.end.y}) · $lengthLabel · $thicknessLabel thick · $openingsCount opening(s)",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = TextDarkPrimary,
@@ -1494,23 +1496,35 @@ private fun WallEditDialog(
     state: WallEditDialogState,
     dimensions: com.example.data.memorypalace.BlueprintRoomDimensions,
     onDismiss: () -> Unit,
-    onConfirm: (start: BlueprintGridPoint, end: BlueprintGridPoint) -> Unit
+    onConfirm: (start: BlueprintGridPoint, end: BlueprintGridPoint, thicknessInches: Double) -> Unit
 ) {
     var startX by remember(state.wallId) { mutableStateOf(state.startX.toString()) }
     var startY by remember(state.wallId) { mutableStateOf(state.startY.toString()) }
     var endX by remember(state.wallId) { mutableStateOf(state.endX.toString()) }
     var endY by remember(state.wallId) { mutableStateOf(state.endY.toString()) }
+    var thicknessInput by remember(state.wallId) {
+        mutableStateOf(
+            if (state.thicknessInches == state.thicknessInches.toInt().toDouble()) {
+                state.thicknessInches.toInt().toString()
+            } else {
+                state.thicknessInches.toString()
+            }
+        )
+    }
     var localError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         modifier = Modifier.testTag("blueprint_wall_edit_dialog"),
         onDismissRequest = onDismiss,
         containerColor = SurfaceWhite,
-        title = { Text("Edit Wall Endpoints", fontWeight = FontWeight.Bold, color = TextDarkPrimary) },
+        title = { Text("Edit Wall", fontWeight = FontWeight.Bold, color = TextDarkPrimary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
-                    text = "Valid bounds: X in 0..${dimensions.widthGridUnits}, Y in 0..${dimensions.heightGridUnits}.",
+                    text = "Valid bounds: X in 0..${dimensions.widthGridUnits}, Y in 0..${dimensions.heightGridUnits}. Thickness: ${BlueprintCoordinateConvention.MIN_WALL_THICKNESS_INCHES.toInt()}..${BlueprintCoordinateConvention.MAX_WALL_THICKNESS_INCHES.toInt()} in.",
                     fontSize = 12.sp,
                     color = TextDarkSecondary
                 )
@@ -1550,6 +1564,28 @@ private fun WallEditDialog(
                         modifier = Modifier.weight(1f).testTag("blueprint_wall_end_y")
                     )
                 }
+                OutlinedTextField(
+                    value = thicknessInput,
+                    onValueChange = { raw ->
+                        val filtered = buildString {
+                            var seenDot = false
+                            for (c in raw) {
+                                if (c.isDigit()) {
+                                    append(c)
+                                } else if (c == '.' && !seenDot) {
+                                    seenDot = true
+                                    append(c)
+                                }
+                            }
+                        }
+                        thicknessInput = filtered
+                        localError = null
+                    },
+                    label = { Text("Thickness (inches)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("blueprint_wall_thickness_input")
+                )
                 val displayError = localError ?: state.errorMessage
                 if (displayError != null) {
                     Text(
@@ -1568,10 +1604,15 @@ private fun WallEditDialog(
                     val sy = startY.toIntOrNull()
                     val ex = endX.toIntOrNull()
                     val ey = endY.toIntOrNull()
-                    if (sx == null || sy == null || ex == null || ey == null) {
-                        localError = "Enter whole numbers for all wall coordinates."
-                    } else {
-                        onConfirm(BlueprintGridPoint(sx, sy), BlueprintGridPoint(ex, ey))
+                    val thick = thicknessInput.toDoubleOrNull()
+                    when {
+                        sx == null || sy == null || ex == null || ey == null -> {
+                            localError = "Enter whole numbers for all wall coordinates."
+                        }
+                        thick == null || !thick.isFinite() -> {
+                            localError = "Enter a valid number in inches for wall thickness."
+                        }
+                        else -> onConfirm(BlueprintGridPoint(sx, sy), BlueprintGridPoint(ex, ey), thick)
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),

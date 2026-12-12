@@ -339,6 +339,19 @@ class MemoryPalacePhase2GeometryTest {
             )
         )
 
+        // Int.MAX_VALUE offset must not overflow signed Int addition to bypass bounds check
+        val overflowOffset = MemoryPalaceBlueprintGeometry.validateOpening(
+            wall = w,
+            openingType = BlueprintOpeningType.DOOR,
+            offsetInches = Int.MAX_VALUE,
+            widthInches = 36,
+            existingOpeningsOnWall = emptyList()
+        ) as BlueprintValidationResult.Invalid
+        assertEquals(BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS, overflowOffset.code)
+
+        assertEquals("6 in", MemoryPalaceBlueprintGeometry.formatThicknessInches(6.0))
+        assertEquals("8.5 in", MemoryPalaceBlueprintGeometry.formatThicknessInches(8.5))
+
         // Opening world endpoints match wall fraction accurately
         val window = BlueprintWindowOpening("o2", "w1", offsetInches = 60, widthInches = 36, createdAt = 1L, modifiedAt = 1L)
         val (p1, p2) = MemoryPalaceBlueprintGeometry.openingWorldEndpoints(w, window)

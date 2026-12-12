@@ -469,4 +469,123 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
             assertFalse("${clazz.simpleName} must not reference 3D renderer", fields.any { it.contains("filament") || it.contains("opengl") })
         }
     }
+
+    // -------------------------------------------------------------------------
+    // 7. FULL PROPERTY PERSISTENCE RELOAD, WALL THICKNESS & SOFT-DELETE GUARD
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun repo_07_fullPropertyPersistenceReloadWallThicknessAndSoftDeletedRoomMutationGuard() = runBlocking {
+        val (dbName, _) = createTempDbName("test_bp_full_properties")
+        var now = 60_000L
+
+        val db1 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6,
+                AppDatabase.MIGRATION_6_7,
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
+            )
+            .allowMainThreadQueries()
+            .build()
+        val mpRepo1 = MemoryPalaceRepository(db1.memoryPalaceDao(), clock = { now })
+        val repo1 = MemoryPalaceBlueprintRepository(db1.memoryPalaceDao(), db1.memoryPalaceBlueprintDao(), clock = { now })
+
+        val room = repo1.createRoomWithBlueprint("Archive", widthGridUnits = 16, heightGridUnits = 12).getOrThrow()
+        now = 61_000L
+        val wall = repo1.addWall(
+            roomId = room.roomId,
+            start = BlueprintGridPoint(1, 2),
+            end = BlueprintGridPoint(11, 2),
+            thicknessInches = 8.5
+        ).getOrThrow()
+        assertEquals(8.5, wall.thicknessInches, 1e-6)
+
+        now = 62_000L
+        val door = repo1.addOpening(wall.id, BlueprintOpeningType.DOOR, offsetInches = 18, widthInches = 36).getOrThrow()
+        val window = repo1.addOpening(wall.id, BlueprintOpeningType.WINDOW, offsetInches = 66, widthInches = 30).getOrThrow()
+
+        // Update wall endpoints + thickness while keeping openings valid (10 ft -> 9 ft = 108 in; window ends at 96 in)
+        now = 63_000L
+        val updatedWall = repo1.updateWall(
+            wallId = wall.id,
+            start = BlueprintGridPoint(1, 2),
+            end = BlueprintGridPoint(10, 2),
+            thicknessInches = 10.0
+        ).getOrThrow()
+        assertEquals(BlueprintGridPoint(10, 2), updatedWall.end)
+        assertEquals(10.0, updatedWall.thicknessInches, 1e-6)
+
+        // Invalid wall thickness fails cleanly without corrupting stored wall
+        val invalidThickness = repo1.updateWall(
+            wallId = wall.id,
+            start = BlueprintGridPoint(1, 2),
+            end = BlueprintGridPoint(10, 2),
+            thicknessInches = 0.0
+        )
+        assertTrue(invalidThickness.isFailure)
+        assertEquals(
+            BlueprintValidationErrorCode.INVALID_WALL_THICKNESS,
+            (invalidThickness.exceptionOrNull() as BlueprintValidationException).code
+        )
+
+        db1.close()
+
+        // Reopen database from disk and verify every single persisted Room, Wall, and Opening field survived
+        val db2 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6,
+                AppDatabase.MIGRATION_6_7,
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
+            )
+            .allowMainThreadQueries()
+            .build()
+            .also { openDbs.add(it) }
+        val mpRepo2 = MemoryPalaceRepository(db2.memoryPalaceDao(), clock = { now })
+        val repo2 = MemoryPalaceBlueprintRepository(db2.memoryPalaceDao(), db2.memoryPalaceBlueprintDao(), clock = { now })
+
+        val reloaded = repo2.loadBlueprint(room.roomId).getOrThrow()
+        assertEquals("Archive", reloaded.roomName)
+        assertEquals(16, reloaded.dimensions.widthGridUnits)
+        assertEquals(12, reloaded.dimensions.heightGridUnits)
+        assertEquals(1, reloaded.walls.size)
+        val reloadedWall = reloaded.walls.single()
+        assertEquals(wall.id, reloadedWall.id)
+        assertEquals(room.roomId, reloadedWall.roomId)
+        assertEquals(BlueprintGridPoint(1, 2), reloadedWall.start)
+        assertEquals(BlueprintGridPoint(10, 2), reloadedWall.end)
+        assertEquals(10.0, reloadedWall.thicknessInches, 1e-6)
+        assertEquals(2, reloaded.openings.size)
+        val reloadedDoor = reloaded.openingById(door.id) as BlueprintDoorOpening
+        val reloadedWindow = reloaded.openingById(window.id) as BlueprintWindowOpening
+        assertEquals(wall.id, reloadedDoor.wallId)
+        assertEquals(18, reloadedDoor.offsetInches)
+        assertEquals(36, reloadedDoor.widthInches)
+        assertEquals(wall.id, reloadedWindow.wallId)
+        assertEquals(66, reloadedWindow.offsetInches)
+        assertEquals(30, reloadedWindow.widthInches)
+
+        // Soft-deleting the owning Room must block wall/opening mutations via stale IDs
+        mpRepo2.softDeleteRoom(room.roomId).getOrThrow()
+        assertTrue(repo2.updateWall(wall.id, BlueprintGridPoint(1, 2), BlueprintGridPoint(10, 2), 6.0).isFailure)
+        assertTrue(repo2.addOpening(wall.id, BlueprintOpeningType.DOOR, 0, 12).isFailure)
+        assertTrue(repo2.updateOpening(door.id, BlueprintOpeningType.DOOR, 12, 36).isFailure)
+        assertTrue(repo2.deleteOpening(door.id).isFailure)
+        assertTrue(repo2.deleteWall(wall.id, confirmDeleteOpenings = true).isFailure)
+
+        // Restore room and confirm untouched geometry
+        mpRepo2.restoreRoom(room.roomId).getOrThrow()
+        val afterRestore = repo2.loadBlueprint(room.roomId).getOrThrow()
+        assertEquals(10.0, afterRestore.walls.single().thicknessInches, 1e-6)
+        assertEquals(2, afterRestore.openings.size)
+    }
 }

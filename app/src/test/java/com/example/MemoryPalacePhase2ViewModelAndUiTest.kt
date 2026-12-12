@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
@@ -384,5 +385,56 @@ class MemoryPalacePhase2ViewModelAndUiTest {
                 true
             }.getOrDefault(false)
         }
+    }
+
+    @Test
+    fun ui_05_wallEditDialogPersistsEndpointsAndThicknessAndRejectsInvalidEdit(): Unit = runBlocking {
+        val room = repository.createRoomWithBlueprint("Workshop", 12, 10).getOrThrow()
+        val wall = repository.addWall(room.roomId, BlueprintGridPoint(0, 0), BlueprintGridPoint(8, 0), thicknessInches = 6.0).getOrThrow()
+
+        val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+        vm.loadRoom(room.roomId)
+        awaitCondition { vm.uiState.value.blueprint?.walls?.size == 1 }
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                RoomBlueprintEditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {}
+                )
+            }
+        }
+
+        // Select wall and verify default thickness is displayed in summary
+        composeRule.runOnIdle { vm.selectWall(wall.id) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blueprint_selected_wall_summary").assertTextContains("6 in thick", substring = true)
+
+        // Open Edit Wall dialog and submit invalid thickness (0) -> rejected without changing geometry
+        composeRule.onNodeWithTag("blueprint_selected_wall_edit").performClick()
+        composeRule.onNodeWithTag("blueprint_wall_edit_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("blueprint_wall_thickness_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("blueprint_wall_thickness_input").performTextInput("0")
+        composeRule.onNodeWithTag("blueprint_wall_edit_save").performClick()
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.wallEditDialog?.errorMessage != null }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blueprint_wall_edit_error").performScrollTo().assertIsDisplayed()
+        assertEquals(6.0, repository.loadBlueprint(room.roomId).getOrThrow().walls.single().thicknessInches, 1e-6)
+
+        // Enter valid updated endpoint (10, 0) and thickness (8.5) -> saved and reflected in UI & DB
+        composeRule.onNodeWithTag("blueprint_wall_end_x").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("blueprint_wall_end_x").performTextInput("10")
+        composeRule.onNodeWithTag("blueprint_wall_thickness_input").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("blueprint_wall_thickness_input").performTextInput("8.5")
+        composeRule.onNodeWithTag("blueprint_wall_edit_save").performClick()
+
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.wallEditDialog == null }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blueprint_selected_wall_summary").assertTextContains("10 ft", substring = true)
+        composeRule.onNodeWithTag("blueprint_selected_wall_summary").assertTextContains("8.5 in thick", substring = true)
+
+        val persisted = repository.loadBlueprint(room.roomId).getOrThrow().walls.single()
+        assertEquals(BlueprintGridPoint(10, 0), persisted.end)
+        assertEquals(8.5, persisted.thicknessInches, 1e-6)
     }
 }
