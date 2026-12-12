@@ -1,0 +1,616 @@
+package com.example.data.memorypalace
+
+import com.example.data.db.MemoryPalaceBlueprintDao
+import com.example.data.db.MemoryPalaceBlueprintEntity
+import com.example.data.db.MemoryPalaceDao
+import com.example.data.db.MemoryPalaceOpeningEntity
+import com.example.data.db.MemoryPalaceRoomEntity
+import com.example.data.db.MemoryPalaceWallEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+/**
+ * Local-first repository for Memory Palace Phase 2 Room Blueprints, Walls, and Openings.
+ *
+ * Enforces:
+ * - Room-scoped data isolation and active ancestor visibility checks.
+ * - Full geometry validation via [MemoryPalaceBlueprintGeometry] before every write.
+ * - Explicit confirmation requirement before deleting any wall with attached openings
+ *   (backed by SQLite ON DELETE RESTRICT + explicit Room @Transaction cleanup).
+ * - Atomic multi-table persistence for room+blueprint creation, wall+opening deletion,
+ *   and validated Undo/Redo snapshot restoration.
+ */
+class MemoryPalaceBlueprintRepository(
+    private val memoryPalaceDao: MemoryPalaceDao,
+    private val blueprintDao: MemoryPalaceBlueprintDao,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val idGenerator: () -> String = { UUID.randomUUID().toString() }
+) {
+    private val writeMutex = Mutex()
+
+    // -------------------------------------------------------------------------
+    // OBSERVERS & READS
+    // -------------------------------------------------------------------------
+
+    fun observeRoomBlueprintSummaries(): Flow<List<RoomBlueprintSummary>> =
+        blueprintDao.observeActiveRoomBlueprintSummaries().map { rows ->
+            rows.map { it.toSummary() }
+        }
+
+    suspend fun getRoomBlueprintSummariesOnce(): List<RoomBlueprintSummary> =
+        blueprintDao.getActiveRoomBlueprintSummariesOnce().map { it.toSummary() }
+
+    fun observeBlueprint(roomId: String): Flow<RoomBlueprint?> = combine(
+        memoryPalaceDao.observeActiveRooms(),
+        blueprintDao.observeBlueprintByRoomId(roomId),
+        blueprintDao.observeWallsForRoom(roomId),
+        blueprintDao.observeOpeningsForRoom(roomId)
+    ) { activeRooms, bpEntity, wallEntities, openingEntities ->
+        val room = activeRooms.firstOrNull { it.id == roomId } ?: return@combine null
+        val blueprint = bpEntity ?: return@combine null
+        RoomBlueprint(
+            roomId = room.id,
+            roomName = room.name,
+            dimensions = BlueprintRoomDimensions(
+                widthGridUnits = blueprint.widthGridUnits,
+                heightGridUnits = blueprint.heightGridUnits
+            ),
+            walls = wallEntities.map { it.toDomain() },
+            openings = openingEntities.map { it.toDomain() },
+            createdAt = blueprint.createdAt,
+            modifiedAt = blueprint.modifiedAt
+        )
+    }
+
+    suspend fun loadBlueprint(roomId: String): Result<RoomBlueprint> = runCatching {
+        val validRoomId = requireValidId(roomId, "Room ID")
+        val room = memoryPalaceDao.getActiveRoomById(validRoomId)
+            ?: throw BlueprintValidationException(
+                BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                "Active Room not found."
+            )
+        val bp = blueprintDao.getBlueprintByRoomId(validRoomId)
+            ?: throw BlueprintValidationException(
+                BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                "Blueprint has not been initialized for this Room."
+            )
+        val walls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
+        val openings = blueprintDao.getOpeningsForRoomOnce(validRoomId).map { it.toDomain() }
+        RoomBlueprint(
+            roomId = room.id,
+            roomName = room.name,
+            dimensions = BlueprintRoomDimensions(bp.widthGridUnits, bp.heightGridUnits),
+            walls = walls,
+            openings = openings,
+            createdAt = bp.createdAt,
+            modifiedAt = bp.modifiedAt
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // ROOM + BLUEPRINT CREATION & DIMENSION UPDATES
+    // -------------------------------------------------------------------------
+
+    /**
+     * Atomically creates a new Phase 1 Room and its Phase 2 Blueprint record.
+     */
+    suspend fun createRoomWithBlueprint(
+        name: String,
+        widthGridUnits: Int = BlueprintCoordinateConvention.DEFAULT_ROOM_WIDTH_GRID_UNITS,
+        heightGridUnits: Int = BlueprintCoordinateConvention.DEFAULT_ROOM_HEIGHT_GRID_UNITS,
+        floorId: String? = null
+    ): Result<RoomBlueprint> = writeMutex.withLock {
+        runCatching {
+            val trimmedName = name.trim()
+            require(trimmedName.isNotEmpty()) { "Room name must not be blank." }
+            requireValidResult(MemoryPalaceBlueprintGeometry.validateDimensions(widthGridUnits, heightGridUnits))
+
+            val parentFloorId = floorId?.let { id ->
+                val validId = requireValidId(id, "Floor ID")
+                requireNotNull(memoryPalaceDao.getActiveFloorById(validId)) {
+                    "Target parent Floor does not exist or is deleted."
+                }
+                validId
+            }
+
+            val now = clock()
+            val roomId = requireValidId(idGenerator(), "Room ID")
+            val sortOrder = if (parentFloorId != null) {
+                memoryPalaceDao.getMaxRoomSortOrderInFloor(parentFloorId) + 1
+            } else {
+                memoryPalaceDao.getMaxStandaloneRoomSortOrder() + 1
+            }
+
+            val roomEntity = MemoryPalaceRoomEntity(
+                id = roomId,
+                floorId = parentFloorId,
+                name = trimmedName,
+                sortOrder = sortOrder,
+                isDeleted = false,
+                deletedAt = null,
+                createdAt = now,
+                modifiedAt = now
+            )
+            val blueprintEntity = MemoryPalaceBlueprintEntity(
+                roomId = roomId,
+                widthGridUnits = widthGridUnits,
+                heightGridUnits = heightGridUnits,
+                createdAt = now,
+                modifiedAt = now
+            )
+            blueprintDao.createRoomAndBlueprintTransaction(roomEntity, blueprintEntity)
+
+            RoomBlueprint(
+                roomId = roomId,
+                roomName = trimmedName,
+                dimensions = BlueprintRoomDimensions(widthGridUnits, heightGridUnits),
+                walls = emptyList(),
+                openings = emptyList(),
+                createdAt = now,
+                modifiedAt = now
+            )
+        }
+    }
+
+    /**
+     * Loads the blueprint for an existing active Room, or initializes one with default dimensions
+     * if the Room existed from Phase 1 without a blueprint yet.
+     */
+    suspend fun ensureBlueprintForRoom(
+        roomId: String,
+        defaultWidthGridUnits: Int = BlueprintCoordinateConvention.DEFAULT_ROOM_WIDTH_GRID_UNITS,
+        defaultHeightGridUnits: Int = BlueprintCoordinateConvention.DEFAULT_ROOM_HEIGHT_GRID_UNITS
+    ): Result<RoomBlueprint> = writeMutex.withLock {
+        runCatching {
+            val validRoomId = requireValidId(roomId, "Room ID")
+            val room = memoryPalaceDao.getActiveRoomById(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+
+            val existingBp = blueprintDao.getBlueprintByRoomId(validRoomId)
+            val bp = if (existingBp != null) {
+                existingBp
+            } else {
+                requireValidResult(
+                    MemoryPalaceBlueprintGeometry.validateDimensions(defaultWidthGridUnits, defaultHeightGridUnits)
+                )
+                val now = clock()
+                val created = MemoryPalaceBlueprintEntity(
+                    roomId = validRoomId,
+                    widthGridUnits = defaultWidthGridUnits,
+                    heightGridUnits = defaultHeightGridUnits,
+                    createdAt = now,
+                    modifiedAt = now
+                )
+                blueprintDao.upsertBlueprint(created)
+                created
+            }
+
+            val walls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
+            val openings = blueprintDao.getOpeningsForRoomOnce(validRoomId).map { it.toDomain() }
+            RoomBlueprint(
+                roomId = room.id,
+                roomName = room.name,
+                dimensions = BlueprintRoomDimensions(bp.widthGridUnits, bp.heightGridUnits),
+                walls = walls,
+                openings = openings,
+                createdAt = bp.createdAt,
+                modifiedAt = bp.modifiedAt
+            )
+        }
+    }
+
+    suspend fun updateDimensions(
+        roomId: String,
+        widthGridUnits: Int,
+        heightGridUnits: Int
+    ): Result<RoomBlueprint> = writeMutex.withLock {
+        runCatching {
+            val validRoomId = requireValidId(roomId, "Room ID")
+            val room = memoryPalaceDao.getActiveRoomById(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            val bp = blueprintDao.getBlueprintByRoomId(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Blueprint not found for this Room."
+                )
+            val walls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
+            val openings = blueprintDao.getOpeningsForRoomOnce(validRoomId).map { it.toDomain() }
+
+            requireValidResult(
+                MemoryPalaceBlueprintGeometry.validateDimensionChange(
+                    newWidthGridUnits = widthGridUnits,
+                    newHeightGridUnits = heightGridUnits,
+                    existingWalls = walls,
+                    existingOpenings = openings
+                )
+            )
+
+            val now = clock()
+            val updatedRows = blueprintDao.updateBlueprintDimensions(
+                roomId = validRoomId,
+                widthGridUnits = widthGridUnits,
+                heightGridUnits = heightGridUnits,
+                modifiedAt = now
+            )
+            check(updatedRows > 0) { "Failed to update Room Blueprint dimensions." }
+
+            RoomBlueprint(
+                roomId = room.id,
+                roomName = room.name,
+                dimensions = BlueprintRoomDimensions(widthGridUnits, heightGridUnits),
+                walls = walls,
+                openings = openings,
+                createdAt = bp.createdAt,
+                modifiedAt = now
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // WALL CRUD
+    // -------------------------------------------------------------------------
+
+    suspend fun addWall(
+        roomId: String,
+        start: BlueprintGridPoint,
+        end: BlueprintGridPoint,
+        thicknessInches: Double = BlueprintCoordinateConvention.DEFAULT_WALL_THICKNESS_INCHES
+    ): Result<BlueprintWall> = writeMutex.withLock {
+        runCatching {
+            val validRoomId = requireValidId(roomId, "Room ID")
+            memoryPalaceDao.getActiveRoomById(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            val bp = blueprintDao.getBlueprintByRoomId(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Blueprint not found for this Room."
+                )
+            val dimensions = BlueprintRoomDimensions(bp.widthGridUnits, bp.heightGridUnits)
+            val existingWalls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
+
+            requireValidResult(
+                MemoryPalaceBlueprintGeometry.validateWall(
+                    start = start,
+                    end = end,
+                    thicknessInches = thicknessInches,
+                    dimensions = dimensions,
+                    existingWalls = existingWalls
+                )
+            )
+
+            val now = clock()
+            val wallId = requireValidId(idGenerator(), "Wall ID")
+            val sortOrder = blueprintDao.getMaxWallSortOrder(validRoomId) + 1
+            val entity = MemoryPalaceWallEntity(
+                id = wallId,
+                roomId = validRoomId,
+                startGridX = start.x,
+                startGridY = start.y,
+                endGridX = end.x,
+                endGridY = end.y,
+                thicknessInches = thicknessInches,
+                sortOrder = sortOrder,
+                createdAt = now,
+                modifiedAt = now
+            )
+            blueprintDao.upsertWall(entity)
+            blueprintDao.touchBlueprintModifiedAt(validRoomId, now)
+            entity.toDomain()
+        }
+    }
+
+    suspend fun updateWall(
+        wallId: String,
+        start: BlueprintGridPoint,
+        end: BlueprintGridPoint,
+        thicknessInches: Double? = null
+    ): Result<BlueprintWall> = writeMutex.withLock {
+        runCatching {
+            val validWallId = requireValidId(wallId, "Wall ID")
+            val existingEntity = blueprintDao.getWallById(validWallId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                    "Wall not found."
+                )
+            val bp = blueprintDao.getBlueprintByRoomId(existingEntity.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Blueprint not found for this Room."
+                )
+            val dimensions = BlueprintRoomDimensions(bp.widthGridUnits, bp.heightGridUnits)
+            val roomWalls = blueprintDao.getWallsForRoomOnce(existingEntity.roomId).map { it.toDomain() }
+            val attachedOpenings = blueprintDao.getOpeningsForWallOnce(validWallId).map { it.toDomain() }
+            val nextThickness = thicknessInches ?: existingEntity.thicknessInches
+
+            requireValidResult(
+                MemoryPalaceBlueprintGeometry.validateWall(
+                    start = start,
+                    end = end,
+                    thicknessInches = nextThickness,
+                    dimensions = dimensions,
+                    existingWalls = roomWalls,
+                    ignoreWallId = validWallId,
+                    existingOpeningsOnWall = attachedOpenings
+                )
+            )
+
+            val now = clock()
+            val updatedRows = blueprintDao.updateWallGeometry(
+                wallId = validWallId,
+                startGridX = start.x,
+                startGridY = start.y,
+                endGridX = end.x,
+                endGridY = end.y,
+                thicknessInches = nextThickness,
+                modifiedAt = now
+            )
+            check(updatedRows > 0) { "Failed to update Wall." }
+            blueprintDao.touchBlueprintModifiedAt(existingEntity.roomId, now)
+
+            existingEntity.copy(
+                startGridX = start.x,
+                startGridY = start.y,
+                endGridX = end.x,
+                endGridY = end.y,
+                thicknessInches = nextThickness,
+                modifiedAt = now
+            ).toDomain()
+        }
+    }
+
+    /**
+     * Deletes a wall segment without affecting connected sibling walls.
+     *
+     * If the wall contains doors or windows, [confirmDeleteOpenings] MUST be true;
+     * otherwise fails with [BlueprintValidationErrorCode.WALL_HAS_OPENINGS_CONFIRM_REQUIRED]
+     * and leaves both the wall and its openings untouched.
+     */
+    suspend fun deleteWall(
+        wallId: String,
+        confirmDeleteOpenings: Boolean = false
+    ): Result<WallDeleteOutcome> = writeMutex.withLock {
+        runCatching {
+            val validWallId = requireValidId(wallId, "Wall ID")
+            val existingWall = blueprintDao.getWallById(validWallId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                    "Wall not found."
+                )
+            val attachedOpenings = blueprintDao.getOpeningsForWallOnce(validWallId)
+            if (attachedOpenings.isNotEmpty() && !confirmDeleteOpenings) {
+                throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.WALL_HAS_OPENINGS_CONFIRM_REQUIRED,
+                    "This wall has ${attachedOpenings.size} opening(s) attached. Explicit confirmation is required to delete both the wall and its openings."
+                )
+            }
+
+            val now = clock()
+            val deletedWalls = blueprintDao.deleteWallAndOpeningsTransaction(
+                wallId = validWallId,
+                roomId = existingWall.roomId,
+                modifiedAt = now
+            )
+            check(deletedWalls > 0) { "Failed to delete Wall." }
+
+            WallDeleteOutcome(
+                deletedWallId = validWallId,
+                deletedOpeningCount = attachedOpenings.size
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // OPENING CRUD (DOORS & WINDOWS)
+    // -------------------------------------------------------------------------
+
+    suspend fun addOpening(
+        wallId: String,
+        type: BlueprintOpeningType,
+        offsetInches: Int,
+        widthInches: Int = type.defaultWidthInches
+    ): Result<BlueprintWallOpening> = writeMutex.withLock {
+        runCatching {
+            val validWallId = requireValidId(wallId, "Wall ID")
+            val wall = blueprintDao.getWallById(validWallId)?.toDomain()
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                    "Target wall not found."
+                )
+            val existingOpenings = blueprintDao.getOpeningsForWallOnce(validWallId).map { it.toDomain() }
+
+            requireValidResult(
+                MemoryPalaceBlueprintGeometry.validateOpening(
+                    wall = wall,
+                    openingType = type,
+                    offsetInches = offsetInches,
+                    widthInches = widthInches,
+                    existingOpeningsOnWall = existingOpenings
+                )
+            )
+
+            val now = clock()
+            val openingId = requireValidId(idGenerator(), "Opening ID")
+            val sortOrder = blueprintDao.getMaxOpeningSortOrder(validWallId) + 1
+            val entity = MemoryPalaceOpeningEntity(
+                id = openingId,
+                wallId = validWallId,
+                openingType = type.storageKey,
+                offsetInches = offsetInches,
+                widthInches = widthInches,
+                sortOrder = sortOrder,
+                createdAt = now,
+                modifiedAt = now
+            )
+            blueprintDao.upsertOpening(entity)
+            blueprintDao.touchBlueprintModifiedAt(wall.roomId, now)
+            entity.toDomain()
+        }
+    }
+
+    suspend fun updateOpening(
+        openingId: String,
+        type: BlueprintOpeningType? = null,
+        offsetInches: Int,
+        widthInches: Int
+    ): Result<BlueprintWallOpening> = writeMutex.withLock {
+        runCatching {
+            val validOpeningId = requireValidId(openingId, "Opening ID")
+            val existingEntity = blueprintDao.getOpeningById(validOpeningId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.OPENING_NOT_FOUND,
+                    "Opening not found."
+                )
+            val wall = blueprintDao.getWallById(existingEntity.wallId)?.toDomain()
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                    "Owning wall not found."
+                )
+            val nextType = type ?: BlueprintOpeningType.fromStorageKey(existingEntity.openingType)
+            val siblingOpenings = blueprintDao.getOpeningsForWallOnce(wall.id).map { it.toDomain() }
+
+            requireValidResult(
+                MemoryPalaceBlueprintGeometry.validateOpening(
+                    wall = wall,
+                    openingType = nextType,
+                    offsetInches = offsetInches,
+                    widthInches = widthInches,
+                    existingOpeningsOnWall = siblingOpenings,
+                    ignoreOpeningId = validOpeningId
+                )
+            )
+
+            val now = clock()
+            val updatedRows = blueprintDao.updateOpeningGeometry(
+                openingId = validOpeningId,
+                openingType = nextType.storageKey,
+                offsetInches = offsetInches,
+                widthInches = widthInches,
+                modifiedAt = now
+            )
+            check(updatedRows > 0) { "Failed to update Opening." }
+            blueprintDao.touchBlueprintModifiedAt(wall.roomId, now)
+
+            existingEntity.copy(
+                openingType = nextType.storageKey,
+                offsetInches = offsetInches,
+                widthInches = widthInches,
+                modifiedAt = now
+            ).toDomain()
+        }
+    }
+
+    suspend fun deleteOpening(openingId: String): Result<Boolean> = writeMutex.withLock {
+        runCatching {
+            val validOpeningId = requireValidId(openingId, "Opening ID")
+            val existingEntity = blueprintDao.getOpeningById(validOpeningId) ?: return@runCatching false
+            val wall = blueprintDao.getWallById(existingEntity.wallId)
+            val deleted = blueprintDao.deleteOpeningById(validOpeningId) > 0
+            if (deleted && wall != null) {
+                blueprintDao.touchBlueprintModifiedAt(wall.roomId, clock())
+            }
+            deleted
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // ATOMIC SNAPSHOT RESTORATION (SAFE UNDO / REDO)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Validates a complete [RoomBlueprint] snapshot and persists it atomically inside a
+     * Room transaction so Undo/Redo transitions never leave partial or invalid geometry.
+     */
+    suspend fun restoreBlueprintSnapshot(snapshot: RoomBlueprint): Result<RoomBlueprint> = writeMutex.withLock {
+        runCatching {
+            val validRoomId = requireValidId(snapshot.roomId, "Room ID")
+            val activeRoom = memoryPalaceDao.getActiveRoomById(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            requireValidResult(
+                MemoryPalaceBlueprintGeometry.validateDimensions(
+                    snapshot.dimensions.widthGridUnits,
+                    snapshot.dimensions.heightGridUnits
+                )
+            )
+
+            val validatedWalls = mutableListOf<BlueprintWall>()
+            for (wall in snapshot.walls) {
+                require(wall.roomId == validRoomId) { "Wall ${wall.id} does not belong to room $validRoomId." }
+                requireValidResult(
+                    MemoryPalaceBlueprintGeometry.validateWall(
+                        start = wall.start,
+                        end = wall.end,
+                        thicknessInches = wall.thicknessInches,
+                        dimensions = snapshot.dimensions,
+                        existingWalls = validatedWalls
+                    )
+                )
+                validatedWalls.add(wall)
+            }
+
+            val wallsById = validatedWalls.associateBy { it.id }
+            val validatedOpeningsByWall = mutableMapOf<String, MutableList<BlueprintWallOpening>>()
+            for (opening in snapshot.openings) {
+                val ownerWall = wallsById[opening.wallId]
+                    ?: throw BlueprintValidationException(
+                        BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                        "Snapshot opening references missing wall ${opening.wallId}."
+                    )
+                val existingForWall = validatedOpeningsByWall.getOrPut(ownerWall.id) { mutableListOf() }
+                requireValidResult(
+                    MemoryPalaceBlueprintGeometry.validateOpening(
+                        wall = ownerWall,
+                        openingType = opening.type,
+                        offsetInches = opening.offsetInches,
+                        widthInches = opening.widthInches,
+                        existingOpeningsOnWall = existingForWall
+                    )
+                )
+                existingForWall.add(opening)
+            }
+
+            val now = clock()
+            val updatedSnapshot = snapshot.copy(
+                roomName = activeRoom.name,
+                modifiedAt = now
+            )
+            blueprintDao.replaceBlueprintStateTransaction(
+                blueprint = updatedSnapshot.toBlueprintEntity(),
+                walls = updatedSnapshot.walls.map { it.toEntity() },
+                openings = updatedSnapshot.openings.map { it.toEntity() }
+            )
+            updatedSnapshot
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // INTERNAL HELPERS
+    // -------------------------------------------------------------------------
+
+    private fun requireValidId(id: String, label: String): String {
+        val trimmed = id.trim()
+        require(trimmed.isNotEmpty()) { "$label must not be blank." }
+        return trimmed
+    }
+
+    private fun requireValidResult(result: BlueprintValidationResult) {
+        if (result is BlueprintValidationResult.Invalid) {
+            throw BlueprintValidationException(result.code, result.message)
+        }
+    }
+}

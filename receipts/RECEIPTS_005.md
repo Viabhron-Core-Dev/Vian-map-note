@@ -197,4 +197,67 @@
 * **Known issues / follow-up**:
   - Export/push changes to GitHub via AI Studio settings, confirm GitHub Actions CI passes on the pushed commit, verify real upgrade preservation on physical Android hardware, and await explicit approval before starting Phase 2.
 
+---
 
+### Entry 2026-12-12 — Memory Palace Phase 2: 2D Room Blueprint Editor (Room v8 → v9)
+* **Timestamp**: 2026-12-12
+* **Summary of request**: Implement approved Memory Palace Phase 2 (wall/opening + blueprint dimensions Room v8 → v9 schema & migration, pure geometry/validation engine, Blueprint repository & ViewModel, full-screen 2D Room Blueprint Compose editor, isolated Option A temporary Room Picker entry point, and full test/lint/build verification) against GitHub baseline `b8bc9c00c9d4184bf43b16abed13f31ed573106a`.
+* **Exact files touched**:
+  - Created:
+    * `app/src/main/java/com/example/data/db/MemoryPalaceBlueprintEntities.kt`
+    * `app/schemas/com.example.data.db.AppDatabase/9.json`
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintModels.kt`
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintGeometry.kt`
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintRepository.kt`
+    * `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintViewModel.kt`
+    * `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt`
+    * `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceBlueprintPickerHost.kt`
+    * `app/src/test/java/com/example/MemoryPalacePhase2GeometryTest.kt`
+    * `app/src/test/java/com/example/MemoryPalacePhase2RepositoryAndMigrationTest.kt`
+    * `app/src/test/java/com/example/MemoryPalacePhase2ViewModelAndUiTest.kt`
+  - Modified:
+    * `app/src/main/java/com/example/data/db/AppDatabaseContract.kt`
+    * `app/src/main/java/com/example/data/db/AppDatabase.kt`
+    * `app/src/main/java/com/example/ui/components/AppModalManager.kt`
+    * `app/src/main/res/values/strings.xml`
+    * `app/src/test/java/com/example/MapActivationSeamTest.kt`
+    * `app/src/test/java/com/example/ExampleUnitTest.kt`
+    * `app/src/test/java/com/example/ExpenseFunctionalTest.kt`
+    * `app/src/test/java/com/example/NotesStage1Test.kt`
+    * `app/src/test/java/com/example/HabitsFunctionalTest.kt`
+    * `app/src/test/java/com/example/MemoryPalacePhase1Test.kt`
+    * `BLUEPRINT.md`
+    * `receipts/RECEIPTS_005.md`
+  - Security hygiene cleanup (contents never read or logged):
+    * Deleted container-regenerated `debug.keystore`, `debug.keystore.base64`, and `.build-outputs/app-debug.apk` pre-edit and post-build; verified empty workspace security scan afterwards.
+* **What was actually done**:
+  - Verified workspace matched GitHub commit `b8bc9c00c9d4184bf43b16abed13f31ed573106a` (144 tracked blobs matched; `.git` absent in container) and ran baseline test suite (217/217 passed) before editing.
+  - Added Room v9 tables `mp_room_blueprints`, `mp_room_walls`, and `mp_wall_openings` (with `ON DELETE RESTRICT` on `mp_wall_openings.wallId -> mp_room_walls(id)` and 5 new indexes), additive `MIGRATION_8_9`, and authentic KSP-exported `9.json` (`87,608` bytes, `26` entities, `identityHash = 3688f6012bbb60f387956fe9c736a77f`). Historical migrations (`MIGRATION_1_2`..`MIGRATION_7_8`) and schemas (`4.json`..`8.json`) were left untouched.
+  - Implemented pure room-local inch geometry/validation (`1 ft = 12 in`, 1:1 square grid, finite numbers, snapping, opening bounds/overlap/ceiling validation, wall resize/move opening safety), transactional repository with persisted Undo/Redo snapshot replacement, dedicated `RoomBlueprintViewModel` with explicit wall-with-openings deletion confirmation gate, full-screen Compose 2D `RoomBlueprintEditorScreen`, and isolated Option A `MemoryPalaceBlueprintPickerHost` wired minimally inside `AppModalManager.kt`.
+  - Excluded all out-of-scope features (furniture/fixtures, 3D rendering, floor/building/area layout, Notes/Tasks linking, Spatial Information, Placards, Log Keeper modifications).
+* **How it was verified**:
+  - Local Gradle build & fresh full unit/UI test suite (offline Robolectric `16-robolectric-13921718-i7`):
+    * `JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --rerun-tasks --console=plain` -> `BUILD SUCCESSFUL`:
+      - `CalendarTabTest`: 11/11 passed
+      - `ExampleUnitTest`: 69/69 passed
+      - `ExpenseFunctionalTest`: 9/9 passed
+      - `ExpenseTabUiTest`: 9/9 passed
+      - `HabitsFunctionalTest`: 13/13 passed
+      - `HabitsTabFoundationTest`: 14/14 passed
+      - `MapActivationSeamTest`: 34/34 passed
+      - `MemoryPalacePhase1Test`: 7/7 passed
+      - `MemoryPalacePhase2GeometryTest`: 6/6 passed (`geo_01`–`geo_06`)
+      - `MemoryPalacePhase2RepositoryAndMigrationTest`: 6/6 passed (`repo_01`–`repo_06`)
+      - `MemoryPalacePhase2ViewModelAndUiTest`: 7/7 passed (`vm_01`–`vm_03`, `ui_01`–`ui_04`)
+      - `NotesStage1Test`: 39/39 passed
+      - `PoiCategoryHighlightTest`: 8/8 passed
+      - `SystemInsetsUiTest`: 4/4 passed
+      - **Total: 236/236 passed, 0 failed, 0 errors, 0 skipped.**
+    * `./gradlew :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+      - `:app:lintDebug`: **0 errors**, 71 pre-existing warnings across untouched files (**0 issues** in Phase 2 Kotlin or string additions).
+      - `:app:assembleDebug`: built `app/build/outputs/apk/debug/app-debug.apk` (`77,224,320` bytes).
+  - **Not tested in this container**: Physical Android device / emulator installation, real-finger pan/pinch-to-zoom feel, live screen visual inspection, and live upgrade over an existing on-device v8 database.
+* **Deviations from request**:
+  - None. Scope, schema (`ON DELETE RESTRICT`), coordinate convention, UI tools, Option A temporary picker, and exclusions strictly followed approved Phase 2 decisions.
+* **Known issues / follow-up**:
+  - Export/push changes to GitHub via AI Studio settings, confirm GitHub Actions CI passes on the pushed commit, and execute on-device manual QA on the CI-built APK before approving Phase 3.

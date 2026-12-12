@@ -299,4 +299,25 @@
     <string name="calendar_list_empty_title">No calendar items</string>
     <string name="calendar_list_empty_subtitle">List view is currently empty. Calendar events and reminders are not enabled yet.</string>
     <string name="notes_checklist_reorder_item_cd">Reorder item</string>
+
+    <!-- Memory Palace Phase 2: 2D Room Blueprint Editor -->
+    <string name="blueprint_picker_back_cd">Back to Memory Palace</string>
+    <string name="blueprint_picker_title">Room Blueprints</string>
+    <string name="blueprint_picker_subtitle">1 square = 1 ft (12 in) · Local-only storage</string>
+    <string name="blueprint_picker_empty_title">No rooms yet</string>
+    <string name="blueprint_picker_empty_subtitle">Create a Room to design its 2D blueprint with walls, doors, and windows.</string>
+    <string name="blueprint_picker_create_action">Create Room Blueprint</string>
+    <string name="blueprint_create_dialog_title">New Room Blueprint</string>
+    <string name="blueprint_editor_back_cd">Back to Room Blueprints</string>
+    <string name="blueprint_editor_title_fallback">Room Blueprint</string>
+    <string name="blueprint_action_undo_cd">Undo last blueprint change</string>
+    <string name="blueprint_action_redo_cd">Redo blueprint change</string>
+    <string name="blueprint_action_reset_view_cd">Reset canvas zoom and pan</string>
+    <string name="blueprint_action_dimensions_cd">Edit room dimensions</string>
+    <string name="blueprint_loading_label">Loading room blueprint…</string>
+    <string name="blueprint_load_error_title">Could Not Load Blueprint</string>
+    <string name="blueprint_action_retry">Retry</string>
+    <string name="blueprint_dismiss_error_cd">Dismiss error</string>
+    <string name="blueprint_zoom_in_cd">Zoom in</string>
+    <string name="blueprint_zoom_out_cd">Zoom out</string>
 </resources>

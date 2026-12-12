@@ -1,0 +1,1732 @@
+package com.example.ui.memorypalace
+
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoorFront
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.HorizontalRule
+import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Window
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import com.example.R
+import com.example.data.memorypalace.BlueprintCoordinateConvention
+import com.example.data.memorypalace.BlueprintGridPoint
+import com.example.data.memorypalace.BlueprintOpeningType
+import com.example.data.memorypalace.BlueprintValidationResult
+import com.example.data.memorypalace.BlueprintViewportTransform
+import com.example.data.memorypalace.BlueprintWall
+import com.example.data.memorypalace.BlueprintWallOpening
+import com.example.data.memorypalace.MemoryPalaceBlueprintGeometry
+import com.example.data.memorypalace.RoomBlueprint
+import com.example.ui.theme.IndicatorAlert
+import com.example.ui.theme.SkyBlueBorder
+import com.example.ui.theme.SkyBlueDim
+import com.example.ui.theme.SkyBlueLight
+import com.example.ui.theme.SkyBluePrimary
+import com.example.ui.theme.SurfaceBorderLight
+import com.example.ui.theme.SurfaceOffWhite
+import com.example.ui.theme.SurfaceWhite
+import com.example.ui.theme.TextDarkMuted
+import com.example.ui.theme.TextDarkPrimary
+import com.example.ui.theme.TextDarkSecondary
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+private val BlueprintDoorColor = Color(0xFFB45309)      // Warm architectural amber/bronze for Doors
+private val BlueprintDoorTint = Color(0x33F59E0B)
+private val BlueprintWindowColor = Color(0xFF0284C7)    // Crisp sky blue glass panes for Windows
+private val BlueprintWindowTint = Color(0x260284C7)
+private val BlueprintGridMinorColor = Color(0xFFE2E8F0)
+private val BlueprintGridMajorColor = Color(0xFFCBD5E1)
+private val BlueprintGridDotColor = Color(0xFF94A3B8)
+
+/**
+ * Full-screen 2D Room Blueprint Editor for Memory Palace Phase 2.
+ *
+ * Uses a room-local 1 ft = 12 in square grid (strict 1:1 aspect ratio), integer grid-intersection
+ * snapping, pan/zoom gestures, distinct door/window rendering interrupting walls, explicit
+ * wall-with-openings deletion confirmation, and direct persisted Undo/Redo.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RoomBlueprintEditorScreen(
+    viewModel: RoomBlueprintViewModel,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val uiState by viewModel.uiState.collectAsState()
+
+    BackHandler(onBack = onNavigateBack)
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("blueprint_editor_root"),
+        containerColor = SurfaceOffWhite,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = SurfaceWhite,
+                    titleContentColor = TextDarkPrimary,
+                    navigationIconContentColor = TextDarkPrimary,
+                    actionIconContentColor = TextDarkPrimary
+                ),
+                navigationIcon = {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier.testTag("blueprint_editor_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.blueprint_editor_back_cd)
+                        )
+                    }
+                },
+                title = {
+                    Column {
+                        Text(
+                            text = uiState.blueprint?.roomName?.ifBlank { "Untitled Room" }
+                                ?: stringResource(R.string.blueprint_editor_title_fallback),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextDarkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("blueprint_editor_room_title")
+                        )
+                        val dims = uiState.blueprint?.dimensions
+                        if (dims != null) {
+                            Text(
+                                text = "${dims.widthGridUnits} × ${dims.heightGridUnits} ft · 1 ft (12 in) grid",
+                                fontSize = 11.sp,
+                                color = TextDarkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("blueprint_editor_dimensions_subtitle")
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.undo() },
+                        enabled = uiState.canUndo && !uiState.isSaving,
+                        modifier = Modifier.testTag("blueprint_action_undo")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Undo,
+                            contentDescription = stringResource(R.string.blueprint_action_undo_cd)
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.redo() },
+                        enabled = uiState.canRedo && !uiState.isSaving,
+                        modifier = Modifier.testTag("blueprint_action_redo")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Redo,
+                            contentDescription = stringResource(R.string.blueprint_action_redo_cd)
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.resetViewport() },
+                        enabled = uiState.blueprint != null,
+                        modifier = Modifier.testTag("blueprint_action_reset_view")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CenterFocusStrong,
+                            contentDescription = stringResource(R.string.blueprint_action_reset_view_cd)
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.openDimensionsDialog() },
+                        enabled = uiState.blueprint != null && !uiState.isSaving,
+                        modifier = Modifier.testTag("blueprint_action_dimensions")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AspectRatio,
+                            contentDescription = stringResource(R.string.blueprint_action_dimensions_cd)
+                        )
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            val bp = uiState.blueprint
+            if (bp != null) {
+                BlueprintBottomInspectorBar(
+                    blueprint = bp,
+                    selectedWall = uiState.selectedWall,
+                    selectedOpening = uiState.selectedOpening,
+                    isSaving = uiState.isSaving,
+                    onEditWall = { viewModel.openEditWallDialog(it.id) },
+                    onAddDoorToWall = { viewModel.openAddOpeningDialog(it.id, BlueprintOpeningType.DOOR) },
+                    onAddWindowToWall = { viewModel.openAddOpeningDialog(it.id, BlueprintOpeningType.WINDOW) },
+                    onDeleteWall = { viewModel.requestDeleteWall(it.id) },
+                    onEditOpening = { viewModel.openEditOpeningDialog(it.id) },
+                    onDeleteOpening = { viewModel.deleteOpening(it.id) }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when {
+                uiState.isLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("blueprint_loading_state"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = SkyBluePrimary)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = stringResource(R.string.blueprint_loading_label),
+                                fontSize = 14.sp,
+                                color = TextDarkSecondary
+                            )
+                        }
+                    }
+                }
+
+                uiState.loadError != null && uiState.blueprint == null -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp)
+                            .testTag("blueprint_load_error_state"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = stringResource(R.string.blueprint_load_error_title),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextDarkPrimary
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = uiState.loadError ?: "",
+                                fontSize = 13.sp,
+                                color = TextDarkSecondary
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = { viewModel.retryLoad() },
+                                colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary)
+                            ) {
+                                Text(stringResource(R.string.blueprint_action_retry))
+                            }
+                        }
+                    }
+                }
+
+                uiState.blueprint != null -> {
+                    val blueprint = uiState.blueprint!!
+                    BlueprintToolbarStrip(
+                        activeTool = uiState.activeTool,
+                        pendingWallStart = uiState.pendingWallStart,
+                        previewWallEnd = uiState.previewWallEnd,
+                        previewValidation = uiState.previewWallValidation,
+                        isSaving = uiState.isSaving,
+                        errorMessage = uiState.errorMessage,
+                        statusMessage = uiState.statusMessage,
+                        onSelectTool = { viewModel.selectTool(it) },
+                        onCancelPendingWall = { viewModel.cancelPendingWall() },
+                        onDismissError = { viewModel.dismissError() }
+                    )
+
+                    BlueprintInteractiveCanvas(
+                        blueprint = blueprint,
+                        uiState = uiState,
+                        onCanvasTap = { wx, wy, snapped, threshold ->
+                            viewModel.onCanvasTap(wx, wy, snapped, threshold)
+                        },
+                        onWallDragStart = { viewModel.onWallDragStart(it) },
+                        onWallDragMove = { viewModel.onWallDragMove(it) },
+                        onWallDragEnd = { viewModel.onWallDragEnd(it) },
+                        onViewportChange = { zoom, panX, panY ->
+                            viewModel.updateViewport(zoom, panX, panY)
+                        },
+                        onZoomIn = { viewModel.zoomBy(1.25f) },
+                        onZoomOut = { viewModel.zoomBy(0.8f) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // DIALOGS
+    // -------------------------------------------------------------------------
+
+    val blueprintForDialogs = uiState.blueprint
+    if (uiState.showDimensionsDialog && blueprintForDialogs != null) {
+        RoomDimensionsDialog(
+            currentWidth = blueprintForDialogs.dimensions.widthGridUnits,
+            currentHeight = blueprintForDialogs.dimensions.heightGridUnits,
+            errorMessage = uiState.dimensionsDialogError,
+            onDismiss = { viewModel.dismissDimensionsDialog() },
+            onConfirm = { width, height -> viewModel.updateDimensions(width, height) }
+        )
+    }
+
+    val wallEditState = uiState.wallEditDialog
+    if (wallEditState != null && blueprintForDialogs != null) {
+        WallEditDialog(
+            state = wallEditState,
+            dimensions = blueprintForDialogs.dimensions,
+            onDismiss = { viewModel.dismissWallEditDialog() },
+            onConfirm = { start, end ->
+                viewModel.updateWall(wallEditState.wallId, start, end)
+            }
+        )
+    }
+
+    val openingDialogState = uiState.openingDialog
+    if (openingDialogState != null) {
+        OpeningEditDialog(
+            state = openingDialogState,
+            onDismiss = { viewModel.dismissOpeningDialog() },
+            onConfirm = { type, offsetInches, widthInches ->
+                if (openingDialogState.openingId != null) {
+                    viewModel.updateOpening(
+                        openingId = openingDialogState.openingId,
+                        type = type,
+                        offsetInches = offsetInches,
+                        widthInches = widthInches
+                    )
+                } else {
+                    viewModel.createOpening(
+                        wallId = openingDialogState.wallId,
+                        type = type,
+                        offsetInches = offsetInches,
+                        widthInches = widthInches
+                    )
+                }
+            }
+        )
+    }
+
+    val deleteConfirmState = uiState.pendingWallDeleteConfirmation
+    if (deleteConfirmState != null) {
+        WallDeleteConfirmDialog(
+            state = deleteConfirmState,
+            onDismiss = { viewModel.dismissWallDeleteConfirmation() },
+            onConfirm = { viewModel.confirmDeleteWallWithOpenings() }
+        )
+    }
+}
+
+@Composable
+private fun BlueprintToolbarStrip(
+    activeTool: BlueprintEditorTool,
+    pendingWallStart: BlueprintGridPoint?,
+    previewWallEnd: BlueprintGridPoint?,
+    previewValidation: BlueprintValidationResult?,
+    isSaving: Boolean,
+    errorMessage: String?,
+    statusMessage: String?,
+    onSelectTool: (BlueprintEditorTool) -> Unit,
+    onCancelPendingWall: () -> Unit,
+    onDismissError: () -> Unit
+) {
+    Surface(
+        color = SurfaceWhite,
+        shadowElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("blueprint_toolbar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ToolModeChip(
+                    label = BlueprintEditorTool.SELECT.label,
+                    icon = Icons.Filled.NearMe,
+                    selected = activeTool == BlueprintEditorTool.SELECT,
+                    tag = "blueprint_tool_select",
+                    onClick = { onSelectTool(BlueprintEditorTool.SELECT) }
+                )
+                ToolModeChip(
+                    label = BlueprintEditorTool.WALL.label,
+                    icon = Icons.Filled.HorizontalRule,
+                    selected = activeTool == BlueprintEditorTool.WALL,
+                    tag = "blueprint_tool_wall",
+                    onClick = { onSelectTool(BlueprintEditorTool.WALL) }
+                )
+                ToolModeChip(
+                    label = BlueprintEditorTool.DOOR.label,
+                    icon = Icons.Filled.DoorFront,
+                    selected = activeTool == BlueprintEditorTool.DOOR,
+                    tag = "blueprint_tool_door",
+                    onClick = { onSelectTool(BlueprintEditorTool.DOOR) }
+                )
+                ToolModeChip(
+                    label = BlueprintEditorTool.WINDOW.label,
+                    icon = Icons.Filled.Window,
+                    selected = activeTool == BlueprintEditorTool.WINDOW,
+                    tag = "blueprint_tool_window",
+                    onClick = { onSelectTool(BlueprintEditorTool.WINDOW) }
+                )
+                if (pendingWallStart != null) {
+                    TextButton(
+                        onClick = onCancelPendingWall,
+                        modifier = Modifier.testTag("blueprint_cancel_pending_wall")
+                    ) {
+                        Text("Cancel Wall", fontSize = 12.sp, color = TextDarkSecondary)
+                    }
+                }
+            }
+
+            // Guidance / Live preview length strip
+            val hintText = when {
+                pendingWallStart != null && previewWallEnd != null && pendingWallStart != previewWallEnd -> {
+                    val len = MemoryPalaceBlueprintGeometry.wallLengthFeet(pendingWallStart, previewWallEnd)
+                    val lenLabel = MemoryPalaceBlueprintGeometry.formatLengthFeet(len)
+                    val invalidSuffix = (previewValidation as? BlueprintValidationResult.Invalid)?.let {
+                        " · Invalid: ${it.message}"
+                    } ?: ""
+                    "Preview (${pendingWallStart.x},${pendingWallStart.y}) → (${previewWallEnd.x},${previewWallEnd.y}) · $lenLabel$invalidSuffix"
+                }
+                pendingWallStart != null -> {
+                    "Wall start (${pendingWallStart.x}, ${pendingWallStart.y}) — tap or drag to another grid intersection"
+                }
+                else -> when (activeTool) {
+                    BlueprintEditorTool.SELECT -> "Tap a wall or opening to inspect/edit; drag canvas to pan; pinch to zoom."
+                    BlueprintEditorTool.WALL -> "Tap two grid intersections or drag between intersections to draw a wall."
+                    BlueprintEditorTool.DOOR -> "Tap an existing wall to place a 36 in Door."
+                    BlueprintEditorTool.WINDOW -> "Tap an existing wall to place a 36 in Window."
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceOffWhite)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .testTag("blueprint_hint_bar"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = hintText,
+                    fontSize = 11.sp,
+                    color = if (previewValidation is BlueprintValidationResult.Invalid) IndicatorAlert else TextDarkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (isSaving) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Saving…",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SkyBluePrimary,
+                        modifier = Modifier.testTag("blueprint_saving_indicator")
+                    )
+                } else if (statusMessage != null && errorMessage == null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = statusMessage,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SkyBlueDim,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("blueprint_status_banner")
+                    )
+                }
+            }
+
+            if (errorMessage != null) {
+                Surface(
+                    color = Color(0xFFFFF1F2),
+                    border = BorderStroke(1.dp, Color(0xFFFDA4AF)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("blueprint_error_banner"),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            fontSize = 12.sp,
+                            color = Color(0xFF9F1239),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismissError,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.blueprint_dismiss_error_cd),
+                                tint = Color(0xFF9F1239),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = SurfaceBorderLight)
+        }
+    }
+}
+
+@Composable
+private fun ToolModeChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        modifier = Modifier
+            .heightIn(min = 40.dp)
+            .testTag(tag)
+            .semantics { this.selected = selected },
+        label = {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = SkyBlueLight,
+            selectedLabelColor = SkyBlueDim,
+            selectedLeadingIconColor = SkyBluePrimary,
+            containerColor = SurfaceOffWhite,
+            labelColor = TextDarkPrimary,
+            iconColor = TextDarkSecondary
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = SurfaceBorderLight,
+            selectedBorderColor = SkyBluePrimary
+        )
+    )
+}
+
+@Composable
+private fun BlueprintInteractiveCanvas(
+    blueprint: RoomBlueprint,
+    uiState: RoomBlueprintUiState,
+    onCanvasTap: (worldX: Double, worldY: Double, snapped: BlueprintGridPoint, hitThresholdGridUnits: Double) -> Unit,
+    onWallDragStart: (BlueprintGridPoint) -> Unit,
+    onWallDragMove: (BlueprintGridPoint) -> Unit,
+    onWallDragEnd: (BlueprintGridPoint) -> Unit,
+    onViewportChange: (zoom: Float, panX: Float, panY: Float) -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val canvasPaddingPx = with(density) { 36.dp.toPx() }
+    val touchSlopPx = with(density) { 10.dp.toPx() }
+    val hitTargetPx = with(density) { 26.dp.toPx() }
+    val labelTextSizePx = with(density) { 11.sp.toPx() }
+    val wallLengthTextSizePx = with(density) { 12.sp.toPx() }
+
+    val labelPaint = remember(labelTextSizePx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = TextDarkSecondary.toArgb()
+            textSize = labelTextSizePx
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val wallLengthPaint = remember(wallLengthTextSizePx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SkyBlueDim.toArgb()
+            textSize = wallLengthTextSizePx
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .background(SurfaceOffWhite)
+    ) {
+        val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+        val dims = blueprint.dimensions
+        val availableWidth = (canvasWidthPx - canvasPaddingPx * 2f).coerceAtLeast(48f)
+        val availableHeight = (canvasHeightPx - canvasPaddingPx * 2f).coerceAtLeast(48f)
+
+        // Single scalar guarantees strict 1:1 square grid cells
+        val basePixelsPerGridUnit = min(
+            availableWidth / dims.widthGridUnits.toFloat(),
+            availableHeight / dims.heightGridUnits.toFloat()
+        ).coerceAtLeast(4f)
+
+        val pixelsPerGridUnit = basePixelsPerGridUnit * uiState.viewportZoom
+        val roomPixelWidth = dims.widthGridUnits * pixelsPerGridUnit
+        val roomPixelHeight = dims.heightGridUnits * pixelsPerGridUnit
+        val originX = (canvasWidthPx - roomPixelWidth) / 2f + uiState.viewportPanX
+        val originY = (canvasHeightPx - roomPixelHeight) / 2f + uiState.viewportPanY
+
+        val transform = BlueprintViewportTransform(
+            originScreenX = originX,
+            originScreenY = originY,
+            pixelsPerGridUnit = pixelsPerGridUnit
+        )
+
+        val latestTransform by rememberUpdatedState(transform)
+        val latestUiState by rememberUpdatedState(uiState)
+        val latestDims by rememberUpdatedState(dims)
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("blueprint_canvas")
+                .pointerInput(blueprint.roomId) {
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = firstDown.position
+                        var lastPos = downPos
+                        var moved = false
+                        var multiTouchUsed = false
+                        var dragWallStarted = false
+                        val startSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
+                            screenX = downPos.x,
+                            screenY = downPos.y,
+                            transform = latestTransform,
+                            dimensions = latestDims
+                        )
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressedChanges = event.changes.filter { it.pressed }
+                            if (pressedChanges.isEmpty()) {
+                                break
+                            }
+
+                            if (pressedChanges.size >= 2) {
+                                multiTouchUsed = true
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                if (zoomChange != 1f || panChange != Offset.Zero) {
+                                    val stateNow = latestUiState
+                                    val nextZoom = (stateNow.viewportZoom * zoomChange).coerceIn(
+                                        RoomBlueprintViewModel.MIN_VIEWPORT_ZOOM,
+                                        RoomBlueprintViewModel.MAX_VIEWPORT_ZOOM
+                                    )
+                                    val appliedFactor = if (stateNow.viewportZoom > 0f) {
+                                        nextZoom / stateNow.viewportZoom
+                                    } else {
+                                        1f
+                                    }
+                                    val centerOffsetX = centroid.x - canvasWidthPx / 2f
+                                    val centerOffsetY = centroid.y - canvasHeightPx / 2f
+                                    val nextPanX = (stateNow.viewportPanX - centerOffsetX) * appliedFactor +
+                                        centerOffsetX + panChange.x
+                                    val nextPanY = (stateNow.viewportPanY - centerOffsetY) * appliedFactor +
+                                        centerOffsetY + panChange.y
+                                    onViewportChange(nextZoom, nextPanX, nextPanY)
+                                }
+                                pressedChanges.forEach { it.consume() }
+                            } else if (!multiTouchUsed) {
+                                val change = pressedChanges.first()
+                                val delta = change.position - lastPos
+                                lastPos = change.position
+                                val totalDist = hypot(
+                                    (change.position.x - downPos.x).toDouble(),
+                                    (change.position.y - downPos.y).toDouble()
+                                )
+                                if (!moved && totalDist > touchSlopPx) {
+                                    moved = true
+                                    if (latestUiState.activeTool == BlueprintEditorTool.WALL) {
+                                        dragWallStarted = true
+                                        onWallDragStart(startSnap)
+                                    }
+                                }
+                                if (moved) {
+                                    when (latestUiState.activeTool) {
+                                        BlueprintEditorTool.SELECT -> {
+                                            val stateNow = latestUiState
+                                            onViewportChange(
+                                                stateNow.viewportZoom,
+                                                stateNow.viewportPanX + delta.x,
+                                                stateNow.viewportPanY + delta.y
+                                            )
+                                            change.consume()
+                                        }
+                                        BlueprintEditorTool.WALL -> {
+                                            val currentSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
+                                                screenX = change.position.x,
+                                                screenY = change.position.y,
+                                                transform = latestTransform,
+                                                dimensions = latestDims
+                                            )
+                                            onWallDragMove(currentSnap)
+                                            change.consume()
+                                        }
+                                        BlueprintEditorTool.DOOR,
+                                        BlueprintEditorTool.WINDOW -> Unit
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!multiTouchUsed) {
+                            val currentTransform = latestTransform
+                            if (dragWallStarted && latestUiState.activeTool == BlueprintEditorTool.WALL) {
+                                val endSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
+                                    screenX = lastPos.x,
+                                    screenY = lastPos.y,
+                                    transform = currentTransform,
+                                    dimensions = latestDims
+                                )
+                                onWallDragEnd(endSnap)
+                            } else if (!moved) {
+                                val (wx, wy) = MemoryPalaceBlueprintGeometry.screenToWorld(
+                                    screenX = downPos.x,
+                                    screenY = downPos.y,
+                                    transform = currentTransform
+                                )
+                                val snapped = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
+                                    screenX = downPos.x,
+                                    screenY = downPos.y,
+                                    transform = currentTransform,
+                                    dimensions = latestDims
+                                )
+                                val thresholdGrid = max(0.45, (hitTargetPx / currentTransform.pixelsPerGridUnit).toDouble())
+                                onCanvasTap(wx, wy, snapped, thresholdGrid)
+                            }
+                        }
+                    }
+                }
+        ) {
+            drawBlueprintScene(
+                blueprint = blueprint,
+                uiState = uiState,
+                transform = transform,
+                labelPaint = labelPaint,
+                wallLengthPaint = wallLengthPaint
+            )
+        }
+
+        // Compact floating zoom controls for accessible / one-handed zoom
+        Surface(
+            color = SurfaceWhite.copy(alpha = 0.95f),
+            shape = RoundedCornerShape(12.dp),
+            shadowElevation = 3.dp,
+            border = BorderStroke(1.dp, SurfaceBorderLight),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(12.dp)
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(
+                    onClick = onZoomIn,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("blueprint_zoom_in")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = stringResource(R.string.blueprint_zoom_in_cd),
+                        tint = TextDarkPrimary
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.width(28.dp), color = SurfaceBorderLight)
+                IconButton(
+                    onClick = onZoomOut,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("blueprint_zoom_out")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Remove,
+                        contentDescription = stringResource(R.string.blueprint_zoom_out_cd),
+                        tint = TextDarkPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawBlueprintScene(
+    blueprint: RoomBlueprint,
+    uiState: RoomBlueprintUiState,
+    transform: BlueprintViewportTransform,
+    labelPaint: Paint,
+    wallLengthPaint: Paint
+) {
+    val dims = blueprint.dimensions
+    val ppu = transform.pixelsPerGridUnit
+    val topLeft = Offset(transform.originScreenX, transform.originScreenY)
+    val roomSize = Size(dims.widthGridUnits * ppu, dims.heightGridUnits * ppu)
+
+    // 1. Room paper background
+    drawRect(
+        color = SurfaceWhite,
+        topLeft = topLeft,
+        size = roomSize
+    )
+
+    // 2. Adaptive square grid lines (1 grid unit = 1 ft = 12 in)
+    val gridStep = when {
+        ppu >= 12f -> 1
+        ppu >= 6f -> 2
+        else -> 5
+    }
+
+    for (x in 0..dims.widthGridUnits step gridStep) {
+        val sx = transform.originScreenX + x * ppu
+        val isMajor = x % 5 == 0
+        drawLine(
+            color = if (isMajor) BlueprintGridMajorColor else BlueprintGridMinorColor,
+            start = Offset(sx, topLeft.y),
+            end = Offset(sx, topLeft.y + roomSize.height),
+            strokeWidth = if (isMajor) 1.5f else 1f
+        )
+    }
+    for (y in 0..dims.heightGridUnits step gridStep) {
+        val sy = transform.originScreenY + y * ppu
+        val isMajor = y % 5 == 0
+        drawLine(
+            color = if (isMajor) BlueprintGridMajorColor else BlueprintGridMinorColor,
+            start = Offset(topLeft.x, sy),
+            end = Offset(topLeft.x + roomSize.width, sy),
+            strokeWidth = if (isMajor) 1.5f else 1f
+        )
+    }
+
+    // Subtle intersection dots when zoomed in for clear snapping targets
+    if (ppu >= 18f) {
+        val dotRadius = (ppu * 0.06f).coerceIn(1.5f, 3f)
+        for (x in 0..dims.widthGridUnits) {
+            val sx = transform.originScreenX + x * ppu
+            for (y in 0..dims.heightGridUnits) {
+                val sy = transform.originScreenY + y * ppu
+                drawCircle(
+                    color = BlueprintGridDotColor.copy(alpha = 0.45f),
+                    radius = dotRadius,
+                    center = Offset(sx, sy)
+                )
+            }
+        }
+    }
+
+    // Room outer boundary border
+    drawRect(
+        color = SkyBlueBorder,
+        topLeft = topLeft,
+        size = roomSize,
+        style = Stroke(width = 2.5f)
+    )
+
+    // Origin (0,0) marker + room edge dimension labels
+    drawCircle(
+        color = SkyBluePrimary,
+        radius = 4.5f,
+        center = topLeft
+    )
+    drawContext.canvas.nativeCanvas.apply {
+        drawText(
+            "${dims.widthGridUnits} ft",
+            topLeft.x + roomSize.width / 2f,
+            topLeft.y - 10f,
+            labelPaint
+        )
+        drawText(
+            "${dims.heightGridUnits} ft",
+            topLeft.x - 18f,
+            topLeft.y + roomSize.height / 2f,
+            labelPaint
+        )
+    }
+
+    // 3. Draw Walls (visibly interrupted by Doors & Windows)
+    val baseWallStrokePx = (ppu * 0.22f).coerceIn(4f, 12f)
+    for (wall in blueprint.walls) {
+        val isWallSelected = wall.id == uiState.selectedWallId
+        val openings = blueprint.openingsForWall(wall.id)
+        drawWallWithOpenings(
+            wall = wall,
+            openings = openings,
+            isWallSelected = isWallSelected,
+            selectedOpeningId = uiState.selectedOpeningId,
+            transform = transform,
+            wallStrokePx = baseWallStrokePx,
+            wallLengthPaint = wallLengthPaint
+        )
+    }
+
+    // 4. Draw pending wall start & live preview segment
+    val pendingStart = uiState.pendingWallStart
+    if (pendingStart != null) {
+        val (sx1, sy1) = MemoryPalaceBlueprintGeometry.worldToScreen(
+            pendingStart.x.toDouble(),
+            pendingStart.y.toDouble(),
+            transform
+        )
+        val previewEnd = uiState.previewWallEnd
+        val isInvalidPreview = uiState.previewWallValidation is BlueprintValidationResult.Invalid
+        val previewColor = if (isInvalidPreview) IndicatorAlert else SkyBluePrimary
+
+        if (previewEnd != null && previewEnd != pendingStart) {
+            val (sx2, sy2) = MemoryPalaceBlueprintGeometry.worldToScreen(
+                previewEnd.x.toDouble(),
+                previewEnd.y.toDouble(),
+                transform
+            )
+            drawLine(
+                color = previewColor,
+                start = Offset(sx1, sy1),
+                end = Offset(sx2, sy2),
+                strokeWidth = baseWallStrokePx * 0.85f,
+                cap = StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+            )
+            drawCircle(
+                color = previewColor,
+                radius = 7f,
+                center = Offset(sx2, sy2)
+            )
+            val lengthLabel = MemoryPalaceBlueprintGeometry.formatLengthFeet(
+                MemoryPalaceBlueprintGeometry.wallLengthFeet(pendingStart, previewEnd)
+            )
+            drawContext.canvas.nativeCanvas.drawText(
+                lengthLabel,
+                (sx1 + sx2) / 2f,
+                (sy1 + sy2) / 2f - 12f,
+                wallLengthPaint.apply { color = previewColor.toArgb() }
+            )
+        }
+
+        drawCircle(
+            color = previewColor.copy(alpha = 0.22f),
+            radius = 12f,
+            center = Offset(sx1, sy1)
+        )
+        drawCircle(
+            color = previewColor,
+            radius = 6f,
+            center = Offset(sx1, sy1)
+        )
+    }
+}
+
+private fun DrawScope.drawWallWithOpenings(
+    wall: BlueprintWall,
+    openings: List<BlueprintWallOpening>,
+    isWallSelected: Boolean,
+    selectedOpeningId: String?,
+    transform: BlueprintViewportTransform,
+    wallStrokePx: Float,
+    wallLengthPaint: Paint
+) {
+    val (sx1, sy1) = MemoryPalaceBlueprintGeometry.worldToScreen(wall.start.x.toDouble(), wall.start.y.toDouble(), transform)
+    val (sx2, sy2) = MemoryPalaceBlueprintGeometry.worldToScreen(wall.end.x.toDouble(), wall.end.y.toDouble(), transform)
+    val startOffset = Offset(sx1, sy1)
+    val endOffset = Offset(sx2, sy2)
+    val totalInches = wall.lengthInches
+    if (totalInches <= 1e-6) return
+
+    val dx = sx2 - sx1
+    val dy = sy2 - sy1
+    val screenLength = hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+    val ux = dx / screenLength
+    val uy = dy / screenLength
+    val nx = -uy
+    val ny = ux
+
+    val wallColor = if (isWallSelected) SkyBluePrimary else TextDarkPrimary
+
+    // Subtle selection halo behind wall
+    if (isWallSelected) {
+        drawLine(
+            color = SkyBluePrimary.copy(alpha = 0.22f),
+            start = startOffset,
+            end = endOffset,
+            strokeWidth = wallStrokePx + 10f,
+            cap = StrokeCap.Round
+        )
+    }
+
+    // Build solid wall intervals split around openings so openings visibly interrupt the wall line
+    val sortedOpenings = openings.sortedBy { it.offsetInches }
+    var cursorInches = 0.0
+    for (opening in sortedOpenings) {
+        val openStart = opening.offsetInches.toDouble().coerceIn(0.0, totalInches)
+        val openEnd = opening.endOffsetInches.toDouble().coerceIn(openStart, totalInches)
+        if (openStart > cursorInches + 1e-4) {
+            val t0 = (cursorInches / totalInches).toFloat()
+            val t1 = (openStart / totalInches).toFloat()
+            drawLine(
+                color = wallColor,
+                start = Offset(sx1 + dx * t0, sy1 + dy * t0),
+                end = Offset(sx1 + dx * t1, sy1 + dy * t1),
+                strokeWidth = wallStrokePx,
+                cap = StrokeCap.Butt
+            )
+        }
+        cursorInches = openEnd
+    }
+    if (totalInches > cursorInches + 1e-4) {
+        val t0 = (cursorInches / totalInches).toFloat()
+        drawLine(
+            color = wallColor,
+            start = Offset(sx1 + dx * t0, sy1 + dy * t0),
+            end = endOffset,
+            strokeWidth = wallStrokePx,
+            cap = StrokeCap.Butt
+        )
+    }
+
+    // Endpoint joint caps so corners and connected walls meet cleanly
+    val jointRadius = wallStrokePx * 0.52f
+    drawCircle(color = wallColor, radius = jointRadius, center = startOffset)
+    drawCircle(color = wallColor, radius = jointRadius, center = endOffset)
+
+    // Draw each opening with clear Door vs Window architectural iconography
+    for (opening in sortedOpenings) {
+        val isOpeningSelected = opening.id == selectedOpeningId
+        val tStart = (opening.offsetInches / totalInches).toFloat().coerceIn(0f, 1f)
+        val tEnd = (opening.endOffsetInches / totalInches).toFloat().coerceIn(tStart, 1f)
+        val p1 = Offset(sx1 + dx * tStart, sy1 + dy * tStart)
+        val p2 = Offset(sx1 + dx * tEnd, sy1 + dy * tEnd)
+        val gapSpanPx = hypot((p2.x - p1.x).toDouble(), (p2.y - p1.y).toDouble()).toFloat()
+
+        // Clear white gap mask interrupting any wall halo
+        drawLine(
+            color = SurfaceWhite,
+            start = p1,
+            end = p2,
+            strokeWidth = wallStrokePx + 2f,
+            cap = StrokeCap.Butt
+        )
+
+        val jambHalf = wallStrokePx * 0.72f
+        val openingColor = when {
+            isOpeningSelected -> SkyBlueDim
+            opening.type == BlueprintOpeningType.DOOR -> BlueprintDoorColor
+            else -> BlueprintWindowColor
+        }
+
+        if (isOpeningSelected) {
+            drawLine(
+                color = SkyBluePrimary.copy(alpha = 0.28f),
+                start = p1,
+                end = p2,
+                strokeWidth = wallStrokePx + 12f,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Jamb ticks at opening boundaries
+        drawLine(
+            color = openingColor,
+            start = Offset(p1.x - nx * jambHalf, p1.y - ny * jambHalf),
+            end = Offset(p1.x + nx * jambHalf, p1.y + ny * jambHalf),
+            strokeWidth = 2.5f
+        )
+        drawLine(
+            color = openingColor,
+            start = Offset(p2.x - nx * jambHalf, p2.y - ny * jambHalf),
+            end = Offset(p2.x + nx * jambHalf, p2.y + ny * jambHalf),
+            strokeWidth = 2.5f
+        )
+
+        when (opening.type) {
+            BlueprintOpeningType.DOOR -> {
+                // Distinct Door symbol: leaf line hinged at p1 + quarter-circle swing arc
+                val leafEnd = Offset(p1.x + nx * gapSpanPx, p1.y + ny * gapSpanPx)
+                drawLine(
+                    color = openingColor,
+                    start = p1,
+                    end = leafEnd,
+                    strokeWidth = 3f,
+                    cap = StrokeCap.Round
+                )
+                val wallAngleDeg = Math.toDegrees(atan2(uy.toDouble(), ux.toDouble())).toFloat()
+                drawArc(
+                    color = openingColor.copy(alpha = 0.75f),
+                    startAngle = wallAngleDeg,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(p1.x - gapSpanPx, p1.y - gapSpanPx),
+                    size = Size(gapSpanPx * 2f, gapSpanPx * 2f),
+                    style = Stroke(
+                        width = 1.8f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+                    )
+                )
+            }
+
+            BlueprintOpeningType.WINDOW -> {
+                // Distinct Window symbol: double parallel glass panes + soft blue tint
+                val paneOffset = (wallStrokePx * 0.34f).coerceAtLeast(2.2f)
+                drawLine(
+                    color = BlueprintWindowTint,
+                    start = p1,
+                    end = p2,
+                    strokeWidth = wallStrokePx * 0.9f,
+                    cap = StrokeCap.Butt
+                )
+                drawLine(
+                    color = openingColor,
+                    start = Offset(p1.x + nx * paneOffset, p1.y + ny * paneOffset),
+                    end = Offset(p2.x + nx * paneOffset, p2.y + ny * paneOffset),
+                    strokeWidth = 2.2f
+                )
+                drawLine(
+                    color = openingColor,
+                    start = Offset(p1.x - nx * paneOffset, p1.y - ny * paneOffset),
+                    end = Offset(p2.x - nx * paneOffset, p2.y - ny * paneOffset),
+                    strokeWidth = 2.2f
+                )
+            }
+        }
+    }
+
+    // Readable length label for selected wall
+    if (isWallSelected) {
+        val midX = (sx1 + sx2) / 2f + nx * (wallStrokePx + 14f)
+        val midY = (sy1 + sy2) / 2f + ny * (wallStrokePx + 14f)
+        val lenLabel = MemoryPalaceBlueprintGeometry.formatLengthFeet(wall.lengthFeet)
+        drawContext.canvas.nativeCanvas.drawText(
+            lenLabel,
+            midX,
+            midY,
+            wallLengthPaint.apply { color = SkyBlueDim.toArgb() }
+        )
+    }
+}
+
+@Composable
+private fun BlueprintBottomInspectorBar(
+    blueprint: RoomBlueprint,
+    selectedWall: BlueprintWall?,
+    selectedOpening: BlueprintWallOpening?,
+    isSaving: Boolean,
+    onEditWall: (BlueprintWall) -> Unit,
+    onAddDoorToWall: (BlueprintWall) -> Unit,
+    onAddWindowToWall: (BlueprintWall) -> Unit,
+    onDeleteWall: (BlueprintWall) -> Unit,
+    onEditOpening: (BlueprintWallOpening) -> Unit,
+    onDeleteOpening: (BlueprintWallOpening) -> Unit
+) {
+    Surface(
+        color = SurfaceWhite,
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("blueprint_selection_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = SurfaceBorderLight)
+            when {
+                selectedWall != null -> {
+                    val openingsCount = blueprint.openingsForWall(selectedWall.id).size
+                    val lengthLabel = MemoryPalaceBlueprintGeometry.formatLengthFeet(selectedWall.lengthFeet)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Wall (${selectedWall.start.x}, ${selectedWall.start.y}) → (${selectedWall.end.x}, ${selectedWall.end.y}) · $lengthLabel · $openingsCount opening(s)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextDarkPrimary,
+                            modifier = Modifier.testTag("blueprint_selected_wall_summary")
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onEditWall(selectedWall) },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_wall_edit")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edit", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onAddDoorToWall(selectedWall) },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_wall_add_door")
+                            ) {
+                                Icon(Icons.Filled.DoorFront, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("+ Door", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onAddWindowToWall(selectedWall) },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_wall_add_window")
+                            ) {
+                                Icon(Icons.Filled.Window, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("+ Window", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onDeleteWall(selectedWall) },
+                                enabled = !isSaving,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = IndicatorAlert),
+                                border = BorderStroke(1.dp, IndicatorAlert.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_wall_delete")
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Delete", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                selectedOpening != null -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "${selectedOpening.type.displayLabel} · Width ${selectedOpening.widthInches} in · Offset ${selectedOpening.offsetInches} in",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextDarkPrimary,
+                            modifier = Modifier.testTag("blueprint_selected_opening_summary")
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onEditOpening(selectedOpening) },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_opening_edit")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edit", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onDeleteOpening(selectedOpening) },
+                                enabled = !isSaving,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = IndicatorAlert),
+                                border = BorderStroke(1.dp, IndicatorAlert.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_opening_delete")
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Delete", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    val doorCount = blueprint.openings.count { it.type == BlueprintOpeningType.DOOR }
+                    val windowCount = blueprint.openings.count { it.type == BlueprintOpeningType.WINDOW }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("blueprint_summary_footer"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Walls: ${blueprint.walls.size} · Doors: $doorCount · Windows: $windowCount",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = TextDarkPrimary
+                        )
+                        Text(
+                            text = "1 sq = 1 ft (12 in)",
+                            fontSize = 11.sp,
+                            color = TextDarkMuted
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// DIALOGS
+// -----------------------------------------------------------------------------
+
+@Composable
+private fun RoomDimensionsDialog(
+    currentWidth: Int,
+    currentHeight: Int,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (widthGridUnits: Int, heightGridUnits: Int) -> Unit
+) {
+    var widthInput by remember(currentWidth) { mutableStateOf(currentWidth.toString()) }
+    var heightInput by remember(currentHeight) { mutableStateOf(currentHeight.toString()) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        modifier = Modifier.testTag("blueprint_dimensions_dialog"),
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceWhite,
+        title = {
+            Text("Room Dimensions", fontWeight = FontWeight.Bold, color = TextDarkPrimary)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Set positive whole grid units (1 grid unit = 1 ft = 12 in). Shrinking below existing walls is blocked to prevent data loss.",
+                    fontSize = 12.sp,
+                    color = TextDarkSecondary
+                )
+                OutlinedTextField(
+                    value = widthInput,
+                    onValueChange = {
+                        widthInput = it.filter { ch -> ch.isDigit() }
+                        localError = null
+                    },
+                    label = { Text("Width (ft / grid units)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("blueprint_dimensions_width_input")
+                )
+                OutlinedTextField(
+                    value = heightInput,
+                    onValueChange = {
+                        heightInput = it.filter { ch -> ch.isDigit() }
+                        localError = null
+                    },
+                    label = { Text("Height (ft / grid units)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("blueprint_dimensions_height_input")
+                )
+                val displayError = localError ?: errorMessage
+                if (displayError != null) {
+                    Text(
+                        text = displayError,
+                        fontSize = 12.sp,
+                        color = IndicatorAlert,
+                        modifier = Modifier.testTag("blueprint_dimensions_error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val w = widthInput.toIntOrNull()
+                    val h = heightInput.toIntOrNull()
+                    if (w == null || h == null || w <= 0 || h <= 0) {
+                        localError = "Enter positive whole numbers for width and height."
+                    } else {
+                        onConfirm(w, h)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
+                modifier = Modifier.testTag("blueprint_dimensions_save")
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun WallEditDialog(
+    state: WallEditDialogState,
+    dimensions: com.example.data.memorypalace.BlueprintRoomDimensions,
+    onDismiss: () -> Unit,
+    onConfirm: (start: BlueprintGridPoint, end: BlueprintGridPoint) -> Unit
+) {
+    var startX by remember(state.wallId) { mutableStateOf(state.startX.toString()) }
+    var startY by remember(state.wallId) { mutableStateOf(state.startY.toString()) }
+    var endX by remember(state.wallId) { mutableStateOf(state.endX.toString()) }
+    var endY by remember(state.wallId) { mutableStateOf(state.endY.toString()) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        modifier = Modifier.testTag("blueprint_wall_edit_dialog"),
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceWhite,
+        title = { Text("Edit Wall Endpoints", fontWeight = FontWeight.Bold, color = TextDarkPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Valid bounds: X in 0..${dimensions.widthGridUnits}, Y in 0..${dimensions.heightGridUnits}.",
+                    fontSize = 12.sp,
+                    color = TextDarkSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = startX,
+                        onValueChange = { startX = it.filter { c -> c.isDigit() || c == '-' }; localError = null },
+                        label = { Text("Start X") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).testTag("blueprint_wall_start_x")
+                    )
+                    OutlinedTextField(
+                        value = startY,
+                        onValueChange = { startY = it.filter { c -> c.isDigit() || c == '-' }; localError = null },
+                        label = { Text("Start Y") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).testTag("blueprint_wall_start_y")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = endX,
+                        onValueChange = { endX = it.filter { c -> c.isDigit() || c == '-' }; localError = null },
+                        label = { Text("End X") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).testTag("blueprint_wall_end_x")
+                    )
+                    OutlinedTextField(
+                        value = endY,
+                        onValueChange = { endY = it.filter { c -> c.isDigit() || c == '-' }; localError = null },
+                        label = { Text("End Y") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).testTag("blueprint_wall_end_y")
+                    )
+                }
+                val displayError = localError ?: state.errorMessage
+                if (displayError != null) {
+                    Text(
+                        text = displayError,
+                        fontSize = 12.sp,
+                        color = IndicatorAlert,
+                        modifier = Modifier.testTag("blueprint_wall_edit_error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val sx = startX.toIntOrNull()
+                    val sy = startY.toIntOrNull()
+                    val ex = endX.toIntOrNull()
+                    val ey = endY.toIntOrNull()
+                    if (sx == null || sy == null || ex == null || ey == null) {
+                        localError = "Enter whole numbers for all wall coordinates."
+                    } else {
+                        onConfirm(BlueprintGridPoint(sx, sy), BlueprintGridPoint(ex, ey))
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
+                modifier = Modifier.testTag("blueprint_wall_edit_save")
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun OpeningEditDialog(
+    state: OpeningEditDialogState,
+    onDismiss: () -> Unit,
+    onConfirm: (type: BlueprintOpeningType, offsetInches: Int, widthInches: Int) -> Unit
+) {
+    var selectedType by remember(state.wallId, state.openingId) { mutableStateOf(state.type) }
+    var offsetInput by remember(state.wallId, state.openingId) { mutableStateOf(state.offsetInches.toString()) }
+    var widthInput by remember(state.wallId, state.openingId) { mutableStateOf(state.widthInches.toString()) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        modifier = Modifier.testTag("blueprint_opening_dialog"),
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceWhite,
+        title = {
+            Text(
+                text = if (state.isEditing) "Edit Opening" else "Place ${selectedType.displayLabel}",
+                fontWeight = FontWeight.Bold,
+                color = TextDarkPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Owning wall length: ${MemoryPalaceBlueprintGeometry.formatInchesReadable(state.wallLengthInches)}. " +
+                        "Minimum width: ${BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES} in.",
+                    fontSize = 12.sp,
+                    color = TextDarkSecondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BlueprintOpeningType.entries.forEach { option ->
+                        FilterChip(
+                            selected = selectedType == option,
+                            onClick = { selectedType = option; localError = null },
+                            label = { Text(option.displayLabel, fontSize = 12.sp) },
+                            modifier = Modifier.testTag("blueprint_opening_type_${option.storageKey.lowercase()}")
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = offsetInput,
+                    onValueChange = { offsetInput = it.filter { ch -> ch.isDigit() }; localError = null },
+                    label = { Text("Offset from wall start (inches)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().testTag("blueprint_opening_offset_input")
+                )
+                OutlinedTextField(
+                    value = widthInput,
+                    onValueChange = { widthInput = it.filter { ch -> ch.isDigit() }; localError = null },
+                    label = { Text("Opening width (inches)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth().testTag("blueprint_opening_width_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(24, 30, 36, 48).forEach { preset ->
+                        OutlinedButton(
+                            onClick = { widthInput = preset.toString(); localError = null },
+                            modifier = Modifier.heightIn(min = 34.dp)
+                        ) {
+                            Text("${preset}\"", fontSize = 11.sp)
+                        }
+                    }
+                }
+                val displayError = localError ?: state.errorMessage
+                if (displayError != null) {
+                    Text(
+                        text = displayError,
+                        fontSize = 12.sp,
+                        color = IndicatorAlert,
+                        modifier = Modifier.testTag("blueprint_opening_dialog_error")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val off = offsetInput.toIntOrNull()
+                    val wid = widthInput.toIntOrNull()
+                    if (off == null || wid == null) {
+                        localError = "Enter whole numbers in inches for offset and width."
+                    } else {
+                        onConfirm(selectedType, off, wid)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
+                modifier = Modifier.testTag("blueprint_opening_dialog_save")
+            ) {
+                Text(if (state.isEditing) "Save" else "Place")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun WallDeleteConfirmDialog(
+    state: WallDeleteConfirmationState,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val breakdown = buildList {
+        if (state.doorCount > 0) add("${state.doorCount} door(s)")
+        if (state.windowCount > 0) add("${state.windowCount} window(s)")
+    }.joinToString(" and ")
+
+    AlertDialog(
+        modifier = Modifier.testTag("blueprint_wall_delete_confirm_dialog"),
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceWhite,
+        title = {
+            Text("Delete Wall with Openings?", fontWeight = FontWeight.Bold, color = TextDarkPrimary)
+        },
+        text = {
+            Text(
+                text = "Wall ${state.wallLabel} contains $breakdown. Deleting this wall will also permanently remove its associated openings. Connected neighboring walls will not be deleted.",
+                fontSize = 13.sp,
+                color = TextDarkSecondary
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = IndicatorAlert),
+                modifier = Modifier.testTag("blueprint_wall_delete_confirm_action")
+            ) {
+                Text("Delete Wall & Openings")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("blueprint_wall_delete_cancel_action")
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}

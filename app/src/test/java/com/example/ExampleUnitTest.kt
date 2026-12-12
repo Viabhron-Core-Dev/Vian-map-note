@@ -1672,7 +1672,7 @@ class ExampleUnitTest {
         )
         sqliteDb.close()
 
-        // 2. Open with Room + MIGRATION_1_2..MIGRATION_7_8 (v1 -> v8 schema validation runs automatically)
+        // 2. Open with Room + MIGRATION_1_2..MIGRATION_8_9 (v1 -> v9 schema validation runs automatically)
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(
                 AppDatabase.MIGRATION_1_2,
@@ -1681,7 +1681,8 @@ class ExampleUnitTest {
                 AppDatabase.MIGRATION_4_5,
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
-                AppDatabase.MIGRATION_7_8
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
             )
             .allowMainThreadQueries()
             .build()
@@ -2351,7 +2352,8 @@ class ExampleUnitTest {
                 AppDatabase.MIGRATION_4_5,
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
-                AppDatabase.MIGRATION_7_8
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
             )
             .allowMainThreadQueries()
             .build()
@@ -3201,12 +3203,15 @@ class ExampleUnitTest {
             "mp_areas",
             "mp_buildings",
             "mp_floors",
-            "mp_rooms"
+            "mp_rooms",
+            "mp_room_blueprints",
+            "mp_room_walls",
+            "mp_wall_openings"
         )
         assertEquals(expectedTables, tableNames)
 
-        // Verify authentic historical schema exports (v4, v5, v6, v7) remain intact and v8 habit_records contains note column
-        for (historicalVersion in listOf(4, 5, 6, 7)) {
+        // Verify authentic historical schema exports (v4, v5, v6, v7, v8) remain intact and v9 habit_records contains note column
+        for (historicalVersion in listOf(4, 5, 6, 7, 8)) {
             val histPath = "schemas/com.example.data.db.AppDatabase/$historicalVersion.json"
             val histFile = File(histPath).takeIf { it.exists() } ?: File("app/$histPath")
             assertTrue("Historical Room schema v$historicalVersion must remain intact", histFile.exists())

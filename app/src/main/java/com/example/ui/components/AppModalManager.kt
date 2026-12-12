@@ -56,8 +56,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
+import com.example.ui.memorypalace.MemoryPalaceBlueprintPickerHost
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -274,8 +277,17 @@ fun AppModalManager(
             }
         }
         is ActiveModal.MemoryPalaceWorkspace -> {
-            FullScreenModal(title = "Memory Palace (Spatial Notes)", onClose = onDismissModal) {
-                MemoryPalaceContent()
+            var showRoomBlueprints by remember { mutableStateOf(false) }
+            if (showRoomBlueprints) {
+                MemoryPalaceBlueprintPickerHost(
+                    onClose = { showRoomBlueprints = false }
+                )
+            } else {
+                FullScreenModal(title = "Memory Palace (Spatial Notes)", onClose = onDismissModal) {
+                    MemoryPalaceContent(
+                        onOpenRoomBlueprints = { showRoomBlueprints = true }
+                    )
+                }
             }
         }
         is ActiveModal.ToolsPopup -> {
@@ -1176,7 +1188,9 @@ private fun BulletPointText(title: String, description: String) {
 }
 
 @Composable
-fun MemoryPalaceContent() {
+fun MemoryPalaceContent(
+    onOpenRoomBlueprints: () -> Unit = {}
+) {
     var selectedTab by remember { mutableIntStateOf(0) }
     val tabTitles = listOf("Overview", "Placemarks", "Routes", "Notes")
 
@@ -1197,6 +1211,32 @@ fun MemoryPalaceContent() {
             fontSize = 12.sp,
             color = TextDarkSecondary
         )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Temporary Phase 2 isolated entry point for the 2D Room Blueprint Editor
+        SettingsSectionCard {
+            Text(
+                text = "2D Room Blueprints",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextDarkPrimary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Create or edit room-local 2D blueprints with 1 ft (12 in) grid snapping, walls, doors, and windows.",
+                fontSize = 11.sp,
+                color = TextDarkSecondary,
+                lineHeight = 15.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = onOpenRoomBlueprints,
+                colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
+                modifier = Modifier.testTag("memory_palace_open_blueprints_button")
+            ) {
+                Text("Open Room Blueprints", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
         Spacer(modifier = Modifier.height(12.dp))
 
         TabRow(

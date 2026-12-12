@@ -1,0 +1,581 @@
+package com.example.data.memorypalace
+
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Viewport transform between Blueprint world coordinates (grid units, 1 unit = 1 ft = 12 in)
+ * and screen pixel coordinates. Uses a single scalar [pixelsPerGridUnit] to guarantee strict
+ * 1:1 square grid aspect ratio.
+ */
+data class BlueprintViewportTransform(
+    val originScreenX: Float,
+    val originScreenY: Float,
+    val pixelsPerGridUnit: Float
+) {
+    init {
+        require(originScreenX.isFinite() && originScreenY.isFinite()) {
+            "Viewport origin must be finite."
+        }
+        require(pixelsPerGridUnit.isFinite() && pixelsPerGridUnit > 0f) {
+            "pixelsPerGridUnit must be finite and positive."
+        }
+    }
+}
+
+enum class BlueprintSegmentRelation {
+    DISJOINT,
+    SHARED_ENDPOINT_ONLY,
+    DUPLICATE,
+    COLLINEAR_OVERLAPPING,
+    CROSSING_OR_INTERIOR_TOUCH
+}
+
+/**
+ * Pure, UI-independent 2D geometry calculations and validation rules for Room Blueprints.
+ */
+object MemoryPalaceBlueprintGeometry {
+
+    private const val LENGTH_EPSILON = 1e-6
+
+    // -------------------------------------------------------------------------
+    // UNITS, LENGTHS & READABLE MEASUREMENTS
+    // -------------------------------------------------------------------------
+
+    fun gridUnitsToInches(gridUnits: Int): Int =
+        gridUnits * BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT
+
+    fun wallLengthGridUnits(start: BlueprintGridPoint, end: BlueprintGridPoint): Double =
+        hypot((end.x - start.x).toDouble(), (end.y - start.y).toDouble())
+
+    fun wallLengthFeet(start: BlueprintGridPoint, end: BlueprintGridPoint): Double =
+        wallLengthGridUnits(start, end) * BlueprintCoordinateConvention.FEET_PER_GRID_UNIT
+
+    fun wallLengthInches(start: BlueprintGridPoint, end: BlueprintGridPoint): Double =
+        wallLengthGridUnits(start, end) * BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT
+
+    /**
+     * Exact integer floor of a wall's length in inches so integer-inch openings never extend
+     * beyond diagonal wall endpoints.
+     */
+    fun maxUsableWallLengthInches(start: BlueprintGridPoint, end: BlueprintGridPoint): Int =
+        floor(wallLengthInches(start, end) + LENGTH_EPSILON).toInt().coerceAtLeast(0)
+
+    /**
+     * Formats a length in feet for human-readable display without modifying stored geometry.
+     */
+    fun formatLengthFeet(lengthFeet: Double): String {
+        if (!lengthFeet.isFinite() || lengthFeet < 0.0) return "0 ft"
+        val rounded = kotlin.math.round(lengthFeet)
+        return if (abs(lengthFeet - rounded) < 1e-4) {
+            "${rounded.toInt()} ft"
+        } else {
+            String.format(Locale.US, "%.2f ft", lengthFeet)
+        }
+    }
+
+    fun formatInchesReadable(inches: Int): String {
+        val safe = inches.coerceAtLeast(0)
+        val feet = safe / BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT
+        val remainder = safe % BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT
+        return when {
+            feet == 0 -> "$remainder in"
+            remainder == 0 -> "$feet ft ($safe in)"
+            else -> "$feet ft $remainder in ($safe in)"
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN <-> WORLD COORDINATE TRANSFORMS & SNAPPING
+    // -------------------------------------------------------------------------
+
+    fun worldToScreen(
+        worldX: Double,
+        worldY: Double,
+        transform: BlueprintViewportTransform
+    ): Pair<Float, Float> {
+        val sx = transform.originScreenX + (worldX * transform.pixelsPerGridUnit).toFloat()
+        val sy = transform.originScreenY + (worldY * transform.pixelsPerGridUnit).toFloat()
+        return sx to sy
+    }
+
+    fun screenToWorld(
+        screenX: Float,
+        screenY: Float,
+        transform: BlueprintViewportTransform
+    ): Pair<Double, Double> {
+        val wx = ((screenX - transform.originScreenX) / transform.pixelsPerGridUnit).toDouble()
+        val wy = ((screenY - transform.originScreenY) / transform.pixelsPerGridUnit).toDouble()
+        return wx to wy
+    }
+
+    /**
+     * Snaps a world coordinate in grid units to the nearest integer grid intersection.
+     * Uses deterministic half-up rounding via floor(value + 0.5) for both positive and negative values.
+     */
+    fun snapToNearestGridIntersection(worldX: Double, worldY: Double): BlueprintGridPoint {
+        require(worldX.isFinite() && worldY.isFinite()) { "World coordinates must be finite." }
+        val snappedX = floor(worldX + 0.5).toInt()
+        val snappedY = floor(worldY + 0.5).toInt()
+        return BlueprintGridPoint(snappedX, snappedY)
+    }
+
+    /**
+     * Snaps a screen tap coordinate to the nearest integer grid intersection clamped to the room boundary.
+     */
+    fun snapScreenToClampedGridIntersection(
+        screenX: Float,
+        screenY: Float,
+        transform: BlueprintViewportTransform,
+        dimensions: BlueprintRoomDimensions
+    ): BlueprintGridPoint {
+        val (wx, wy) = screenToWorld(screenX, screenY, transform)
+        val raw = snapToNearestGridIntersection(wx, wy)
+        return BlueprintGridPoint(
+            x = raw.x.coerceIn(0, dimensions.widthGridUnits),
+            y = raw.y.coerceIn(0, dimensions.heightGridUnits)
+        )
+    }
+
+    /**
+     * Shortest Euclidean distance (in grid units) from a world point to a wall segment.
+     */
+    fun distancePointToSegmentGridUnits(
+        px: Double,
+        py: Double,
+        start: BlueprintGridPoint,
+        end: BlueprintGridPoint
+    ): Double {
+        val dx = (end.x - start.x).toDouble()
+        val dy = (end.y - start.y).toDouble()
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= LENGTH_EPSILON) {
+            return hypot(px - start.x.toDouble(), py - start.y.toDouble())
+        }
+        val t = (((px - start.x) * dx + (py - start.y) * dy) / lenSq).coerceIn(0.0, 1.0)
+        val projX = start.x + t * dx
+        val projY = start.y + t * dy
+        return hypot(px - projX, py - projY)
+    }
+
+    /**
+     * Projects a world point onto a wall segment and returns the distance along the wall
+     * from wall.start in inches, clamped to [0.0, wall.lengthInches].
+     */
+    fun projectPointOntoWallInches(
+        worldX: Double,
+        worldY: Double,
+        wall: BlueprintWall
+    ): Double {
+        val dx = (wall.end.x - wall.start.x).toDouble()
+        val dy = (wall.end.y - wall.start.y).toDouble()
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= LENGTH_EPSILON) return 0.0
+        val t = (((worldX - wall.start.x) * dx + (worldY - wall.start.y) * dy) / lenSq).coerceIn(0.0, 1.0)
+        return t * wall.lengthInches
+    }
+
+    /**
+     * Computes exact world-coordinate start and end points of an opening along its owning wall.
+     */
+    fun openingWorldEndpoints(
+        wall: BlueprintWall,
+        opening: BlueprintWallOpening
+    ): Pair<Pair<Double, Double>, Pair<Double, Double>> {
+        val totalInches = wall.lengthInches
+        if (totalInches <= LENGTH_EPSILON) {
+            val origin = wall.start.x.toDouble() to wall.start.y.toDouble()
+            return origin to origin
+        }
+        val tStart = (opening.offsetInches / totalInches).coerceIn(0.0, 1.0)
+        val tEnd = (opening.endOffsetInches / totalInches).coerceIn(0.0, 1.0)
+        val dx = (wall.end.x - wall.start.x).toDouble()
+        val dy = (wall.end.y - wall.start.y).toDouble()
+        val p1 = (wall.start.x + dx * tStart) to (wall.start.y + dy * tStart)
+        val p2 = (wall.start.x + dx * tEnd) to (wall.start.y + dy * tEnd)
+        return p1 to p2
+    }
+
+    /**
+     * Hit-tests openings first (smallest target) then walls within [maxDistanceGridUnits].
+     */
+    fun findNearestOpeningAtWorldPoint(
+        worldX: Double,
+        worldY: Double,
+        blueprint: RoomBlueprint,
+        maxDistanceGridUnits: Double
+    ): BlueprintWallOpening? {
+        var best: BlueprintWallOpening? = null
+        var bestDist = maxDistanceGridUnits
+        val wallsById = blueprint.walls.associateBy { it.id }
+        for (opening in blueprint.openings) {
+            val wall = wallsById[opening.wallId] ?: continue
+            val (p1, p2) = openingWorldEndpoints(wall, opening)
+            val dist = distancePointToDoubleSegment(worldX, worldY, p1.first, p1.second, p2.first, p2.second)
+            if (dist <= bestDist) {
+                bestDist = dist
+                best = opening
+            }
+        }
+        return best
+    }
+
+    fun findNearestWallAtWorldPoint(
+        worldX: Double,
+        worldY: Double,
+        walls: List<BlueprintWall>,
+        maxDistanceGridUnits: Double
+    ): BlueprintWall? {
+        var best: BlueprintWall? = null
+        var bestDist = maxDistanceGridUnits
+        for (wall in walls) {
+            val dist = distancePointToSegmentGridUnits(worldX, worldY, wall.start, wall.end)
+            if (dist <= bestDist) {
+                bestDist = dist
+                best = wall
+            }
+        }
+        return best
+    }
+
+    private fun distancePointToDoubleSegment(
+        px: Double,
+        py: Double,
+        x1: Double,
+        y1: Double,
+        x2: Double,
+        y2: Double
+    ): Double {
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= LENGTH_EPSILON) return hypot(px - x1, py - y1)
+        val t = (((px - x1) * dx + (py - y1) * dy) / lenSq).coerceIn(0.0, 1.0)
+        return hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+    }
+
+    // -------------------------------------------------------------------------
+    // EXACT INTEGER SEGMENT TOPOLOGY & CONNECTIVITY
+    // -------------------------------------------------------------------------
+
+    fun isPointWithinBounds(point: BlueprintGridPoint, dimensions: BlueprintRoomDimensions): Boolean =
+        point.x in 0..dimensions.widthGridUnits && point.y in 0..dimensions.heightGridUnits
+
+    fun isSameUndirectedSegment(
+        a1: BlueprintGridPoint,
+        a2: BlueprintGridPoint,
+        b1: BlueprintGridPoint,
+        b2: BlueprintGridPoint
+    ): Boolean = (a1 == b1 && a2 == b2) || (a1 == b2 && a2 == b1)
+
+    /**
+     * Exact endpoint connectivity: two walls are connected iff they share an exact integer endpoint.
+     */
+    fun areWallsConnected(a: BlueprintWall, b: BlueprintWall): Boolean {
+        if (a.id == b.id) return false
+        return a.start == b.start || a.start == b.end || a.end == b.start || a.end == b.end
+    }
+
+    fun findConnectedWalls(wall: BlueprintWall, allWalls: List<BlueprintWall>): List<BlueprintWall> =
+        allWalls.filter { areWallsConnected(wall, it) }
+
+    /**
+     * Exact 64-bit integer classification of two non-zero segments:
+     * distinguishes duplicates, collinear overlaps, valid shared endpoints,
+     * crossings / mid-wall T-touches, and disjoint segments without float error.
+     */
+    fun classifySegmentRelation(
+        a1: BlueprintGridPoint,
+        a2: BlueprintGridPoint,
+        b1: BlueprintGridPoint,
+        b2: BlueprintGridPoint
+    ): BlueprintSegmentRelation {
+        if (isSameUndirectedSegment(a1, a2, b1, b2)) {
+            return BlueprintSegmentRelation.DUPLICATE
+        }
+
+        val d1 = cross(a1, a2, b1)
+        val d2 = cross(a1, a2, b2)
+        val d3 = cross(b1, b2, a1)
+        val d4 = cross(b1, b2, a2)
+
+        // Collinear case
+        if (d1 == 0L && d2 == 0L) {
+            val useX = a1.x != a2.x
+            val aMin = if (useX) min(a1.x, a2.x) else min(a1.y, a2.y)
+            val aMax = if (useX) max(a1.x, a2.x) else max(a1.y, a2.y)
+            val bMin = if (useX) min(b1.x, b2.x) else min(b1.y, b2.y)
+            val bMax = if (useX) max(b1.x, b2.x) else max(b1.y, b2.y)
+            val overlap = min(aMax, bMax) - max(aMin, bMin)
+            return when {
+                overlap > 0 -> BlueprintSegmentRelation.COLLINEAR_OVERLAPPING
+                overlap == 0 -> BlueprintSegmentRelation.SHARED_ENDPOINT_ONLY
+                else -> BlueprintSegmentRelation.DISJOINT
+            }
+        }
+
+        // Non-collinear shared endpoint: segments meet cleanly at a corner/junction
+        if (a1 == b1 || a1 == b2 || a2 == b1 || a2 == b2) {
+            return BlueprintSegmentRelation.SHARED_ENDPOINT_ONLY
+        }
+
+        // Proper X-crossing
+        val abStraddles = (d1 > 0L && d2 < 0L) || (d1 < 0L && d2 > 0L)
+        val cdStraddles = (d3 > 0L && d4 < 0L) || (d3 < 0L && d4 > 0L)
+        if (abStraddles && cdStraddles) {
+            return BlueprintSegmentRelation.CROSSING_OR_INTERIOR_TOUCH
+        }
+
+        // Mid-wall T-intersection (one endpoint lies strictly inside the other segment)
+        if ((d1 == 0L && isPointInBoundingBox(b1, a1, a2)) ||
+            (d2 == 0L && isPointInBoundingBox(b2, a1, a2)) ||
+            (d3 == 0L && isPointInBoundingBox(a1, b1, b2)) ||
+            (d4 == 0L && isPointInBoundingBox(a2, b1, b2))
+        ) {
+            return BlueprintSegmentRelation.CROSSING_OR_INTERIOR_TOUCH
+        }
+
+        return BlueprintSegmentRelation.DISJOINT
+    }
+
+    private fun cross(o: BlueprintGridPoint, a: BlueprintGridPoint, b: BlueprintGridPoint): Long {
+        val ax = (a.x - o.x).toLong()
+        val ay = (a.y - o.y).toLong()
+        val bx = (b.x - o.x).toLong()
+        val by = (b.y - o.y).toLong()
+        return ax * by - ay * bx
+    }
+
+    private fun isPointInBoundingBox(
+        p: BlueprintGridPoint,
+        s1: BlueprintGridPoint,
+        s2: BlueprintGridPoint
+    ): Boolean = p.x in min(s1.x, s2.x)..max(s1.x, s2.x) &&
+        p.y in min(s1.y, s2.y)..max(s1.y, s2.y)
+
+    // -------------------------------------------------------------------------
+    // DOMAIN VALIDATION RULES
+    // -------------------------------------------------------------------------
+
+    fun validateDimensions(widthGridUnits: Int, heightGridUnits: Int): BlueprintValidationResult {
+        val minDim = BlueprintCoordinateConvention.MIN_ROOM_DIMENSION_GRID_UNITS
+        val maxDim = BlueprintCoordinateConvention.MAX_ROOM_DIMENSION_GRID_UNITS
+        if (widthGridUnits !in minDim..maxDim || heightGridUnits !in minDim..maxDim) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_DIMENSIONS,
+                message = "Room dimensions must be whole grid units between $minDim and $maxDim ft."
+            )
+        }
+        return BlueprintValidationResult.Valid
+    }
+
+    fun validateDimensionChange(
+        newWidthGridUnits: Int,
+        newHeightGridUnits: Int,
+        existingWalls: List<BlueprintWall>,
+        existingOpenings: List<BlueprintWallOpening>
+    ): BlueprintValidationResult {
+        val basic = validateDimensions(newWidthGridUnits, newHeightGridUnits)
+        if (!basic.isValid) return basic
+
+        val candidateDims = BlueprintRoomDimensions(newWidthGridUnits, newHeightGridUnits)
+        val blockedWalls = existingWalls.filter { wall ->
+            !isPointWithinBounds(wall.start, candidateDims) || !isPointWithinBounds(wall.end, candidateDims)
+        }
+        if (blockedWalls.isNotEmpty()) {
+            val blockedWallIds = blockedWalls.map { it.id }.toSet()
+            val blockedOpeningCount = existingOpenings.count { it.wallId in blockedWallIds }
+            val minRequiredWidth = existingWalls.maxOf { max(it.start.x, it.end.x) }
+            val minRequiredHeight = existingWalls.maxOf { max(it.start.y, it.end.y) }
+            val openingSuffix = if (blockedOpeningCount > 0) {
+                " and $blockedOpeningCount attached opening(s)"
+            } else {
+                ""
+            }
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.DIMENSION_REDUCTION_BLOCKED,
+                message = "Cannot resize room to ${newWidthGridUnits}×${newHeightGridUnits} ft: " +
+                    "${blockedWalls.size} wall(s)$openingSuffix would fall outside the boundary " +
+                    "(minimum required: ${minRequiredWidth}×${minRequiredHeight} ft). Edit or remove them first."
+            )
+        }
+        return BlueprintValidationResult.Valid
+    }
+
+    fun validateWall(
+        start: BlueprintGridPoint,
+        end: BlueprintGridPoint,
+        thicknessInches: Double,
+        dimensions: BlueprintRoomDimensions,
+        existingWalls: List<BlueprintWall>,
+        ignoreWallId: String? = null,
+        existingOpeningsOnWall: List<BlueprintWallOpening> = emptyList()
+    ): BlueprintValidationResult {
+        if (!thicknessInches.isFinite() ||
+            thicknessInches < BlueprintCoordinateConvention.MIN_WALL_THICKNESS_INCHES ||
+            thicknessInches > BlueprintCoordinateConvention.MAX_WALL_THICKNESS_INCHES
+        ) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_WALL_THICKNESS,
+                message = "Wall thickness must be between ${BlueprintCoordinateConvention.MIN_WALL_THICKNESS_INCHES.toInt()} and " +
+                    "${BlueprintCoordinateConvention.MAX_WALL_THICKNESS_INCHES.toInt()} inches."
+            )
+        }
+
+        if (start == end) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.ZERO_LENGTH_WALL,
+                message = "Wall endpoints cannot be identical; draw a wall of at least 1 grid unit."
+            )
+        }
+
+        if (!isPointWithinBounds(start, dimensions) || !isPointWithinBounds(end, dimensions)) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.OUT_OF_BOUNDS,
+                message = "Wall endpoints must stay within room bounds (0..${dimensions.widthGridUnits} ft × 0..${dimensions.heightGridUnits} ft)."
+            )
+        }
+
+        for (other in existingWalls) {
+            if (other.id == ignoreWallId) continue
+            when (classifySegmentRelation(start, end, other.start, other.end)) {
+                BlueprintSegmentRelation.DUPLICATE -> {
+                    return BlueprintValidationResult.Invalid(
+                        code = BlueprintValidationErrorCode.DUPLICATE_WALL,
+                        message = "A wall already exists between (${start.x}, ${start.y}) and (${end.x}, ${end.y})."
+                    )
+                }
+                BlueprintSegmentRelation.COLLINEAR_OVERLAPPING -> {
+                    return BlueprintValidationResult.Invalid(
+                        code = BlueprintValidationErrorCode.OVERLAPPING_WALL,
+                        message = "Wall overlaps an existing wall from (${other.start.x}, ${other.start.y}) to (${other.end.x}, ${other.end.y})."
+                    )
+                }
+                BlueprintSegmentRelation.CROSSING_OR_INTERIOR_TOUCH -> {
+                    return BlueprintValidationResult.Invalid(
+                        code = BlueprintValidationErrorCode.CROSSING_WALL,
+                        message = "Walls may only meet at shared grid endpoints; crossing or mid-wall intersections are not supported."
+                    )
+                }
+                BlueprintSegmentRelation.SHARED_ENDPOINT_ONLY,
+                BlueprintSegmentRelation.DISJOINT -> Unit
+            }
+        }
+
+        if (existingOpeningsOnWall.isNotEmpty()) {
+            val newMaxLengthInches = maxUsableWallLengthInches(start, end)
+            val invalidOpenings = existingOpeningsOnWall.filter { opening ->
+                opening.offsetInches < 0 || opening.endOffsetInches > newMaxLengthInches
+            }
+            if (invalidOpenings.isNotEmpty()) {
+                val first = invalidOpenings.first()
+                return BlueprintValidationResult.Invalid(
+                    code = BlueprintValidationErrorCode.WALL_EDIT_INVALIDATES_OPENINGS,
+                    message = "Cannot resize wall to ${formatInchesReadable(newMaxLengthInches)}: " +
+                        "${first.type.displayLabel} (offset ${first.offsetInches} in, width ${first.widthInches} in) " +
+                        "no longer fits. Move, resize, or delete the opening first."
+                )
+            }
+        }
+
+        return BlueprintValidationResult.Valid
+    }
+
+    fun validateOpening(
+        wall: BlueprintWall,
+        openingType: BlueprintOpeningType,
+        offsetInches: Int,
+        widthInches: Int,
+        existingOpeningsOnWall: List<BlueprintWallOpening>,
+        ignoreOpeningId: String? = null
+    ): BlueprintValidationResult {
+        val minWidth = BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES
+        val maxLen = maxUsableWallLengthInches(wall.start, wall.end)
+
+        if (widthInches < minWidth) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS,
+                message = "${openingType.displayLabel} width must be at least $minWidth inches."
+            )
+        }
+        if (offsetInches < 0) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS,
+                message = "${openingType.displayLabel} offset must be 0 inches or greater."
+            )
+        }
+        if (widthInches > maxLen) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS,
+                message = "${openingType.displayLabel} width ($widthInches in) exceeds wall length ($maxLen in)."
+            )
+        }
+        if (offsetInches + widthInches > maxLen) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS,
+                message = "${openingType.displayLabel} extends past the end of the wall " +
+                    "(offset $offsetInches in + width $widthInches in > wall length $maxLen in)."
+            )
+        }
+
+        val candidateStart = offsetInches
+        val candidateEnd = offsetInches + widthInches
+        for (other in existingOpeningsOnWall) {
+            if (other.id == ignoreOpeningId) continue
+            val otherStart = other.offsetInches
+            val otherEnd = other.endOffsetInches
+            if (candidateStart < otherEnd && otherStart < candidateEnd) {
+                return BlueprintValidationResult.Invalid(
+                    code = BlueprintValidationErrorCode.OVERLAPPING_OPENING,
+                    message = "${openingType.displayLabel} overlaps an existing ${other.type.displayLabel.lowercase()} " +
+                        "($otherStart..$otherEnd in) on this wall."
+                )
+            }
+        }
+
+        return BlueprintValidationResult.Valid
+    }
+
+    /**
+     * Finds the closest valid integer-inch offset along [wall] near [preferredCenterInches]
+     * where an opening of [widthInches] fits without exceeding wall bounds or overlapping siblings.
+     * Returns null if no valid placement exists on this wall.
+     */
+    fun findBestOpeningOffsetInches(
+        wall: BlueprintWall,
+        openingType: BlueprintOpeningType,
+        widthInches: Int,
+        existingOpeningsOnWall: List<BlueprintWallOpening>,
+        preferredCenterInches: Double
+    ): Int? {
+        val maxLen = maxUsableWallLengthInches(wall.start, wall.end)
+        if (widthInches < BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES || widthInches > maxLen) {
+            return null
+        }
+        val maxOffset = maxLen - widthInches
+        val desiredOffset = floor(preferredCenterInches - (widthInches / 2.0) + 0.5)
+            .toInt()
+            .coerceIn(0, maxOffset)
+
+        if (validateOpening(wall, openingType, desiredOffset, widthInches, existingOpeningsOnWall).isValid) {
+            return desiredOffset
+        }
+
+        // Search outward from desiredOffset in 1-inch steps for nearest valid non-overlapping slot
+        for (delta in 1..maxOffset) {
+            val left = desiredOffset - delta
+            if (left >= 0 && validateOpening(wall, openingType, left, widthInches, existingOpeningsOnWall).isValid) {
+                return left
+            }
+            val right = desiredOffset + delta
+            if (right <= maxOffset && validateOpening(wall, openingType, right, widthInches, existingOpeningsOnWall).isValid) {
+                return right
+            }
+        }
+        return null
+    }
+}

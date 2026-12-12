@@ -1,0 +1,405 @@
+package com.example.data.db
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Memory Palace Phase 2 Room Blueprint persistence entities.
+ *
+ * Coordinate convention:
+ * - Room-local 2D square grid where 1 grid unit = 1 foot = 12 inches.
+ * - Independent of geographic GPS latitude/longitude coordinates.
+ * - Origin (0, 0) is the room's top-left grid intersection.
+ * - X increases left -> right; Y increases top -> bottom.
+ * - Wall endpoints are exact integer grid intersections within [0..widthGridUnits, 0..heightGridUnits].
+ * - Opening offsets and widths are exact integer inches measured along the owning wall
+ *   from (startGridX, startGridY) toward (endGridX, endGridY).
+ *
+ * Deletion policy:
+ * - mp_wall_openings -> mp_room_walls uses ON DELETE RESTRICT so openings are never
+ *   silently cascade-deleted when deleting a wall; callers must obtain explicit user
+ *   confirmation and remove openings transactionally alongside the wall.
+ */
+@Entity(
+    tableName = "mp_room_blueprints",
+    foreignKeys = [
+        ForeignKey(
+            entity = MemoryPalaceRoomEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["roomId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["modifiedAt"])
+    ]
+)
+data class MemoryPalaceBlueprintEntity(
+    @PrimaryKey val roomId: String,
+    val widthGridUnits: Int,
+    val heightGridUnits: Int,
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "mp_room_walls",
+    foreignKeys = [
+        ForeignKey(
+            entity = MemoryPalaceBlueprintEntity::class,
+            parentColumns = ["roomId"],
+            childColumns = ["roomId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["roomId"]),
+        Index(value = ["roomId", "sortOrder"])
+    ]
+)
+data class MemoryPalaceWallEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    val startGridX: Int,
+    val startGridY: Int,
+    val endGridX: Int,
+    val endGridY: Int,
+    val thicknessInches: Double = 6.0,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "mp_wall_openings",
+    foreignKeys = [
+        ForeignKey(
+            entity = MemoryPalaceWallEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["wallId"],
+            onDelete = ForeignKey.RESTRICT
+        )
+    ],
+    indices = [
+        Index(value = ["wallId"]),
+        Index(value = ["wallId", "offsetInches"])
+    ]
+)
+data class MemoryPalaceOpeningEntity(
+    @PrimaryKey val id: String,
+    val wallId: String,
+    val openingType: String,
+    val offsetInches: Int,
+    val widthInches: Int,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis()
+)
+
+data class ActiveRoomBlueprintRow(
+    val roomId: String,
+    val roomName: String,
+    val roomModifiedAt: Long,
+    val widthGridUnits: Int?,
+    val heightGridUnits: Int?,
+    val blueprintModifiedAt: Long?,
+    val wallCount: Int,
+    val openingCount: Int
+)
+
+@Dao
+interface MemoryPalaceBlueprintDao {
+
+    // -------------------------------------------------------------------------
+    // ACTIVE ROOMS + BLUEPRINT SUMMARY QUERIES (EXCLUDING SOFT-DELETED ANCESTORS)
+    // -------------------------------------------------------------------------
+
+    @Query(
+        """
+        SELECT
+            r.id AS roomId,
+            r.name AS roomName,
+            r.modifiedAt AS roomModifiedAt,
+            bp.widthGridUnits AS widthGridUnits,
+            bp.heightGridUnits AS heightGridUnits,
+            bp.modifiedAt AS blueprintModifiedAt,
+            (SELECT COUNT(*) FROM mp_room_walls w WHERE w.roomId = r.id) AS wallCount,
+            (
+                SELECT COUNT(*) FROM mp_wall_openings o
+                INNER JOIN mp_room_walls w2 ON o.wallId = w2.id
+                WHERE w2.roomId = r.id
+            ) AS openingCount
+        FROM mp_rooms r
+        LEFT JOIN mp_floors f ON r.floorId = f.id
+        LEFT JOIN mp_buildings b ON f.buildingId = b.id
+        LEFT JOIN mp_areas a ON b.areaId = a.id
+        LEFT JOIN mp_room_blueprints bp ON bp.roomId = r.id
+        WHERE r.isDeleted = 0
+          AND (
+              r.floorId IS NULL
+              OR (
+                  f.id IS NOT NULL
+                  AND f.isDeleted = 0
+                  AND (
+                      f.buildingId IS NULL
+                      OR (
+                          b.id IS NOT NULL
+                          AND b.isDeleted = 0
+                          AND (b.areaId IS NULL OR (a.id IS NOT NULL AND a.isDeleted = 0))
+                      )
+                  )
+              )
+          )
+        ORDER BY COALESCE(bp.modifiedAt, r.modifiedAt) DESC, r.createdAt ASC, r.id ASC
+        """
+    )
+    fun observeActiveRoomBlueprintSummaries(): Flow<List<ActiveRoomBlueprintRow>>
+
+    @Query(
+        """
+        SELECT
+            r.id AS roomId,
+            r.name AS roomName,
+            r.modifiedAt AS roomModifiedAt,
+            bp.widthGridUnits AS widthGridUnits,
+            bp.heightGridUnits AS heightGridUnits,
+            bp.modifiedAt AS blueprintModifiedAt,
+            (SELECT COUNT(*) FROM mp_room_walls w WHERE w.roomId = r.id) AS wallCount,
+            (
+                SELECT COUNT(*) FROM mp_wall_openings o
+                INNER JOIN mp_room_walls w2 ON o.wallId = w2.id
+                WHERE w2.roomId = r.id
+            ) AS openingCount
+        FROM mp_rooms r
+        LEFT JOIN mp_floors f ON r.floorId = f.id
+        LEFT JOIN mp_buildings b ON f.buildingId = b.id
+        LEFT JOIN mp_areas a ON b.areaId = a.id
+        LEFT JOIN mp_room_blueprints bp ON bp.roomId = r.id
+        WHERE r.isDeleted = 0
+          AND (
+              r.floorId IS NULL
+              OR (
+                  f.id IS NOT NULL
+                  AND f.isDeleted = 0
+                  AND (
+                      f.buildingId IS NULL
+                      OR (
+                          b.id IS NOT NULL
+                          AND b.isDeleted = 0
+                          AND (b.areaId IS NULL OR (a.id IS NOT NULL AND a.isDeleted = 0))
+                      )
+                  )
+              )
+          )
+        ORDER BY COALESCE(bp.modifiedAt, r.modifiedAt) DESC, r.createdAt ASC, r.id ASC
+        """
+    )
+    suspend fun getActiveRoomBlueprintSummariesOnce(): List<ActiveRoomBlueprintRow>
+
+    // -------------------------------------------------------------------------
+    // BLUEPRINT METADATA
+    // -------------------------------------------------------------------------
+
+    @Upsert
+    suspend fun upsertBlueprint(blueprint: MemoryPalaceBlueprintEntity)
+
+    @Query("SELECT * FROM mp_room_blueprints WHERE roomId = :roomId LIMIT 1")
+    fun observeBlueprintByRoomId(roomId: String): Flow<MemoryPalaceBlueprintEntity?>
+
+    @Query("SELECT * FROM mp_room_blueprints WHERE roomId = :roomId LIMIT 1")
+    suspend fun getBlueprintByRoomId(roomId: String): MemoryPalaceBlueprintEntity?
+
+    @Query(
+        """
+        UPDATE mp_room_blueprints
+        SET widthGridUnits = :widthGridUnits,
+            heightGridUnits = :heightGridUnits,
+            modifiedAt = :modifiedAt
+        WHERE roomId = :roomId
+        """
+    )
+    suspend fun updateBlueprintDimensions(
+        roomId: String,
+        widthGridUnits: Int,
+        heightGridUnits: Int,
+        modifiedAt: Long
+    ): Int
+
+    @Query("UPDATE mp_room_blueprints SET modifiedAt = :modifiedAt WHERE roomId = :roomId")
+    suspend fun touchBlueprintModifiedAt(roomId: String, modifiedAt: Long): Int
+
+    // -------------------------------------------------------------------------
+    // WALLS
+    // -------------------------------------------------------------------------
+
+    @Upsert
+    suspend fun upsertWall(wall: MemoryPalaceWallEntity)
+
+    @Upsert
+    suspend fun upsertWalls(walls: List<MemoryPalaceWallEntity>)
+
+    @Query("SELECT * FROM mp_room_walls WHERE roomId = :roomId ORDER BY sortOrder ASC, createdAt ASC, id ASC")
+    fun observeWallsForRoom(roomId: String): Flow<List<MemoryPalaceWallEntity>>
+
+    @Query("SELECT * FROM mp_room_walls WHERE roomId = :roomId ORDER BY sortOrder ASC, createdAt ASC, id ASC")
+    suspend fun getWallsForRoomOnce(roomId: String): List<MemoryPalaceWallEntity>
+
+    @Query("SELECT * FROM mp_room_walls WHERE id = :wallId LIMIT 1")
+    suspend fun getWallById(wallId: String): MemoryPalaceWallEntity?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM mp_room_walls WHERE roomId = :roomId")
+    suspend fun getMaxWallSortOrder(roomId: String): Int
+
+    @Query(
+        """
+        UPDATE mp_room_walls
+        SET startGridX = :startGridX,
+            startGridY = :startGridY,
+            endGridX = :endGridX,
+            endGridY = :endGridY,
+            thicknessInches = :thicknessInches,
+            modifiedAt = :modifiedAt
+        WHERE id = :wallId
+        """
+    )
+    suspend fun updateWallGeometry(
+        wallId: String,
+        startGridX: Int,
+        startGridY: Int,
+        endGridX: Int,
+        endGridY: Int,
+        thicknessInches: Double,
+        modifiedAt: Long
+    ): Int
+
+    @Query("DELETE FROM mp_room_walls WHERE id = :wallId")
+    suspend fun deleteWallById(wallId: String): Int
+
+    @Query("DELETE FROM mp_room_walls WHERE roomId = :roomId")
+    suspend fun deleteWallsForRoom(roomId: String): Int
+
+    // -------------------------------------------------------------------------
+    // OPENINGS (DOORS & WINDOWS)
+    // -------------------------------------------------------------------------
+
+    @Upsert
+    suspend fun upsertOpening(opening: MemoryPalaceOpeningEntity)
+
+    @Upsert
+    suspend fun upsertOpenings(openings: List<MemoryPalaceOpeningEntity>)
+
+    @Query(
+        """
+        SELECT o.* FROM mp_wall_openings o
+        INNER JOIN mp_room_walls w ON o.wallId = w.id
+        WHERE w.roomId = :roomId
+        ORDER BY w.sortOrder ASC, o.offsetInches ASC, o.sortOrder ASC, o.id ASC
+        """
+    )
+    fun observeOpeningsForRoom(roomId: String): Flow<List<MemoryPalaceOpeningEntity>>
+
+    @Query(
+        """
+        SELECT o.* FROM mp_wall_openings o
+        INNER JOIN mp_room_walls w ON o.wallId = w.id
+        WHERE w.roomId = :roomId
+        ORDER BY w.sortOrder ASC, o.offsetInches ASC, o.sortOrder ASC, o.id ASC
+        """
+    )
+    suspend fun getOpeningsForRoomOnce(roomId: String): List<MemoryPalaceOpeningEntity>
+
+    @Query("SELECT * FROM mp_wall_openings WHERE wallId = :wallId ORDER BY offsetInches ASC, sortOrder ASC, id ASC")
+    suspend fun getOpeningsForWallOnce(wallId: String): List<MemoryPalaceOpeningEntity>
+
+    @Query("SELECT * FROM mp_wall_openings WHERE id = :openingId LIMIT 1")
+    suspend fun getOpeningById(openingId: String): MemoryPalaceOpeningEntity?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM mp_wall_openings WHERE wallId = :wallId")
+    suspend fun getMaxOpeningSortOrder(wallId: String): Int
+
+    @Query(
+        """
+        UPDATE mp_wall_openings
+        SET openingType = :openingType,
+            offsetInches = :offsetInches,
+            widthInches = :widthInches,
+            modifiedAt = :modifiedAt
+        WHERE id = :openingId
+        """
+    )
+    suspend fun updateOpeningGeometry(
+        openingId: String,
+        openingType: String,
+        offsetInches: Int,
+        widthInches: Int,
+        modifiedAt: Long
+    ): Int
+
+    @Query("DELETE FROM mp_wall_openings WHERE id = :openingId")
+    suspend fun deleteOpeningById(openingId: String): Int
+
+    @Query("DELETE FROM mp_wall_openings WHERE wallId = :wallId")
+    suspend fun deleteOpeningsForWall(wallId: String): Int
+
+    @Query(
+        """
+        DELETE FROM mp_wall_openings
+        WHERE wallId IN (SELECT id FROM mp_room_walls WHERE roomId = :roomId)
+        """
+    )
+    suspend fun deleteOpeningsForRoom(roomId: String): Int
+
+    // -------------------------------------------------------------------------
+    // ATOMIC MULTI-TABLE TRANSACTIONS
+    // -------------------------------------------------------------------------
+
+    @Upsert
+    suspend fun upsertRoomInternal(room: MemoryPalaceRoomEntity)
+
+    @Transaction
+    suspend fun createRoomAndBlueprintTransaction(
+        room: MemoryPalaceRoomEntity,
+        blueprint: MemoryPalaceBlueprintEntity
+    ) {
+        upsertRoomInternal(room)
+        upsertBlueprint(blueprint)
+    }
+
+    @Transaction
+    suspend fun deleteWallAndOpeningsTransaction(
+        wallId: String,
+        roomId: String,
+        modifiedAt: Long
+    ): Int {
+        deleteOpeningsForWall(wallId)
+        val deletedWalls = deleteWallById(wallId)
+        if (deletedWalls > 0) {
+            touchBlueprintModifiedAt(roomId, modifiedAt)
+        }
+        return deletedWalls
+    }
+
+    @Transaction
+    suspend fun replaceBlueprintStateTransaction(
+        blueprint: MemoryPalaceBlueprintEntity,
+        walls: List<MemoryPalaceWallEntity>,
+        openings: List<MemoryPalaceOpeningEntity>
+    ) {
+        deleteOpeningsForRoom(blueprint.roomId)
+        deleteWallsForRoom(blueprint.roomId)
+        upsertBlueprint(blueprint)
+        if (walls.isNotEmpty()) {
+            upsertWalls(walls)
+        }
+        if (openings.isNotEmpty()) {
+            upsertOpenings(openings)
+        }
+    }
+}

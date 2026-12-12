@@ -630,7 +630,10 @@ interface SavedAreaDao {
         MemoryPalaceAreaEntity::class,
         MemoryPalaceBuildingEntity::class,
         MemoryPalaceFloorEntity::class,
-        MemoryPalaceRoomEntity::class
+        MemoryPalaceRoomEntity::class,
+        MemoryPalaceBlueprintEntity::class,
+        MemoryPalaceWallEntity::class,
+        MemoryPalaceOpeningEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
     exportSchema = true
@@ -649,6 +652,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun habitsDao(): HabitsDao
     abstract fun expenseDao(): ExpenseDao
     abstract fun memoryPalaceDao(): MemoryPalaceDao
+    abstract fun memoryPalaceBlueprintDao(): MemoryPalaceBlueprintDao
 
     companion object {
         @Volatile
@@ -1163,6 +1167,75 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_room_blueprints` (
+                        `roomId` TEXT NOT NULL,
+                        `widthGridUnits` INTEGER NOT NULL,
+                        `heightGridUnits` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`roomId`),
+                        FOREIGN KEY(`roomId`) REFERENCES `mp_rooms`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_room_blueprints_modifiedAt` ON `mp_room_blueprints` (`modifiedAt`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_room_walls` (
+                        `id` TEXT NOT NULL,
+                        `roomId` TEXT NOT NULL,
+                        `startGridX` INTEGER NOT NULL,
+                        `startGridY` INTEGER NOT NULL,
+                        `endGridX` INTEGER NOT NULL,
+                        `endGridY` INTEGER NOT NULL,
+                        `thicknessInches` REAL NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`roomId`) REFERENCES `mp_room_blueprints`(`roomId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_room_walls_roomId` ON `mp_room_walls` (`roomId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_room_walls_roomId_sortOrder` ON `mp_room_walls` (`roomId`, `sortOrder`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_wall_openings` (
+                        `id` TEXT NOT NULL,
+                        `wallId` TEXT NOT NULL,
+                        `openingType` TEXT NOT NULL,
+                        `offsetInches` INTEGER NOT NULL,
+                        `widthInches` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`wallId`) REFERENCES `mp_room_walls`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_wall_openings_wallId` ON `mp_wall_openings` (`wallId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_wall_openings_wallId_offsetInches` ON `mp_wall_openings` (`wallId`, `offsetInches`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -1177,7 +1250,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .fallbackToDestructiveMigration(false)
                     .build().also { instance = it }
