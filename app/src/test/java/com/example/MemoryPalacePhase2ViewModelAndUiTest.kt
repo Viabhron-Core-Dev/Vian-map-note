@@ -83,6 +83,18 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         assertTrue("Condition was not satisfied within ${timeoutMs}ms", condition())
     }
 
+    private fun waitForUiCondition(
+        timeoutMillis: Long = 5_000L,
+        condition: () -> Boolean
+    ) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            runCatching(condition).getOrDefault(false)
+        }
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        composeRule.waitForIdle()
+    }
+
     // -------------------------------------------------------------------------
     // VIEWMODEL TESTS
     // -------------------------------------------------------------------------
@@ -231,12 +243,14 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         composeRule.onNodeWithTag("blueprint_create_room_height_input").performTextInput("10")
         composeRule.onNodeWithTag("blueprint_create_room_confirm").performClick()
 
-        // Full-screen 2D blueprint editor opens with room name, dimensions, tools, and canvas
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("blueprint_editor_root").assertIsDisplayed()
-                true
-            }.getOrDefault(false)
+        // Full-screen 2D blueprint editor opens and completes async loadRoom() with room name & dimensions
+        waitForUiCondition {
+            composeRule.onNodeWithTag("blueprint_editor_root").assertIsDisplayed()
+            composeRule.onNodeWithTag("blueprint_editor_room_title")
+                .assertTextContains("Reading Room", substring = true)
+            composeRule.onNodeWithTag("blueprint_editor_dimensions_subtitle")
+                .assertTextContains("14 × 10 ft", substring = true)
+            true
         }
         composeRule.onNodeWithTag("blueprint_editor_room_title").assertTextContains("Reading Room", substring = true)
         composeRule.onNodeWithTag("blueprint_editor_dimensions_subtitle").assertTextContains("14 × 10 ft", substring = true)
@@ -337,10 +351,13 @@ class MemoryPalacePhase2ViewModelAndUiTest {
     }
 
     @Test
-    fun ui_04_backNavigationAndPersistenceAfterReopeningRoomBlueprint(): Unit = runBlocking {
-        val room = repository.createRoomWithBlueprint("Vault", 12, 10).getOrThrow()
-        val wall = repository.addWall(room.roomId, BlueprintGridPoint(0, 0), BlueprintGridPoint(6, 0)).getOrThrow()
-        repository.addOpening(wall.id, BlueprintOpeningType.WINDOW, offsetInches = 18, widthInches = 36).getOrThrow()
+    fun ui_04_backNavigationAndPersistenceAfterReopeningRoomBlueprint() {
+        val room = runBlocking {
+            val created = repository.createRoomWithBlueprint("Vault", 12, 10).getOrThrow()
+            val wall = repository.addWall(created.roomId, BlueprintGridPoint(0, 0), BlueprintGridPoint(6, 0)).getOrThrow()
+            repository.addOpening(wall.id, BlueprintOpeningType.WINDOW, offsetInches = 18, widthInches = 36).getOrThrow()
+            created
+        }
 
         composeRule.setContent {
             MyApplicationTheme {
@@ -352,41 +369,45 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         }
 
         // Picker displays saved room summary with 1 wall and 1 opening
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").assertIsDisplayed()
-                true
-            }.getOrDefault(false)
+        waitForUiCondition {
+            composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").assertIsDisplayed()
+            true
+        }
+        composeRule.onNodeWithText("Vault", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1 wall(s) · 1 opening(s)", substring = true).assertIsDisplayed()
+
+        // Open editor and wait for async blueprint load to render summary footer
+        composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").performClick()
+        waitForUiCondition {
+            composeRule.onNodeWithTag("blueprint_editor_root").assertIsDisplayed()
+            composeRule.onNodeWithTag("blueprint_summary_footer")
+                .assertTextContains("Walls: 1 · Doors: 0 · Windows: 1", substring = true)
+            true
+        }
+        composeRule.onNodeWithTag("blueprint_editor_room_title").assertTextContains("Vault", substring = true)
+        composeRule.onNodeWithTag("blueprint_summary_footer")
+            .assertTextContains("Walls: 1 · Doors: 0 · Windows: 1", substring = true)
+
+        // Navigate back to picker and wait for Room Flow summary emission before reopening
+        composeRule.onNodeWithTag("blueprint_editor_back_button").performClick()
+        waitForUiCondition {
+            composeRule.onNodeWithTag("blueprint_picker_root").assertIsDisplayed()
+            composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").assertIsDisplayed()
+            true
         }
         composeRule.onNodeWithText("1 wall(s) · 1 opening(s)", substring = true).assertIsDisplayed()
 
-        // Open editor
-        composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("blueprint_editor_root").assertIsDisplayed()
-                true
-            }.getOrDefault(false)
-        }
-        composeRule.onNodeWithTag("blueprint_summary_footer").assertTextContains("Walls: 1 · Doors: 0 · Windows: 1", substring = true)
-
-        // Navigate back to picker
-        composeRule.onNodeWithTag("blueprint_editor_back_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("blueprint_picker_root").assertIsDisplayed()
-                true
-            }.getOrDefault(false)
-        }
-
         // Reopen the same room and verify persisted wall & window remain intact
         composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("blueprint_summary_footer").assertTextContains("Walls: 1 · Doors: 0 · Windows: 1", substring = true)
-                true
-            }.getOrDefault(false)
+        waitForUiCondition {
+            composeRule.onNodeWithTag("blueprint_editor_root").assertIsDisplayed()
+            composeRule.onNodeWithTag("blueprint_summary_footer")
+                .assertTextContains("Walls: 1 · Doors: 0 · Windows: 1", substring = true)
+            true
         }
+        composeRule.onNodeWithTag("blueprint_editor_room_title").assertTextContains("Vault", substring = true)
+        composeRule.onNodeWithTag("blueprint_summary_footer")
+            .assertTextContains("Walls: 1 · Doors: 0 · Windows: 1", substring = true)
     }
 
     @Test

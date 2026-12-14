@@ -399,5 +399,29 @@
 * **Known issues / follow-up**:
   - Export/push workspace to GitHub via AI Studio settings, confirm GitHub Actions green run, and run on-device QA using the provided verification guide.
 
+---
 
-
+### Entry — 2026-12-14 (Memory Palace — Fix CI UI Test Failures: `ui_01` & `ui_04`)
+* **Timestamp**: 2026-12-14T12:18:30-08:00
+* **Requested**: Fix only the two failing Memory Palace Compose UI tests from GitHub Actions #21 (`49315639768`) on `Viabhron-Core-Dev/Vian-map-note` `main` (`2bd994f8ac19635aedd70a035fbd0aebc4c030fd`): `ui_01_pickerCreatesRoomOpensEditorAndDisplaysRoomAndTools` and `ui_04_backNavigationAndPersistenceAfterReopeningRoomBlueprint`, without redesigning Memory Palace or modifying unrelated features.
+* **Exact files touched**:
+  - `app/src/test/java/com/example/MemoryPalacePhase2ViewModelAndUiTest.kt`
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_005.md`
+  - Security cleanup (session start): deleted container-regenerated `debug.keystore`, `debug.keystore.base64`, `.env`, and `.build-outputs/app-debug.apk`.
+* **What was actually done**:
+  - Verified live GitHub `main` HEAD `2bd994f8ac19635aedd70a035fbd0aebc4c030fd` matched local workspace 157/157 tracked blobs with 0 diffs before editing. Verified Room schema remained strictly at v9 (`4.json`..`9.json` untouched).
+  - Inspected `MemoryPalaceBlueprintPickerHost.kt`, `RoomBlueprintEditorScreen.kt`, `RoomBlueprintViewModel.kt`, `MemoryPalaceBlueprintEntities.kt`, `MemoryPalaceBlueprintRepository.kt`, `MemoryPalacePhase2ViewModelAndUiTest.kt`, and `NotesStage1Test.kt`. Confirmed production loading, persistence, and `observeActiveRoomBlueprintSummaries()` Flow behavior are sound and both CI failures were test synchronization/scheduling defects.
+  - Added `waitForUiCondition` helper in `MemoryPalacePhase2ViewModelAndUiTest.kt` that idles `Looper.getMainLooper()` inside `composeRule.waitUntil(timeoutMillis = 5_000L)` and calls `composeRule.waitForIdle()`.
+  - Fixed `ui_01_pickerCreatesRoomOpensEditorAndDisplaysRoomAndTools`: waited for `blueprint_editor_root`, room title `"Reading Room"`, and dimensions `"14 × 10 ft"` to finish async `loadRoom(selectedRoom)` before asserting, while preserving all explicit title, dimension, tool, canvas, undo-disabled, and `!closed` assertions.
+  - Fixed `ui_04_backNavigationAndPersistenceAfterReopeningRoomBlueprint`: removed test-level `: Unit = runBlocking` (which held `BlockingEventLoop` on the Android main thread during Compose `collectAsState` Room Flow collection), isolated only the 3 Room setup calls inside a bounded `runBlocking { ... }` block before `composeRule.setContent`, and synchronized initial picker summary load, first editor async load (`blueprint_summary_footer`), Back-to-picker Room Flow re-emission (`blueprint_picker_item_${room.roomId}`), and reopened editor persistence verification via `waitForUiCondition`.
+* **How it was verified**:
+  - Local Gradle verification only (all executed via `env -u JAVA_TOOL_OPTIONS`):
+    * Targeted `ui_01` + `ui_04` with `--rerun-tasks`: `BUILD SUCCESSFUL`.
+    * Full suite `:app:prepareRobolectricDependencies :app:compileDebugKotlin :app:testDebugUnitTest --rerun --console=plain`: `BUILD SUCCESSFUL` — **252/252 passed** across all 15 suites (`0` failures, `0` errors, `0` skipped), including `MemoryPalacePhase1Test` (7/7), `MemoryPalacePhase2GeometryTest` (7/7), `MemoryPalacePhase2RepositoryAndMigrationTest` (8/8), and `MemoryPalacePhase2ViewModelAndUiTest` (11/11).
+    * `:app:lintDebug :app:assembleDebug --console=plain`: `BUILD SUCCESSFUL` — `:app:lintDebug` reported **0 errors**, 72 pre-existing warnings, **0 issues** in `MemoryPalacePhase2ViewModelAndUiTest.kt`; `:app:assembleDebug` built `app/build/outputs/apk/debug/app-debug.apk` (`76,811,151` bytes).
+  - **Not tested**: Live `git push` / GitHub Actions workflow execution (`.git` and GitHub push credentials are absent in this container); physical Android device QA.
+* **Deviations from request**:
+  - Could not commit/push to GitHub or trigger a live GitHub Actions run directly from this container because `.git` and GitHub push auth are unavailable here. Code scope had zero deviations (only `MemoryPalacePhase2ViewModelAndUiTest.kt` + required `BLUEPRINT.md` and `receipts/RECEIPTS_005.md` docs were modified).
+* **Known issues / follow-up**:
+  - Export/push workspace to GitHub via AI Studio settings to trigger GitHub Actions and verify live CI green run + debug APK artifact upload; run on-device QA for Memory Palace room creation, Back navigation, and reopen persistence.
