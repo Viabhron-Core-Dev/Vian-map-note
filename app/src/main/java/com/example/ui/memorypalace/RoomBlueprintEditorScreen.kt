@@ -11,17 +11,25 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -255,6 +263,9 @@ fun RoomBlueprintEditorScreen(
                     onAddDoorToWall = { viewModel.openAddOpeningDialog(it.id, BlueprintOpeningType.DOOR) },
                     onAddWindowToWall = { viewModel.openAddOpeningDialog(it.id, BlueprintOpeningType.WINDOW) },
                     onDeleteWall = { viewModel.requestDeleteWall(it.id) },
+                    onResizeOpening = { opening, deltaInches ->
+                        viewModel.resizeOpeningByDelta(opening.id, deltaInches)
+                    },
                     onEditOpening = { viewModel.openEditOpeningDialog(it.id) },
                     onDeleteOpening = { viewModel.deleteOpening(it.id) }
                 )
@@ -265,6 +276,7 @@ fun RoomBlueprintEditorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
             when {
                 uiState.isLoading -> {
@@ -501,8 +513,8 @@ private fun BlueprintToolbarStrip(
                 else -> when (activeTool) {
                     BlueprintEditorTool.SELECT -> "Tap a wall or opening to inspect/edit; drag canvas to pan; pinch to zoom."
                     BlueprintEditorTool.WALL -> "Tap two grid intersections or drag between intersections to draw a wall."
-                    BlueprintEditorTool.DOOR -> "Tap an existing wall to place a 36 in Door."
-                    BlueprintEditorTool.WINDOW -> "Tap an existing wall to place a 36 in Window."
+                    BlueprintEditorTool.DOOR -> "Tap an existing wall to place a ${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(BlueprintCoordinateConvention.DEFAULT_DOOR_WIDTH_INCHES)} Door."
+                    BlueprintEditorTool.WINDOW -> "Tap an existing wall to place a ${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(BlueprintCoordinateConvention.DEFAULT_WINDOW_WIDTH_INCHES)} Window."
                 }
             }
 
@@ -1237,6 +1249,7 @@ private fun BlueprintBottomInspectorBar(
     onAddDoorToWall: (BlueprintWall) -> Unit,
     onAddWindowToWall: (BlueprintWall) -> Unit,
     onDeleteWall: (BlueprintWall) -> Unit,
+    onResizeOpening: (BlueprintWallOpening, Int) -> Unit,
     onEditOpening: (BlueprintWallOpening) -> Unit,
     onDeleteOpening: (BlueprintWallOpening) -> Unit
 ) {
@@ -1247,7 +1260,15 @@ private fun BlueprintBottomInspectorBar(
             .fillMaxWidth()
             .testTag("blueprint_selection_bar")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars
+                        .union(WindowInsets.ime)
+                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                )
+        ) {
             HorizontalDivider(color = SurfaceBorderLight)
             when {
                 selectedWall != null -> {
@@ -1324,13 +1345,15 @@ private fun BlueprintBottomInspectorBar(
                 }
 
                 selectedOpening != null -> {
+                    val step = BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES
+                    val widthLabel = MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(selectedOpening.widthInches)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "${selectedOpening.type.displayLabel} · Width ${selectedOpening.widthInches} in · Offset ${selectedOpening.offsetInches} in",
+                            text = "${selectedOpening.type.displayLabel} · Width $widthLabel · Offset ${selectedOpening.offsetInches} in",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = TextDarkPrimary,
@@ -1338,9 +1361,33 @@ private fun BlueprintBottomInspectorBar(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            OutlinedButton(
+                                onClick = { onResizeOpening(selectedOpening, -step) },
+                                enabled = !isSaving && selectedOpening.widthInches > BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES,
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_opening_shrink")
+                            ) {
+                                Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("$step in", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onResizeOpening(selectedOpening, step) },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_opening_grow")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text("$step in", fontSize = 12.sp)
+                            }
                             OutlinedButton(
                                 onClick = { onEditOpening(selectedOpening) },
                                 enabled = !isSaving,
@@ -1633,10 +1680,14 @@ private fun OpeningEditDialog(
     onDismiss: () -> Unit,
     onConfirm: (type: BlueprintOpeningType, offsetInches: Int, widthInches: Int) -> Unit
 ) {
+    val step = BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES
+    val minWidth = BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES
     var selectedType by remember(state.wallId, state.openingId) { mutableStateOf(state.type) }
     var offsetInput by remember(state.wallId, state.openingId) { mutableStateOf(state.offsetInches.toString()) }
     var widthInput by remember(state.wallId, state.openingId) { mutableStateOf(state.widthInches.toString()) }
     var localError by remember { mutableStateOf<String?>(null) }
+
+    val parsedWidth = widthInput.toIntOrNull()
 
     AlertDialog(
         modifier = Modifier.testTag("blueprint_opening_dialog"),
@@ -1650,10 +1701,13 @@ private fun OpeningEditDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Owning wall length: ${MemoryPalaceBlueprintGeometry.formatInchesReadable(state.wallLengthInches)}. " +
-                        "Minimum width: ${BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES} in.",
+                        "Width adjusts in $step-inch (1-tile) steps (min $minWidth in).",
                     fontSize = 12.sp,
                     color = TextDarkSecondary
                 )
@@ -1661,7 +1715,17 @@ private fun OpeningEditDialog(
                     BlueprintOpeningType.entries.forEach { option ->
                         FilterChip(
                             selected = selectedType == option,
-                            onClick = { selectedType = option; localError = null },
+                            onClick = {
+                                selectedType = option
+                                if (!state.isEditing) {
+                                    val maxSnapped = (state.wallLengthInches / step) * step
+                                    val nextDefault = option.defaultWidthInches
+                                        .coerceAtMost(maxSnapped)
+                                        .coerceAtLeast(minWidth)
+                                    widthInput = nextDefault.toString()
+                                }
+                                localError = null
+                            },
                             label = { Text(option.displayLabel, fontSize = 12.sp) },
                             modifier = Modifier.testTag("blueprint_opening_type_${option.storageKey.lowercase()}")
                         )
@@ -1678,18 +1742,72 @@ private fun OpeningEditDialog(
                 OutlinedTextField(
                     value = widthInput,
                     onValueChange = { widthInput = it.filter { ch -> ch.isDigit() }; localError = null },
-                    label = { Text("Opening width (inches)") },
+                    label = { Text("Opening width (12 in / 1-tile steps)") },
+                    supportingText = {
+                        if (parsedWidth != null) {
+                            Text(
+                                text = MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(parsedWidth),
+                                fontSize = 11.sp
+                            )
+                        }
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag("blueprint_opening_width_input")
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(24, 30, 36, 48).forEach { preset ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val current = widthInput.toIntOrNull() ?: state.widthInches
+                            val next = (current - step).coerceAtLeast(minWidth)
+                            widthInput = next.toString()
+                            localError = null
+                        },
+                        enabled = (parsedWidth ?: state.widthInches) > minWidth,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 38.dp)
+                            .testTag("blueprint_opening_width_decrease")
+                    ) {
+                        Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("$step in (-1 tile)", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val current = widthInput.toIntOrNull() ?: state.widthInches
+                            val next = current + step
+                            widthInput = next.toString()
+                            localError = null
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 38.dp)
+                            .testTag("blueprint_opening_width_increase")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("$step in (+1 tile)", fontSize = 11.sp)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(12, 24, 36, 48, 60).forEach { preset ->
                         OutlinedButton(
                             onClick = { widthInput = preset.toString(); localError = null },
-                            modifier = Modifier.heightIn(min = 34.dp)
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 34.dp)
+                                .testTag("blueprint_opening_width_preset_$preset")
                         ) {
-                            Text("${preset}\"", fontSize = 11.sp)
+                            Text("${preset}\"", fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 }
@@ -1709,10 +1827,20 @@ private fun OpeningEditDialog(
                 onClick = {
                     val off = offsetInput.toIntOrNull()
                     val wid = widthInput.toIntOrNull()
-                    if (off == null || wid == null) {
-                        localError = "Enter whole numbers in inches for offset and width."
-                    } else {
-                        onConfirm(selectedType, off, wid)
+                    val unchangedLegacyWidth = state.isEditing && wid == state.widthInches
+                    when {
+                        off == null || wid == null -> {
+                            localError = "Enter whole numbers in inches for offset and width."
+                        }
+                        wid < minWidth -> {
+                            localError = "${selectedType.displayLabel} width must be at least $minWidth inches (1 tile)."
+                        }
+                        !unchangedLegacyWidth && wid % step != 0 -> {
+                            localError = "${selectedType.displayLabel} width must be in $step-inch (1-tile) increments."
+                        }
+                        else -> {
+                            onConfirm(selectedType, off, wid)
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),

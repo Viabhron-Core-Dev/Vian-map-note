@@ -320,4 +320,6 @@
     <string name="blueprint_dismiss_error_cd">Dismiss error</string>
     <string name="blueprint_zoom_in_cd">Zoom in</string>
     <string name="blueprint_zoom_out_cd">Zoom out</string>
+    <string name="memory_palace_workspace_title">Memory Palace</string>
+    <string name="memory_palace_return_to_map_cd">Return to Map</string>
 </resources>

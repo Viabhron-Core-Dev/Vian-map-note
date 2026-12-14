@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,6 +64,8 @@ import com.example.data.db.AppDatabase
 import com.example.data.memorypalace.BlueprintCoordinateConvention
 import com.example.data.memorypalace.MemoryPalaceBlueprintRepository
 import com.example.data.memorypalace.RoomBlueprintSummary
+import com.example.diagnostics.DiagnosticRepository
+import com.example.diagnostics.LogSeverity
 import com.example.ui.theme.IndicatorAlert
 import com.example.ui.theme.SkyBlueBorder
 import com.example.ui.theme.SkyBlueDim
@@ -106,6 +110,22 @@ fun MemoryPalaceBlueprintPickerHost(
 
     val selectedRoom = activeRoomId
     if (selectedRoom != null) {
+        DisposableEffect(selectedRoom) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.INFO,
+                source = "BlueprintEditor",
+                description = "Entered 2D Room Blueprint Editor (roomId=$selectedRoom)",
+                stage = "BLUEPRINT_EDITOR_ENTERED"
+            )
+            onDispose {
+                DiagnosticRepository.log(
+                    severity = LogSeverity.INFO,
+                    source = "BlueprintEditor",
+                    description = "Exited 2D Room Blueprint Editor (roomId=$selectedRoom)",
+                    stage = "BLUEPRINT_EDITOR_EXITED"
+                )
+            }
+        }
         val editorViewModel: RoomBlueprintViewModel = viewModel(
             key = "mp_blueprint_editor_$selectedRoom",
             factory = RoomBlueprintViewModel.provideFactory(repository)
@@ -195,6 +215,7 @@ fun MemoryPalaceBlueprintPickerHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
                     .padding(24.dp)
                     .testTag("blueprint_picker_empty"),
                 contentAlignment = Alignment.Center
@@ -246,6 +267,7 @@ fun MemoryPalaceBlueprintPickerHost(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
                     .testTag("blueprint_picker_list"),
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)

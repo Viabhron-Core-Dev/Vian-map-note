@@ -70,6 +70,7 @@ fun MainMapScreen(
     viewModel: MapViewModel,
     modifier: Modifier = Modifier,
     onOpenNotes: () -> Unit = {},
+    onOpenMemoryPalace: () -> Unit = {},
     onRegisterControllerTeardown: ((() -> Unit)?) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -805,7 +806,8 @@ fun MainMapScreen(
                     viewModel.openModal(ActiveModal.PlaceholderTool(name, desc))
                 },
                 onOpenMemoryPalace = {
-                    viewModel.openModal(ActiveModal.MemoryPalaceWorkspace)
+                    viewModel.closeModal()
+                    onOpenMemoryPalace()
                 },
                 onOpenLogKeeper = {
                     viewModel.openModal(ActiveModal.LogKeeper)

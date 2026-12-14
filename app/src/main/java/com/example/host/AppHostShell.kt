@@ -21,40 +21,48 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.diagnostics.DiagnosticRepository
+import com.example.diagnostics.LogSeverity
 import com.example.map.activation.MapActivationBoundary
 import com.example.map.activation.MapActivationLoadingScreen
 import com.example.map.activation.MapActivationRecoveryScreen
 import com.example.map.activation.MapActivationState
 import com.example.map.activation.MapDeactivationResult
 import com.example.map.activation.MapFeatureActivation
+import com.example.ui.memorypalace.MemoryPalaceHostScreen
 import com.example.ui.notes.NotesHostScreen
 import kotlinx.coroutines.launch
 
 /**
  * Top-level host destinations for Vian Maps.
- * Map and Notes are independently activated halves of the same application:
- * entering Notes never activates Map, and entering Map never activates Notes.
+ * Map, Notes, and Memory Palace are independently activated workspaces:
+ * entering Notes or Memory Palace deactivates Map and releases MapView cleanly,
+ * while returning to Map reactivates Map cleanly.
  */
 enum class AppHostDestination {
     MAP,
-    NOTES
+    NOTES,
+    MEMORY_PALACE
 }
 
 const val EXTRA_INITIAL_DESTINATION = "com.example.host.INITIAL_DESTINATION"
 const val EXTRA_DESTINATION_MAP = "map"
 const val EXTRA_DESTINATION_NOTES = "notes"
+const val EXTRA_DESTINATION_MEMORY_PALACE = "memory_palace"
 
 fun resolveInitialHostDestination(intent: Intent?): AppHostDestination {
     val raw = intent?.getStringExtra(EXTRA_INITIAL_DESTINATION)?.trim()?.lowercase()
     return when (raw) {
         EXTRA_DESTINATION_NOTES -> AppHostDestination.NOTES
+        EXTRA_DESTINATION_MEMORY_PALACE -> AppHostDestination.MEMORY_PALACE
         else -> AppHostDestination.MAP
     }
 }
 
 /**
  * Lightweight host destination shell managing independent activation and ordered asynchronous
- * deactivation between Map and Notes without keeping Map UI composed beneath Notes.
+ * deactivation between Map, Notes, and Memory Palace without keeping Map UI composed beneath
+ * independent workspaces.
  */
 @Composable
 fun AppHostShell(
@@ -66,45 +74,79 @@ fun AppHostShell(
     val coroutineScope = rememberCoroutineScope()
     val activationState by mapFeature.state.collectAsStateWithLifecycle()
     var currentDestination by remember { mutableStateOf(initialDestination) }
-    var isTransitioningToNotes by remember { mutableStateOf(false) }
+    var isTransitioningWorkspace by remember { mutableStateOf(false) }
+    var pendingDeactivationTarget by remember { mutableStateOf<AppHostDestination?>(null) }
     var deactivationErrorMessage by remember { mutableStateOf<String?>(null) }
 
-    val openMap: () -> Unit = {
-        deactivationErrorMessage = null
-        val currentState = mapFeature.state.value
-        if (currentState !is MapActivationState.Active && currentState !is MapActivationState.Activating) {
-            mapFeature.activate(context)
+    val openMapFrom: (AppHostDestination) -> Unit = { origin ->
+        if (!isTransitioningWorkspace) {
+            deactivationErrorMessage = null
+            pendingDeactivationTarget = null
+            val currentState = mapFeature.state.value
+            val activationReason = if (origin == AppHostDestination.MAP) {
+                "MAP_RETRY"
+            } else {
+                "INTENTIONAL_RETURN_FROM_${origin.name}"
+            }
+            if (currentState !is MapActivationState.Active && currentState !is MapActivationState.Activating) {
+                DiagnosticRepository.log(
+                    severity = LogSeverity.INFO,
+                    source = "AppHostShell",
+                    description = "Intentional Map activation requested (origin=${origin.name}, reason=$activationReason)",
+                    stage = "MAP_ACTIVATION_REQUESTED"
+                )
+                mapFeature.activate(context, activationReason)
+            }
+            currentDestination = AppHostDestination.MAP
         }
-        currentDestination = AppHostDestination.MAP
     }
 
-    val openNotes: () -> Unit = {
-        if (!isTransitioningToNotes) {
+    val openIndependentWorkspace: (AppHostDestination) -> Unit = { target ->
+        if (!isTransitioningWorkspace && currentDestination != target) {
             deactivationErrorMessage = null
-            isTransitioningToNotes = true
+            pendingDeactivationTarget = target
+            isTransitioningWorkspace = true
             coroutineScope.launch {
                 try {
-                    when (val result = mapFeature.deactivate()) {
+                    val deactivationReason = "INTENTIONAL_NAVIGATION:${target.name}"
+                    DiagnosticRepository.log(
+                        severity = LogSeverity.INFO,
+                        source = "AppHostShell",
+                        description = "Deactivating Map for intentional workspace switch to ${target.name}",
+                        stage = "MAP_DEACTIVATION_REQUESTED"
+                    )
+                    when (val result = mapFeature.deactivate(deactivationReason)) {
                         is MapDeactivationResult.Deactivated,
                         is MapDeactivationResult.AlreadyInactive -> {
-                            currentDestination = AppHostDestination.NOTES
+                            pendingDeactivationTarget = null
+                            currentDestination = target
                         }
                         is MapDeactivationResult.Failed -> {
                             deactivationErrorMessage = result.message
+                            DiagnosticRepository.log(
+                                severity = LogSeverity.ERROR,
+                                source = "AppHostShell",
+                                description = "Workspace transition to ${target.name} aborted: ${result.message}",
+                                stage = "WORKSPACE_TRANSITION_FAILED",
+                                throwable = result.cause
+                            )
                         }
                     }
                 } finally {
-                    isTransitioningToNotes = false
+                    isTransitioningWorkspace = false
                 }
             }
         }
     }
 
+    val openNotes: () -> Unit = { openIndependentWorkspace(AppHostDestination.NOTES) }
+    val openMemoryPalace: () -> Unit = { openIndependentWorkspace(AppHostDestination.MEMORY_PALACE) }
+
     LaunchedEffect(currentDestination) {
         if (currentDestination == AppHostDestination.MAP &&
             mapFeature.state.value is MapActivationState.Inactive
         ) {
-            mapFeature.activate(context)
+            mapFeature.activate(context, "HOST_INITIAL_MAP")
         }
     }
 
@@ -114,13 +156,14 @@ fun AppHostShell(
                 is MapActivationState.Active -> {
                     mapFeature.Content(
                         modifier = modifier.fillMaxSize(),
-                        onOpenNotes = openNotes
+                        onOpenNotes = openNotes,
+                        onOpenMemoryPalace = openMemoryPalace
                     )
                 }
                 is MapActivationState.Failed -> {
                     MapActivationRecoveryScreen(
                         failureMessage = actState.message,
-                        onRetry = openMap,
+                        onRetry = { openMapFrom(AppHostDestination.MAP) },
                         onOpenNotes = openNotes,
                         modifier = modifier.fillMaxSize()
                     )
@@ -136,7 +179,13 @@ fun AppHostShell(
         }
         AppHostDestination.NOTES -> {
             NotesHostScreen(
-                onReturnToMap = openMap,
+                onReturnToMap = { openMapFrom(AppHostDestination.NOTES) },
+                modifier = modifier.fillMaxSize()
+            )
+        }
+        AppHostDestination.MEMORY_PALACE -> {
+            MemoryPalaceHostScreen(
+                onReturnToMap = { openMapFrom(AppHostDestination.MEMORY_PALACE) },
                 modifier = modifier.fillMaxSize()
             )
         }
@@ -144,8 +193,12 @@ fun AppHostShell(
 
     val pendingDeactivationError = deactivationErrorMessage
     if (pendingDeactivationError != null) {
+        val retryTarget = pendingDeactivationTarget ?: AppHostDestination.NOTES
         AlertDialog(
-            onDismissRequest = { deactivationErrorMessage = null },
+            onDismissRequest = {
+                deactivationErrorMessage = null
+                pendingDeactivationTarget = null
+            },
             modifier = Modifier.testTag("map_deactivation_error_dialog"),
             title = {
                 Text(text = stringResource(id = R.string.map_deactivation_error_title))
@@ -160,7 +213,7 @@ fun AppHostShell(
             },
             confirmButton = {
                 Button(
-                    onClick = openNotes,
+                    onClick = { openIndependentWorkspace(retryTarget) },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("map_deactivation_retry_button")
@@ -170,7 +223,10 @@ fun AppHostShell(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { deactivationErrorMessage = null },
+                    onClick = {
+                        deactivationErrorMessage = null
+                        pendingDeactivationTarget = null
+                    },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("map_deactivation_dismiss_button")

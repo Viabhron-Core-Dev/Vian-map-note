@@ -12,6 +12,8 @@ import com.example.data.memorypalace.BlueprintWallOpening
 import com.example.data.memorypalace.MemoryPalaceBlueprintGeometry
 import com.example.data.memorypalace.MemoryPalaceBlueprintRepository
 import com.example.data.memorypalace.RoomBlueprint
+import com.example.diagnostics.DiagnosticRepository
+import com.example.diagnostics.LogSeverity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -144,6 +146,12 @@ class RoomBlueprintViewModel(
     fun loadRoom(roomId: String) {
         val trimmedId = roomId.trim()
         if (trimmedId.isEmpty()) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "BlueprintEditor",
+                description = "Room load rejected: blank roomId",
+                stage = "ROOM_LOAD_FAILED"
+            )
             _uiState.update {
                 it.copy(
                     isLoading = false,
@@ -167,6 +175,12 @@ class RoomBlueprintViewModel(
             }
             initResult.fold(
                 onSuccess = { loaded ->
+                    DiagnosticRepository.log(
+                        severity = LogSeverity.INFO,
+                        source = "BlueprintEditor",
+                        description = "Loaded room blueprint (roomId=$trimmedId, size=${loaded.dimensions.widthGridUnits}x${loaded.dimensions.heightGridUnits}ft, walls=${loaded.walls.size}, openings=${loaded.openings.size})",
+                        stage = "ROOM_LOADED"
+                    )
                     _uiState.update { state ->
                         state.copy(
                             roomId = trimmedId,
@@ -180,10 +194,18 @@ class RoomBlueprintViewModel(
                     startObservingBlueprint(trimmedId)
                 },
                 onFailure = { error ->
+                    val message = error.message ?: "Unable to load room blueprint."
+                    DiagnosticRepository.log(
+                        severity = LogSeverity.ERROR,
+                        source = "BlueprintEditor",
+                        description = "Room load failed (roomId=$trimmedId): $message",
+                        stage = "ROOM_LOAD_FAILED",
+                        throwable = error
+                    )
                     _uiState.update { state ->
                         state.copy(
                             isLoading = false,
-                            loadError = error.message ?: "Unable to load room blueprint."
+                            loadError = message
                         )
                     }
                 }
@@ -520,6 +542,11 @@ class RoomBlueprintViewModel(
     ) {
         val bp = _uiState.value.blueprint ?: return
         runPersistedMutation(
+            operationName = "WALL_CREATE",
+            successStage = "WALL_CREATED",
+            successLogDetail = { wall ->
+                "roomId=${bp.roomId}, wallId=${wall.id}, start=(${wall.start.x},${wall.start.y}), end=(${wall.end.x},${wall.end.y}), length=${MemoryPalaceBlueprintGeometry.formatLengthFeet(wall.lengthFeet)}"
+            },
             statusOnSuccess = { wall ->
                 "Wall added (${MemoryPalaceBlueprintGeometry.formatLengthFeet(wall.lengthFeet)})."
             },
@@ -546,7 +573,13 @@ class RoomBlueprintViewModel(
         end: BlueprintGridPoint,
         thicknessInches: Double? = null
     ) {
+        val roomId = _uiState.value.blueprint?.roomId ?: "unknown"
         runPersistedMutation(
+            operationName = "WALL_EDIT",
+            successStage = "WALL_EDITED",
+            successLogDetail = { wall ->
+                "roomId=$roomId, wallId=${wall.id}, start=(${wall.start.x},${wall.start.y}), end=(${wall.end.x},${wall.end.y}), thickness=${MemoryPalaceBlueprintGeometry.formatThicknessInches(wall.thicknessInches)}"
+            },
             statusOnSuccess = { wall ->
                 "Wall updated (${MemoryPalaceBlueprintGeometry.formatLengthFeet(wall.lengthFeet)})."
             },
@@ -612,7 +645,13 @@ class RoomBlueprintViewModel(
     }
 
     private fun executeDeleteWall(wallId: String, confirmDeleteOpenings: Boolean) {
+        val roomId = _uiState.value.blueprint?.roomId ?: "unknown"
         runPersistedMutation(
+            operationName = "WALL_DELETE",
+            successStage = "WALL_DELETED",
+            successLogDetail = { outcome ->
+                "roomId=$roomId, wallId=${outcome.deletedWallId}, deletedOpenings=${outcome.deletedOpeningCount}"
+            },
             statusOnSuccess = { outcome ->
                 if (outcome.deletedOpeningCount > 0) {
                     "Wall and ${outcome.deletedOpeningCount} opening(s) deleted."
@@ -641,9 +680,15 @@ class RoomBlueprintViewModel(
         offsetInches: Int,
         widthInches: Int
     ) {
+        val roomId = _uiState.value.blueprint?.roomId ?: "unknown"
         runPersistedMutation(
+            operationName = "OPENING_PLACE",
+            successStage = "OPENING_PLACED",
+            successLogDetail = { opening ->
+                "roomId=$roomId, wallId=${opening.wallId}, openingId=${opening.id}, type=${opening.type.storageKey}, offsetIn=${opening.offsetInches}, widthIn=${opening.widthInches}"
+            },
             statusOnSuccess = { opening ->
-                "${opening.type.displayLabel} placed (${opening.widthInches} in)."
+                "${opening.type.displayLabel} placed (${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(opening.widthInches)})."
             },
             action = {
                 repository.addOpening(
@@ -675,9 +720,52 @@ class RoomBlueprintViewModel(
         offsetInches: Int,
         widthInches: Int
     ) {
+        val bp = _uiState.value.blueprint ?: return
+        val existing = bp.openingById(openingId)
+        val wall = existing?.let { bp.wallById(it.wallId) }
+        val isWidthChanged = existing == null || existing.widthInches != widthInches
+
+        if (isWidthChanged && wall != null) {
+            val validation = MemoryPalaceBlueprintGeometry.validateOpeningResize(
+                wall = wall,
+                openingType = type,
+                offsetInches = offsetInches,
+                newWidthInches = widthInches,
+                existingOpeningsOnWall = bp.openingsForWall(wall.id),
+                ignoreOpeningId = openingId
+            )
+            if (validation is BlueprintValidationResult.Invalid) {
+                DiagnosticRepository.log(
+                    severity = LogSeverity.WARNING,
+                    source = "BlueprintEditor",
+                    description = "Opening resize rejected (roomId=${bp.roomId}, openingId=$openingId, widthIn=$widthInches, code=${validation.code}): ${validation.message}",
+                    stage = "BLUEPRINT_SAVE_FAILED"
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        openingDialog = state.openingDialog?.copy(errorMessage = validation.message),
+                        errorMessage = validation.message
+                    )
+                }
+                return
+            }
+        }
+
+        val previousWidth = existing?.widthInches
+        val opName = if (isWidthChanged) "OPENING_RESIZE" else "OPENING_EDIT"
+        val stage = if (isWidthChanged) "OPENING_RESIZED" else "OPENING_UPDATED"
         runPersistedMutation(
+            operationName = opName,
+            successStage = stage,
+            successLogDetail = { opening ->
+                "roomId=${bp.roomId}, wallId=${opening.wallId}, openingId=${opening.id}, type=${opening.type.storageKey}, prevWidthIn=${previousWidth ?: -1}, newWidthIn=${opening.widthInches}, offsetIn=${opening.offsetInches}"
+            },
             statusOnSuccess = { opening ->
-                "${opening.type.displayLabel} updated (${opening.widthInches} in)."
+                if (isWidthChanged) {
+                    "${opening.type.displayLabel} resized to ${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(opening.widthInches)}."
+                } else {
+                    "${opening.type.displayLabel} updated (${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(opening.widthInches)})."
+                }
             },
             action = {
                 repository.updateOpening(
@@ -703,8 +791,53 @@ class RoomBlueprintViewModel(
         )
     }
 
+    /**
+     * Resizes an existing Door or Window by a signed multiple of 12 inches (1 grid tile),
+     * validating minimum width, wall boundaries, and sibling opening non-overlap before saving.
+     */
+    fun resizeOpeningByDelta(openingId: String, deltaInches: Int) {
+        val bp = _uiState.value.blueprint ?: return
+        val existing = bp.openingById(openingId) ?: return
+        val increment = BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES
+        if (deltaInches == 0 || deltaInches % increment != 0) {
+            val msg = "Opening resize step must be a multiple of $increment inches (1 tile)."
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "BlueprintEditor",
+                description = "Opening resize rejected (roomId=${bp.roomId}, openingId=$openingId, deltaIn=$deltaInches): $msg",
+                stage = "BLUEPRINT_SAVE_FAILED"
+            )
+            _uiState.update { it.copy(errorMessage = msg) }
+            return
+        }
+        resizeOpening(openingId = openingId, newWidthInches = existing.widthInches + deltaInches)
+    }
+
+    /**
+     * Resizes an existing Door or Window to [newWidthInches] in 12-inch (1-tile) increments,
+     * persisting cleanly and preserving Undo/Redo history.
+     */
+    fun resizeOpening(openingId: String, newWidthInches: Int) {
+        val bp = _uiState.value.blueprint ?: return
+        val existing = bp.openingById(openingId) ?: return
+        updateOpening(
+            openingId = existing.id,
+            type = existing.type,
+            offsetInches = existing.offsetInches,
+            widthInches = newWidthInches
+        )
+    }
+
     fun deleteOpening(openingId: String) {
+        val bp = _uiState.value.blueprint
+        val existing = bp?.openingById(openingId)
+        val roomId = bp?.roomId ?: "unknown"
         runPersistedMutation(
+            operationName = "OPENING_DELETE",
+            successStage = "OPENING_DELETED",
+            successLogDetail = {
+                "roomId=$roomId, openingId=$openingId, type=${existing?.type?.storageKey ?: "UNKNOWN"}"
+            },
             statusOnSuccess = { "Opening deleted." },
             action = { repository.deleteOpening(openingId) },
             onSuccessState = { state, _ ->
@@ -718,6 +851,11 @@ class RoomBlueprintViewModel(
     fun updateDimensions(widthGridUnits: Int, heightGridUnits: Int) {
         val bp = _uiState.value.blueprint ?: return
         runPersistedMutation(
+            operationName = "DIMENSIONS_UPDATE",
+            successStage = "DIMENSIONS_UPDATED",
+            successLogDetail = { updated ->
+                "roomId=${bp.roomId}, size=${updated.dimensions.widthGridUnits}x${updated.dimensions.heightGridUnits}ft"
+            },
             statusOnSuccess = { updated ->
                 "Room resized to ${updated.dimensions.widthGridUnits}×${updated.dimensions.heightGridUnits} ft."
             },
@@ -790,7 +928,10 @@ class RoomBlueprintViewModel(
         val bp = _uiState.value.blueprint ?: return
         val wall = bp.wallById(wallId) ?: return
         val maxLen = MemoryPalaceBlueprintGeometry.maxUsableWallLengthInches(wall.start, wall.end)
-        val initialWidth = type.defaultWidthInches.coerceAtMost(maxLen)
+        val step = BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES
+        val maxSnappedWidth = (maxLen / step) * step
+        val initialWidth = type.defaultWidthInches
+            .coerceAtMost(maxSnappedWidth)
             .coerceAtLeast(BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES)
         val existingOpenings = bp.openingsForWall(wallId)
         val suggestedOffset = MemoryPalaceBlueprintGeometry.findBestOpeningOffsetInches(
@@ -856,6 +997,12 @@ class RoomBlueprintViewModel(
                 result.fold(
                     onSuccess = { restored ->
                         pushBounded(redoStack, current)
+                        DiagnosticRepository.log(
+                            severity = LogSeverity.INFO,
+                            source = "BlueprintEditor",
+                            description = "Undo applied (roomId=${current.roomId}, walls=${restored.walls.size}, openings=${restored.openings.size})",
+                            stage = "BLUEPRINT_UNDO"
+                        )
                         _uiState.update { state ->
                             state.copy(
                                 blueprint = restored,
@@ -873,12 +1020,20 @@ class RoomBlueprintViewModel(
                     },
                     onFailure = { error ->
                         pushBounded(undoStack, target)
+                        val message = error.message ?: "Failed to undo change."
+                        DiagnosticRepository.log(
+                            severity = LogSeverity.ERROR,
+                            source = "BlueprintEditor",
+                            description = "Undo failed (roomId=${current.roomId}): $message",
+                            stage = "BLUEPRINT_SAVE_FAILED",
+                            throwable = error
+                        )
                         _uiState.update { state ->
                             state.copy(
                                 isSaving = false,
                                 canUndo = undoStack.isNotEmpty(),
                                 canRedo = redoStack.isNotEmpty(),
-                                errorMessage = error.message ?: "Failed to undo change."
+                                errorMessage = message
                             )
                         }
                     }
@@ -900,6 +1055,12 @@ class RoomBlueprintViewModel(
                 result.fold(
                     onSuccess = { restored ->
                         pushBounded(undoStack, current)
+                        DiagnosticRepository.log(
+                            severity = LogSeverity.INFO,
+                            source = "BlueprintEditor",
+                            description = "Redo applied (roomId=${current.roomId}, walls=${restored.walls.size}, openings=${restored.openings.size})",
+                            stage = "BLUEPRINT_REDO"
+                        )
                         _uiState.update { state ->
                             state.copy(
                                 blueprint = restored,
@@ -917,12 +1078,20 @@ class RoomBlueprintViewModel(
                     },
                     onFailure = { error ->
                         pushBounded(redoStack, target)
+                        val message = error.message ?: "Failed to redo change."
+                        DiagnosticRepository.log(
+                            severity = LogSeverity.ERROR,
+                            source = "BlueprintEditor",
+                            description = "Redo failed (roomId=${current.roomId}): $message",
+                            stage = "BLUEPRINT_SAVE_FAILED",
+                            throwable = error
+                        )
                         _uiState.update { state ->
                             state.copy(
                                 isSaving = false,
                                 canUndo = undoStack.isNotEmpty(),
                                 canRedo = redoStack.isNotEmpty(),
-                                errorMessage = error.message ?: "Failed to redo change."
+                                errorMessage = message
                             )
                         }
                     }
@@ -936,6 +1105,9 @@ class RoomBlueprintViewModel(
     // -------------------------------------------------------------------------
 
     private fun <T> runPersistedMutation(
+        operationName: String,
+        successStage: String,
+        successLogDetail: (T) -> String,
         statusOnSuccess: (T) -> String,
         action: suspend () -> Result<T>,
         onSuccessState: (RoomBlueprintUiState, T) -> RoomBlueprintUiState = { state, _ -> state },
@@ -956,6 +1128,19 @@ class RoomBlueprintViewModel(
                         }
                         pushBounded(undoStack, beforeSnapshot)
                         redoStack.clear()
+                        val detail = successLogDetail(value)
+                        DiagnosticRepository.log(
+                            severity = LogSeverity.INFO,
+                            source = "BlueprintEditor",
+                            description = "$operationName succeeded ($detail)",
+                            stage = successStage
+                        )
+                        DiagnosticRepository.log(
+                            severity = LogSeverity.DEBUG,
+                            source = "BlueprintEditor",
+                            description = "Blueprint save committed (roomId=${beforeSnapshot.roomId}, op=$operationName)",
+                            stage = "BLUEPRINT_SAVE_SUCCESS"
+                        )
                         _uiState.update { state ->
                             val base = state.copy(
                                 blueprint = refreshed ?: state.blueprint,
@@ -970,6 +1155,13 @@ class RoomBlueprintViewModel(
                     },
                     onFailure = { error ->
                         val message = error.message ?: "Unable to save blueprint change."
+                        DiagnosticRepository.log(
+                            severity = LogSeverity.WARNING,
+                            source = "BlueprintEditor",
+                            description = "Blueprint save failed (roomId=${beforeSnapshot.roomId}, op=$operationName): $message",
+                            stage = "BLUEPRINT_SAVE_FAILED",
+                            throwable = error
+                        )
                         _uiState.update { state ->
                             onFailureState(state.copy(isSaving = false), message)
                         }

@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,19 +23,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,16 +55,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.diagnostics.DiagnosticEvent
 import com.example.diagnostics.DiagnosticRepository
+import com.example.diagnostics.DiagnosticTimeRange
 import com.example.diagnostics.LogSeverity
 import com.example.ui.screens.MapUiState
 import com.example.ui.theme.IndicatorAlert
-import com.example.ui.theme.SkyBlueBorder
 import com.example.ui.theme.SkyBlueDim
 import com.example.ui.theme.SkyBlueLight
 import com.example.ui.theme.SkyBluePrimary
 import com.example.ui.theme.SurfaceBorderLight
 import com.example.ui.theme.SurfaceOffWhite
-import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.TextDarkMuted
 import com.example.ui.theme.TextDarkPrimary
 import com.example.ui.theme.TextDarkSecondary
@@ -75,28 +75,39 @@ import kotlinx.coroutines.withContext
  * Dedicated Full-Screen Log Keeper Workspace.
  * Conforms strictly to the project's Sky Blue & White theme and Log Keeper Standard:
  * - Real-time map loading stage, last error, and network status
- * - Bounded structured diagnostic events
- * - Severity filters (ALL, DEBUG, INFO, WARNING, ERROR)
- * - Safe copy to clipboard & system document export (zero broad permissions)
+ * - Bounded in-memory structured diagnostic events (max 250)
+ * - Independent Severity filters (All, Debug, Info, Warning, Error)
+ * - Independent Time-Range filters (15 min, 1 hour, 6 hours, 24 hours, 7 days, All)
+ * - Safe copy to clipboard & system document export strictly matching active filters
  * - Clear log action
  */
 @Composable
 fun LogKeeperScreenContent(
     uiState: MapUiState,
     isDeviceOnline: Boolean,
-    connectionType: String
+    connectionType: String,
+    nowProvider: () -> Long = { System.currentTimeMillis() }
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val events by DiagnosticRepository.eventsFlow.collectAsStateWithLifecycle()
     var selectedSeverity by remember { mutableStateOf<LogSeverity?>(null) }
+    var selectedTimeRange by remember { mutableStateOf(DiagnosticTimeRange.ALL) }
 
-    val filteredEvents = remember(events, selectedSeverity) {
-        if (selectedSeverity == null) events.reversed()
-        else events.filter { it.severity == selectedSeverity }.reversed()
+    val filterNowMs = remember(events, selectedSeverity, selectedTimeRange) {
+        nowProvider()
     }
+    val filteredEvents = remember(events, selectedSeverity, selectedTimeRange, filterNowMs) {
+        DiagnosticRepository.filterEvents(
+            events = events,
+            severity = selectedSeverity,
+            timeRange = selectedTimeRange,
+            nowMs = filterNowMs
+        ).reversed()
+    }
+    val hasActiveFilter = selectedSeverity != null || selectedTimeRange != DiagnosticTimeRange.ALL
 
-    // System document picker for exporting diagnostic report
+    // System document picker for exporting diagnostic report matching active filters
     val exportDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
@@ -104,7 +115,11 @@ fun LogKeeperScreenContent(
             coroutineScope.launch {
                 withContext(Dispatchers.IO) {
                     try {
-                        val report = DiagnosticRepository.getExportReport(selectedSeverity)
+                        val report = DiagnosticRepository.getExportReport(
+                            currentFilter = selectedSeverity,
+                            timeRange = selectedTimeRange,
+                            nowMs = nowProvider()
+                        )
                         context.contentResolver.openOutputStream(uri)?.use { os ->
                             os.write(report.toByteArray())
                         }
@@ -136,48 +151,73 @@ fun LogKeeperScreenContent(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Action & Filter Bar
+        // Row 1: Severity Filter Pills + Copy/Export/Clear Actions
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Severity Filter Buttons
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 FilterChip(
-                    label = "ALL",
+                    label = "All",
                     isSelected = selectedSeverity == null,
-                    onClick = { selectedSeverity = null }
+                    onClick = { selectedSeverity = null },
+                    modifier = Modifier.testTag("log_keeper_severity_all")
                 )
                 FilterChip(
-                    label = "ERR",
-                    isSelected = selectedSeverity == LogSeverity.ERROR,
-                    onClick = { selectedSeverity = LogSeverity.ERROR },
-                    activeColor = IndicatorAlert
+                    label = "Debug",
+                    isSelected = selectedSeverity == LogSeverity.DEBUG,
+                    onClick = { selectedSeverity = LogSeverity.DEBUG },
+                    activeColor = TextDarkSecondary,
+                    modifier = Modifier.testTag("log_keeper_severity_debug")
                 )
                 FilterChip(
-                    label = "WARN",
+                    label = "Info",
+                    isSelected = selectedSeverity == LogSeverity.INFO,
+                    onClick = { selectedSeverity = LogSeverity.INFO },
+                    modifier = Modifier.testTag("log_keeper_severity_info")
+                )
+                FilterChip(
+                    label = "Warning",
                     isSelected = selectedSeverity == LogSeverity.WARNING,
                     onClick = { selectedSeverity = LogSeverity.WARNING },
-                    activeColor = SkyBlueDim
+                    activeColor = SkyBlueDim,
+                    modifier = Modifier.testTag("log_keeper_severity_warning")
                 )
                 FilterChip(
-                    label = "INFO",
-                    isSelected = selectedSeverity == LogSeverity.INFO,
-                    onClick = { selectedSeverity = LogSeverity.INFO }
+                    label = "Error",
+                    isSelected = selectedSeverity == LogSeverity.ERROR,
+                    onClick = { selectedSeverity = LogSeverity.ERROR },
+                    activeColor = IndicatorAlert,
+                    modifier = Modifier.testTag("log_keeper_severity_error")
                 )
             }
 
-            // Copy & Export Actions
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // Copy, Export & Clear Actions
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 IconButton(
                     onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("VianMaps_Logs", DiagnosticRepository.getExportReport(selectedSeverity))
+                        val report = DiagnosticRepository.getExportReport(
+                            currentFilter = selectedSeverity,
+                            timeRange = selectedTimeRange,
+                            nowMs = nowProvider()
+                        )
+                        val clip = ClipData.newPlainText("VianMaps_Logs", report)
                         clipboard.setPrimaryClip(clip)
-                        Toast.makeText(context, "Logs copied to clipboard", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Filtered logs copied to clipboard", Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("log_keeper_copy_button")
                 ) {
                     Icon(Icons.Default.ContentCopy, contentDescription = "Copy Logs", tint = SkyBluePrimary, modifier = Modifier.size(18.dp))
                 }
@@ -187,7 +227,9 @@ fun LogKeeperScreenContent(
                         val fileName = "vian_maps_log_${System.currentTimeMillis()}.txt"
                         exportDocumentLauncher.launch(fileName)
                     },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("log_keeper_export_button")
                 ) {
                     Icon(Icons.Default.Download, contentDescription = "Export Report", tint = SkyBluePrimary, modifier = Modifier.size(18.dp))
                 }
@@ -197,12 +239,75 @@ fun LogKeeperScreenContent(
                         DiagnosticRepository.clear()
                         Toast.makeText(context, "Log history cleared", Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("log_keeper_clear_button")
                 ) {
                     Icon(Icons.Default.ClearAll, contentDescription = "Clear Logs", tint = TextDarkSecondary, modifier = Modifier.size(18.dp))
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Row 2: Dedicated Time-Range Filter Pills (independent of severity)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("log_keeper_time_filter_row"),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DiagnosticTimeRange.entries.forEach { range ->
+                FilterChip(
+                    label = range.label,
+                    isSelected = selectedTimeRange == range,
+                    onClick = { selectedTimeRange = range },
+                    modifier = Modifier.testTag("log_keeper_time_${range.testTagSuffix}")
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Matching Count, Reset Action & Honest In-Memory Retention Disclosure
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Showing ${filteredEvents.size} of ${events.size} events",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextDarkSecondary,
+                modifier = Modifier.testTag("log_keeper_matching_count")
+            )
+            if (hasActiveFilter) {
+                TextButton(
+                    onClick = {
+                        selectedSeverity = null
+                        selectedTimeRange = DiagnosticTimeRange.ALL
+                    },
+                    modifier = Modifier.testTag("log_keeper_reset_filters")
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SkyBluePrimary
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = "In-memory buffer (max ${DiagnosticRepository.MAX_CAPACITY} events). Ranges such as 7 days only cover events retained in memory.",
+            fontSize = 10.sp,
+            color = TextDarkMuted,
+            modifier = Modifier.testTag("log_keeper_retention_note")
+        )
 
         Spacer(modifier = Modifier.height(8.dp))
         HorizontalDivider(color = SurfaceBorderLight)
@@ -213,18 +318,35 @@ fun LogKeeperScreenContent(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(24.dp),
+                    .padding(24.dp)
+                    .testTag("log_keeper_empty_state"),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "No diagnostic events recorded for selected filter.",
-                    fontSize = 12.sp,
-                    color = TextDarkMuted
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "No diagnostic events match the active filters.",
+                        fontSize = 12.sp,
+                        color = TextDarkMuted
+                    )
+                    if (hasActiveFilter) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(
+                            onClick = {
+                                selectedSeverity = null
+                                selectedTimeRange = DiagnosticTimeRange.ALL
+                            },
+                            modifier = Modifier.testTag("log_keeper_empty_reset_filters")
+                        ) {
+                            Text("Show All Events", fontSize = 12.sp, color = SkyBluePrimary)
+                        }
+                    }
+                }
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("log_keeper_event_list"),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filteredEvents, key = { it.id }) { event ->
@@ -264,7 +386,7 @@ private fun StatusSummaryCard(
                 color = SkyBluePrimary
             )
             Text(
-                text = "$eventCount / 250 events",
+                text = "$eventCount / ${DiagnosticRepository.MAX_CAPACITY} events",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
                 color = TextDarkMuted
@@ -324,12 +446,14 @@ private fun FilterChip(
     label: String,
     isSelected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     activeColor: Color = SkyBluePrimary
 ) {
     val shape = RoundedCornerShape(8.dp)
 
     Box(
-        modifier = Modifier
+        modifier = modifier
+            .semantics { selected = isSelected }
             .clip(shape)
             .background(if (isSelected) SkyBlueLight else SurfaceOffWhite)
             .border(

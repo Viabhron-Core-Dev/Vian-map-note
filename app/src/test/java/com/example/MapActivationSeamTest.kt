@@ -5,15 +5,20 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Looper
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -39,6 +44,7 @@ import com.example.diagnostics.DiagnosticRepository
 import com.example.diagnostics.LogSeverity
 import com.example.host.AppHostDestination
 import com.example.host.AppHostShell
+import com.example.host.EXTRA_DESTINATION_MEMORY_PALACE
 import com.example.host.EXTRA_DESTINATION_NOTES
 import com.example.host.EXTRA_INITIAL_DESTINATION
 import com.example.host.resolveInitialHostDestination
@@ -2066,5 +2072,358 @@ class MapActivationSeamTest {
         assertEquals(1, events.count { it == "DIAG:DESTROYING" })
         assertEquals(1, events.count { it == "DIAG:DESTROY_FAILED" })
         assertFalse(events.contains("CTRL_SHOULD_NOT_RUN"))
+    }
+
+    @Test
+    fun mp_lifecycle_01_coldLaunchMemoryPalaceKeepsMapInactiveAndMapLibreUninitialized() {
+        val intent = Intent().putExtra(EXTRA_INITIAL_DESTINATION, EXTRA_DESTINATION_MEMORY_PALACE)
+        assertEquals(AppHostDestination.MEMORY_PALACE, resolveInitialHostDestination(intent))
+
+        val sdkInitCalls = AtomicInteger(0)
+        val coordinator = MapActivationCoordinator(
+            runtimeInitializer = MapRuntimeInitializer { sdkInitCalls.incrementAndGet() },
+            activeContent = { Text("Map Should Not Mount") }
+        )
+
+        composeTestRule.setContent {
+            AppHostShell(
+                initialDestination = AppHostDestination.MEMORY_PALACE,
+                mapFeature = coordinator
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("memory_palace_workspace_screen").assertIsDisplayed()
+        assertEquals(MapActivationState.Inactive, coordinator.state.value)
+        assertEquals(0, sdkInitCalls.get())
+        assertEquals(0, coordinator.sessionActivationCount)
+        assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "MEMORY_PALACE_OPENED" })
+    }
+
+    @Test
+    fun mp_lifecycle_02_placesToMemoryPalaceDeactivatesMapReleasesMapViewAndReturnRestoresState() {
+        val sdkInitCalls = AtomicInteger(0)
+        val mapViewCreations = AtomicInteger(0)
+        val mapViewDestroys = AtomicInteger(0)
+        val capturedViewModels = mutableListOf<MapViewModel>()
+        val capturedControllers = mutableListOf<MapEngineController>()
+        val capturedDeps = mutableListOf<MapRuntimeDependencies>()
+        val capturedStores = mutableListOf<ViewModelStore>()
+
+        lateinit var coordinator: MapActivationCoordinator
+        coordinator = MapActivationCoordinator(
+            runtimeInitializer = MapRuntimeInitializer { sdkInitCalls.incrementAndGet() },
+            dependenciesFactory = { ctx ->
+                MapRuntimeDependencies(ctx).also { capturedDeps.add(it) }
+            },
+            activeSessionWorkspacesContent = { modifier, _, viewModel, onOpenNotes, onOpenMemoryPalace, registerTeardown ->
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                val controller = remember {
+                    mapViewCreations.incrementAndGet()
+                    viewModel.createMapEngineController(
+                        initialLat = uiState.camera.latitude,
+                        initialLng = uiState.camera.longitude,
+                        initialZoom = uiState.camera.zoom,
+                        initialBearing = uiState.camera.bearing,
+                        onCameraMoved = { lat, lng, zoom, bearing ->
+                            viewModel.onCameraMoved(lat, lng, zoom, bearing)
+                        }
+                    )
+                }
+                remember {
+                    capturedViewModels.add(viewModel)
+                    capturedControllers.add(controller)
+                    coordinator.sessionViewModelStoreOrNull()?.let { capturedStores.add(it) }
+                    true
+                }
+
+                LaunchedEffect(uiState.hasLoadedPreferences) {
+                    if (uiState.hasLoadedPreferences && !viewModel.hasSessionCameraOverride()) {
+                        controller.applyRestoredCamera(
+                            lat = uiState.camera.latitude,
+                            lng = uiState.camera.longitude,
+                            zoom = uiState.camera.zoom,
+                            bearing = uiState.camera.bearing
+                        )
+                    }
+                }
+
+                DisposableEffect(controller) {
+                    registerTeardown { controller.release() }
+                    onDispose {
+                        registerTeardown(null)
+                        controller.release()
+                        mapViewDestroys.incrementAndGet()
+                    }
+                }
+
+                Box(modifier = modifier.fillMaxSize().testTag("active_map_session_root")) {
+                    Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                        BottomNavigationBar(
+                            isNorthLocked = uiState.camera.isNorthLocked,
+                            onSettingsClick = {},
+                            onSettingsLongClick = {},
+                            onMapsClick = {},
+                            onPlacesClick = {},
+                            onPlacesLongClick = onOpenNotes,
+                            onCompassToggleClick = { viewModel.toggleNorthLock() },
+                            onToolsLongClick = {}
+                        )
+                    }
+                    Button(
+                        onClick = onOpenMemoryPalace,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .testTag("test_open_memory_palace_from_places")
+                    ) {
+                        Text("Open Memory Palace")
+                    }
+                }
+            }
+        )
+
+        composeTestRule.setContent {
+            AppHostShell(
+                initialDestination = AppHostDestination.MAP,
+                mapFeature = coordinator
+            )
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.waitUntil(3_000L) {
+            capturedViewModels.firstOrNull()?.uiState?.value?.hasLoadedPreferences == true
+        }
+
+        val vm1 = capturedViewModels[0]
+        val ctrl1 = capturedControllers[0]
+        val deps1 = capturedDeps[0]
+        val store1 = capturedStores[0]
+
+        // Mutate camera, style, and internet immediately before leaving Map for Memory Palace
+        val initialInternet = vm1.uiState.value.isInternetEnabled
+        val targetStyle = MapSourceRepository.OPEN_FREE_MAP_BRIGHT
+        vm1.selectStyle(targetStyle)
+        vm1.toggleInternet()
+        vm1.onCameraMoved(lat = 35.6762, lng = 139.6503, zoom = 13.5, bearing = 18.0)
+
+        // Open Memory Palace from Places -> Map deactivates cleanly, MapView is destroyed, Memory Palace renders independently
+        composeTestRule.onNodeWithTag("test_open_memory_palace_from_places").performClick()
+        composeTestRule.waitUntil(5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            coordinator.state.value is MapActivationState.Inactive &&
+                composeTestRule.onAllNodesWithTag("memory_palace_workspace_screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.waitForIdle()
+
+        assertEquals(MapActivationState.Inactive, coordinator.state.value)
+        assertTrue(vm1.isCleared)
+        assertTrue(ctrl1.isReleased)
+        assertFalse(deps1.networkMonitor.isCallbackRegistered)
+        assertEquals(1, mapViewDestroys.get())
+        assertTrue(composeTestRule.onAllNodesWithTag("active_map_session_root").fetchSemanticsNodes().isEmpty())
+        composeTestRule.onNodeWithTag("memory_palace_workspace_screen").assertIsDisplayed()
+
+        // Diagnostics distinguish intentional Map deactivation from error
+        val diagSnapshotAfterOpen = DiagnosticRepository.getSnapshot()
+        val deactivationEvent = diagSnapshotAfterOpen.lastOrNull { it.stage == "MAP_DEACTIVATED" }
+        assertNotNull(deactivationEvent)
+        assertEquals(LogSeverity.INFO, deactivationEvent!!.severity)
+        assertTrue(deactivationEvent.description.contains("INTENTIONAL_NAVIGATION:MEMORY_PALACE"))
+        assertTrue(diagSnapshotAfterOpen.any { it.stage == "MEMORY_PALACE_OPENED" })
+
+        // Return to Map via explicit button -> Memory Palace closes, Map reactivates, MapView recreated, state restored
+        composeTestRule.onNodeWithTag("memory_palace_return_to_map_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.waitUntil(5_000L) {
+            capturedViewModels.size == 2 && capturedViewModels[1].uiState.value.hasLoadedPreferences
+        }
+
+        val vm2 = capturedViewModels[1]
+        val ctrl2 = capturedControllers[1]
+        val deps2 = capturedDeps[1]
+        val store2 = capturedStores[1]
+
+        assertEquals(MapActivationState.Active, coordinator.state.value)
+        assertEquals(1, sdkInitCalls.get())
+        assertEquals(2, mapViewCreations.get())
+        assertEquals(1, mapViewDestroys.get())
+        assertEquals(2, coordinator.sessionActivationCount)
+        assertNotSame(vm1, vm2)
+        assertNotSame(ctrl1, ctrl2)
+        assertNotSame(deps1, deps2)
+        assertNotSame(store1, store2)
+        assertFalse(vm2.isCleared)
+        assertFalse(ctrl2.isReleased)
+        assertTrue(deps2.networkMonitor.isCallbackRegistered)
+
+        val restoredState = vm2.uiState.value
+        assertEquals(35.6762, restoredState.camera.latitude, 1e-4)
+        assertEquals(139.6503, restoredState.camera.longitude, 1e-4)
+        assertEquals(13.5, restoredState.camera.zoom, 1e-4)
+        assertEquals(18.0, restoredState.camera.bearing, 1e-4)
+        assertEquals(targetStyle.id, restoredState.currentStyle.id)
+        assertEquals(!initialInternet, restoredState.isInternetEnabled)
+
+        val diagSnapshotAfterReturn = DiagnosticRepository.getSnapshot()
+        assertTrue(diagSnapshotAfterReturn.any { it.stage == "MEMORY_PALACE_CLOSED" })
+        assertTrue(diagSnapshotAfterReturn.any { it.stage == "MAP_REACTIVATED" })
+
+        // Preserve standalone Notes behavior right after Memory Palace round-trip
+        composeTestRule.onNodeWithTag("nav_button_places").performTouchInput { longClick() }
+        composeTestRule.waitUntil(5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            coordinator.state.value is MapActivationState.Inactive &&
+                composeTestRule.onAllNodesWithTag("notes_workspace_screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("notes_workspace_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("notes_return_to_map_button").performClick()
+        composeTestRule.waitUntil(5_000L) {
+            capturedViewModels.size == 3
+        }
+        assertEquals(MapActivationState.Active, coordinator.state.value)
+        assertEquals(1, sdkInitCalls.get())
+    }
+
+    @Test
+    fun mp_lifecycle_03_backNavigationFromMemoryPalaceReactivatesMapCleanlyWithoutDuplicateActivation() {
+        val sdkInitCalls = AtomicInteger(0)
+        val mapViewCreations = AtomicInteger(0)
+        val mapViewDestroys = AtomicInteger(0)
+        var backDispatcher: OnBackPressedDispatcher? = null
+
+        val coordinator = MapActivationCoordinator(
+            runtimeInitializer = MapRuntimeInitializer { sdkInitCalls.incrementAndGet() },
+            activeSessionWorkspacesContent = { modifier, _, _, _, onOpenMemoryPalace, registerTeardown ->
+                DisposableEffect(Unit) {
+                    mapViewCreations.incrementAndGet()
+                    registerTeardown {}
+                    onDispose {
+                        registerTeardown(null)
+                        mapViewDestroys.incrementAndGet()
+                    }
+                }
+                Box(modifier = modifier.fillMaxSize().testTag("active_map_for_back_test")) {
+                    Button(
+                        onClick = onOpenMemoryPalace,
+                        modifier = Modifier.testTag("test_open_mp_for_back")
+                    ) {
+                        Text("Open MP")
+                    }
+                }
+            }
+        )
+
+        composeTestRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            AppHostShell(
+                initialDestination = AppHostDestination.MAP,
+                mapFeature = coordinator
+            )
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(1, mapViewCreations.get())
+        assertEquals(1, coordinator.sessionActivationCount)
+
+        // Enter Memory Palace
+        composeTestRule.onNodeWithTag("test_open_mp_for_back").performClick()
+        composeTestRule.waitUntil(5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            composeTestRule.onAllNodesWithTag("memory_palace_workspace_screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(MapActivationState.Inactive, coordinator.state.value)
+        assertEquals(1, mapViewDestroys.get())
+
+        // Dispatch Android Back navigation from Memory Palace -> returns cleanly to Map with single reactivation
+        composeTestRule.runOnUiThread {
+            backDispatcher!!.onBackPressed()
+        }
+        composeTestRule.waitUntil(5_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            composeTestRule.onAllNodesWithTag("active_map_for_back_test").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.waitForIdle()
+
+        assertEquals(MapActivationState.Active, coordinator.state.value)
+        assertEquals(2, coordinator.sessionActivationCount)
+        assertEquals(2, mapViewCreations.get())
+        assertEquals(1, sdkInitCalls.get())
+        assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "MEMORY_PALACE_CLOSED" })
+        assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "MAP_REACTIVATED" })
+    }
+
+    @Test
+    fun mp_lifecycle_04_deactivationFailureWhenOpeningMemoryPalaceRetriesMemoryPalaceNotNotes() {
+        val shouldFailDeactivation = AtomicBoolean(true)
+        val deactivationReasons = mutableListOf<String>()
+        val fakeBoundary = object : MapActivationBoundary {
+            private val _state = MutableStateFlow<MapActivationState>(MapActivationState.Active)
+            override val state: StateFlow<MapActivationState> = _state.asStateFlow()
+            override val isRuntimeInitialized: Boolean = true
+
+            override fun activate(context: Context): MapActivationResult {
+                _state.value = MapActivationState.Active
+                return MapActivationResult.Activated
+            }
+
+            override suspend fun deactivate(): MapDeactivationResult = deactivate("UNSPECIFIED")
+
+            override suspend fun deactivate(reason: String): MapDeactivationResult {
+                deactivationReasons.add(reason)
+                return if (shouldFailDeactivation.get()) {
+                    MapDeactivationResult.Failed("Simulated camera persistence failure")
+                } else {
+                    _state.value = MapActivationState.Inactive
+                    MapDeactivationResult.Deactivated
+                }
+            }
+
+            @Composable
+            override fun Content(modifier: Modifier, onOpenNotes: () -> Unit) {
+                Content(modifier, onOpenNotes, {})
+            }
+
+            @Composable
+            override fun Content(
+                modifier: Modifier,
+                onOpenNotes: () -> Unit,
+                onOpenMemoryPalace: () -> Unit
+            ) {
+                Button(
+                    onClick = onOpenMemoryPalace,
+                    modifier = Modifier.testTag("test_fail_open_mp")
+                ) {
+                    Text("Open MP")
+                }
+            }
+        }
+
+        composeTestRule.setContent {
+            AppHostShell(
+                initialDestination = AppHostDestination.MAP,
+                mapFeature = fakeBoundary
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        // First attempt fails deactivation -> error dialog appears, stays on Map, logs error
+        composeTestRule.onNodeWithTag("test_fail_open_mp").performClick()
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("map_deactivation_error_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(MapActivationState.Active, fakeBoundary.state.value)
+        assertTrue(
+            DiagnosticRepository.getSnapshot().any {
+                it.stage == "WORKSPACE_TRANSITION_FAILED" && it.severity == LogSeverity.ERROR
+            }
+        )
+
+        // Clear fault and tap Retry -> navigates specifically to Memory Palace (NOT Notes)
+        shouldFailDeactivation.set(false)
+        composeTestRule.onNodeWithTag("map_deactivation_retry_button").performClick()
+        composeTestRule.waitUntil(3_000L) {
+            composeTestRule.onAllNodesWithTag("memory_palace_workspace_screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("memory_palace_workspace_screen").assertIsDisplayed()
+        assertEquals(MapActivationState.Inactive, fakeBoundary.state.value)
+        assertTrue(deactivationReasons.all { it == "INTENTIONAL_NAVIGATION:MEMORY_PALACE" })
     }
 }

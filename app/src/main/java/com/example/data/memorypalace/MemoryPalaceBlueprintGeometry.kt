@@ -89,6 +89,24 @@ object MemoryPalaceBlueprintGeometry {
         }
     }
 
+    fun isGridSnappedOpeningWidth(widthInches: Int): Boolean {
+        val minWidth = BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES
+        val step = BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES
+        return widthInches >= minWidth && widthInches % step == 0
+    }
+
+    fun formatOpeningWidthSummary(widthInches: Int): String {
+        val safe = widthInches.coerceAtLeast(0)
+        val step = BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES
+        return if (safe > 0 && safe % step == 0) {
+            val tiles = safe / step
+            val tileUnit = if (tiles == 1) "tile" else "tiles"
+            "$safe in ($tiles $tileUnit)"
+        } else {
+            "$safe in"
+        }
+    }
+
     fun formatThicknessInches(thicknessInches: Double): String {
         if (!thicknessInches.isFinite() || thicknessInches <= 0.0) return "0 in"
         val rounded = kotlin.math.round(thicknessInches)
@@ -548,6 +566,42 @@ object MemoryPalaceBlueprintGeometry {
         }
 
         return BlueprintValidationResult.Valid
+    }
+
+    /**
+     * Validates resizing or placing an opening using 12-inch (1-tile) width increments while
+     * preserving all minimum width, wall boundary, and sibling non-overlap checks.
+     */
+    fun validateOpeningResize(
+        wall: BlueprintWall,
+        openingType: BlueprintOpeningType,
+        offsetInches: Int,
+        newWidthInches: Int,
+        existingOpeningsOnWall: List<BlueprintWallOpening>,
+        ignoreOpeningId: String? = null
+    ): BlueprintValidationResult {
+        val minWidth = BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES
+        val increment = BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES
+        if (newWidthInches < minWidth) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS,
+                message = "${openingType.displayLabel} width must be at least $minWidth inches (1 tile)."
+            )
+        }
+        if (newWidthInches % increment != 0) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS,
+                message = "${openingType.displayLabel} width must be in $increment-inch (1-tile) increments."
+            )
+        }
+        return validateOpening(
+            wall = wall,
+            openingType = openingType,
+            offsetInches = offsetInches,
+            widthInches = newWidthInches,
+            existingOpeningsOnWall = existingOpeningsOnWall,
+            ignoreOpeningId = ignoreOpeningId
+        )
     }
 
     /**

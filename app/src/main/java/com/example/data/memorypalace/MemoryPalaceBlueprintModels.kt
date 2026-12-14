@@ -29,9 +29,10 @@ object BlueprintCoordinateConvention {
     const val MIN_WALL_THICKNESS_INCHES: Double = 1.0
     const val MAX_WALL_THICKNESS_INCHES: Double = 48.0
 
-    const val DEFAULT_DOOR_WIDTH_INCHES: Int = 36
+    const val DEFAULT_DOOR_WIDTH_INCHES: Int = 24
     const val DEFAULT_WINDOW_WIDTH_INCHES: Int = 36
     const val MIN_OPENING_WIDTH_INCHES: Int = 12
+    const val OPENING_WIDTH_INCREMENT_INCHES: Int = INCHES_PER_GRID_UNIT
 }
 
 /**

@@ -60,7 +60,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
-import com.example.ui.memorypalace.MemoryPalaceBlueprintPickerHost
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -277,17 +276,9 @@ fun AppModalManager(
             }
         }
         is ActiveModal.MemoryPalaceWorkspace -> {
-            var showRoomBlueprints by remember { mutableStateOf(false) }
-            if (showRoomBlueprints) {
-                MemoryPalaceBlueprintPickerHost(
-                    onClose = { showRoomBlueprints = false }
-                )
-            } else {
-                FullScreenModal(title = "Memory Palace (Spatial Notes)", onClose = onDismissModal) {
-                    MemoryPalaceContent(
-                        onOpenRoomBlueprints = { showRoomBlueprints = true }
-                    )
-                }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                onDismissModal()
+                onOpenMemoryPalace()
             }
         }
         is ActiveModal.ToolsPopup -> {
@@ -775,7 +766,9 @@ fun PlacesPopupContent(
                 contentColor = Color.White
             ),
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("places_open_memory_palace_button")
         ) {
             Icon(Icons.Default.Bookmark, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))

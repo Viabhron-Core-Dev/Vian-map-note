@@ -332,4 +332,72 @@
 * **Deviations from request**: None — no web dev server exists in a native Android project.
 * **Known issues / follow-up**: Workspace is clean and ready to export/push to GitHub for the GitHub Actions APK build.
 
+---
+
+### Entry 2026-12-13T10:14:00-08:00 — Vian Maps Phase 2 Correction Pass
+* **Timestamp**: 2026-12-13T10:14:00-08:00
+* **Summary of request**: Execute Vian Maps Phase 2 Correction Pass covering: (1) independent Map & Memory Palace workspace lifecycle + diagnostics, (2) Door `24 in` / Window `36 in` defaults on `12 in` grid, (3) 12-inch increment resizable Doors & Windows with persistence and Undo/Redo, (4) Room Blueprint Editor bottom inset root-cause fix for 3-button/gesture nav and IME, (5) centralized Memory Palace diagnostics in Log Keeper, and (6) independent Log Keeper time-range + severity filters with filtered Copy/Export (keeping Room at v9 and `MAX_CAPACITY = 250`).
+* **Exact files touched**:
+  - Created (2 files):
+    * `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceHostScreen.kt`
+    * `app/src/test/java/com/example/LogKeeperDiagnosticsTest.kt`
+  - Modified — Production & Resources (12 files):
+    * `app/src/main/java/com/example/map/activation/MapActivationSeam.kt`
+    * `app/src/main/java/com/example/host/AppHostShell.kt`
+    * `app/src/main/java/com/example/ui/screens/MainMapScreen.kt`
+    * `app/src/main/java/com/example/ui/components/AppModalManager.kt`
+    * `app/src/main/res/values/strings.xml`
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintModels.kt`
+    * `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintGeometry.kt`
+    * `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintViewModel.kt`
+    * `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceBlueprintPickerHost.kt`
+    * `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt`
+    * `app/src/main/java/com/example/diagnostics/DiagnosticRepository.kt`
+    * `app/src/main/java/com/example/ui/components/LogKeeperScreenContent.kt`
+  - Modified — Tests & Docs (7 files):
+    * `app/src/test/java/com/example/MapActivationSeamTest.kt`
+    * `app/src/test/java/com/example/MemoryPalacePhase2GeometryTest.kt`
+    * `app/src/test/java/com/example/MemoryPalacePhase2RepositoryAndMigrationTest.kt`
+    * `app/src/test/java/com/example/MemoryPalacePhase2ViewModelAndUiTest.kt`
+    * `app/src/test/java/com/example/SystemInsetsUiTest.kt`
+    * `BLUEPRINT.md`
+    * `receipts/RECEIPTS_005.md`
+  - Security cleanup:
+    * Deleted container-regenerated `debug.keystore`, `debug.keystore.base64`, `.env`, and `.build-outputs/app-debug.apk` without inspecting secrets; verified zero stray keystores/secrets/APKs outside `app/build/`.
+* **What was actually done**:
+  - Verified baseline parity against `Viabhron-Core-Dev/Vian-map-note` `main` HEAD `765c2aa1065a033dd3a759c83052323341e725a7` (155/155 tracked blobs matched before edits). Kept Room strictly at **v9** (`app/schemas/com.example.data.db.AppDatabase/4.json`..`9.json` untouched).
+  - Made Memory Palace an independent top-level destination (`AppHostDestination.MEMORY_PALACE`) in `AppHostShell` with `MemoryPalaceHostScreen`, deactivating Map (`INTENTIONAL_NAVIGATION:MEMORY_PALACE`) and releasing `MapView` cleanly while preserving `ProcessMapRuntimeState`, restoring Map state on Back/Return-to-Map, keeping standalone Notes intact, and logging clear lifecycle events.
+  - Set Door default to `24 in` (2 tiles) and Window default to `36 in` (3 tiles) on the `12 in` grid; implemented `validateOpeningResize` + `resizeOpeningByDelta`/`resizeOpening` (12-inch increments, min `12 in`, wall bounds, sibling non-overlap, persisted Room writes + Undo/Redo) with inspector `-12 in`/`+12 in` buttons and `OpeningEditDialog` steppers + equal-weight `12"`..`60"` presets.
+  - Fixed Room Blueprint Editor bottom inset overlap by moving Memory Palace out of `MainMapScreen`'s outer `Scaffold` and applying `WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)` inside `BlueprintBottomInspectorBar` + `.consumeWindowInsets(innerPadding)` on `Scaffold` content (no fixed padding, no double-padding).
+  - Added privacy-safe Memory Palace diagnostics to the single centralized `DiagnosticRepository` (`MAX_CAPACITY = 250` unchanged, no DB persistence) and added independent Time Range (`15 min`, `1 hour`, `6 hours`, `24 hours`, `7 days`, `All`) + Severity (`All`, `Debug`, `Info`, `Warning`, `Error`) filters, matching counts, Reset, empty state, honest 250-event retention disclosure, and filtered Copy/Export reports in `LogKeeperScreenContent`.
+* **How it was verified**:
+  - Local Gradle verification executed **without** `JAVA_TOOL_OPTIONS`:
+    * `env -u JAVA_TOOL_OPTIONS ./gradlew :app:prepareRobolectricDependencies :app:compileDebugKotlin --stacktrace --console=plain` -> `BUILD SUCCESSFUL`.
+    * `env -u JAVA_TOOL_OPTIONS ./gradlew :app:testDebugUnitTest --rerun-tasks --console=plain` -> `BUILD SUCCESSFUL`:
+      - `CalendarTabTest`: 11/11 passed
+      - `ExampleUnitTest`: 69/69 passed
+      - `ExpenseFunctionalTest`: 9/9 passed
+      - `ExpenseTabUiTest`: 9/9 passed
+      - `HabitsFunctionalTest`: 13/13 passed
+      - `HabitsTabFoundationTest`: 14/14 passed
+      - `LogKeeperDiagnosticsTest`: 4/4 passed
+      - `MapActivationSeamTest`: 38/38 passed
+      - `MemoryPalacePhase1Test`: 7/7 passed
+      - `MemoryPalacePhase2GeometryTest`: 7/7 passed
+      - `MemoryPalacePhase2RepositoryAndMigrationTest`: 8/8 passed
+      - `MemoryPalacePhase2ViewModelAndUiTest`: 11/11 passed
+      - `NotesStage1Test`: 39/39 passed
+      - `PoiCategoryHighlightTest`: 8/8 passed
+      - `SystemInsetsUiTest`: 5/5 passed
+      - **Total: 252/252 passed across 15 suites, 0 failed, 0 errors, 0 skipped.**
+    * `env -u JAVA_TOOL_OPTIONS ./gradlew :app:lintDebug :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL`:
+      - `:app:lintDebug`: **0 errors**, 72 pre-existing repo-wide warnings (**0 issues** in touched files).
+      - `:app:assembleDebug`: built fresh `app/build/outputs/apk/debug/app-debug.apk` (`77,495,444` bytes).
+  - **Not tested in this container**: Physical Android device / emulator installation and gesture/3-button hardware QA; live `git push` and live GitHub Actions workflow run (`.git` absent in container).
+* **Deviations from request**:
+  - None in functional scope; Room remained v9 and `DiagnosticRepository.MAX_CAPACITY` remained `250` as requested. Live GitHub push/Actions run could not be executed from inside the container.
+* **Known issues / follow-up**:
+  - Export/push workspace to GitHub via AI Studio settings, confirm GitHub Actions green run, and run on-device QA using the provided verification guide.
+
+
 

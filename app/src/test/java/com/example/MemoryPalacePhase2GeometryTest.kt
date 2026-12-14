@@ -361,4 +361,111 @@ class MemoryPalacePhase2GeometryTest {
         assertEquals(0.0, p2.second, 1e-6)
         assertFalse(MemoryPalaceBlueprintGeometry.areWallsConnected(w, w))
     }
+
+    @Test
+    fun geo_07_doorAndWindowDefaultsAndTileIncrementOpeningResizeValidation() {
+        // Grid = 12 in per tile; Door = 24 in (2 tiles); Window = 36 in (3 tiles)
+        assertEquals(12, BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT)
+        assertEquals(12, BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES)
+        assertEquals(12, BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES)
+        assertEquals(24, BlueprintCoordinateConvention.DEFAULT_DOOR_WIDTH_INCHES)
+        assertEquals(36, BlueprintCoordinateConvention.DEFAULT_WINDOW_WIDTH_INCHES)
+        assertEquals(24, BlueprintOpeningType.DOOR.defaultWidthInches)
+        assertEquals(36, BlueprintOpeningType.WINDOW.defaultWidthInches)
+
+        assertTrue(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(12))
+        assertTrue(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(24))
+        assertTrue(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(36))
+        assertTrue(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(48))
+        assertFalse(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(0))
+        assertFalse(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(-12))
+        assertFalse(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(6))
+        assertFalse(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(18))
+        assertFalse(MemoryPalaceBlueprintGeometry.isGridSnappedOpeningWidth(30))
+
+        assertEquals("12 in (1 tile)", MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(12))
+        assertEquals("24 in (2 tiles)", MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(24))
+        assertEquals("36 in (3 tiles)", MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(36))
+        assertEquals("30 in", MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(30))
+
+        val w = wall("w1", 0, 0, 10, 0) // 10 ft = 120 in
+        val door = BlueprintDoorOpening("o_door", "w1", offsetInches = 12, widthInches = 24, createdAt = 1L, modifiedAt = 1L)
+        val window = BlueprintWindowOpening("o_win", "w1", offsetInches = 60, widthInches = 36, createdAt = 1L, modifiedAt = 1L)
+        val allOpenings = listOf(door, window)
+
+        // Valid 12-inch tile resizes for Door (12, 24, 36, 48 -> flush with window at 60)
+        listOf(12, 24, 36, 48).forEach { validWidth ->
+            assertTrue(
+                "Expected door resize to $validWidth in to succeed",
+                MemoryPalaceBlueprintGeometry.validateOpeningResize(
+                    wall = w,
+                    openingType = BlueprintOpeningType.DOOR,
+                    offsetInches = door.offsetInches,
+                    newWidthInches = validWidth,
+                    existingOpeningsOnWall = allOpenings,
+                    ignoreOpeningId = door.id
+                ).isValid
+            )
+        }
+
+        // Valid 12-inch tile resizes for Window (12, 24, 36, 48, 60 -> flush with wall end at 120)
+        listOf(12, 24, 36, 48, 60).forEach { validWidth ->
+            assertTrue(
+                "Expected window resize to $validWidth in to succeed",
+                MemoryPalaceBlueprintGeometry.validateOpeningResize(
+                    wall = w,
+                    openingType = BlueprintOpeningType.WINDOW,
+                    offsetInches = window.offsetInches,
+                    newWidthInches = validWidth,
+                    existingOpeningsOnWall = allOpenings,
+                    ignoreOpeningId = window.id
+                ).isValid
+            )
+        }
+
+        // Below minimum (< 12 in) rejected
+        val belowMin = MemoryPalaceBlueprintGeometry.validateOpeningResize(
+            wall = w,
+            openingType = BlueprintOpeningType.DOOR,
+            offsetInches = door.offsetInches,
+            newWidthInches = 6,
+            existingOpeningsOnWall = allOpenings,
+            ignoreOpeningId = door.id
+        ) as BlueprintValidationResult.Invalid
+        assertEquals(BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS, belowMin.code)
+
+        // Non-12-inch multiple rejected cleanly
+        val nonTileMultiple = MemoryPalaceBlueprintGeometry.validateOpeningResize(
+            wall = w,
+            openingType = BlueprintOpeningType.WINDOW,
+            offsetInches = window.offsetInches,
+            newWidthInches = 30,
+            existingOpeningsOnWall = allOpenings,
+            ignoreOpeningId = window.id
+        ) as BlueprintValidationResult.Invalid
+        assertEquals(BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS, nonTileMultiple.code)
+        assertTrue(nonTileMultiple.message.contains("12-inch"))
+
+        // Overlapping sibling rejected
+        val overlappingDoor = MemoryPalaceBlueprintGeometry.validateOpeningResize(
+            wall = w,
+            openingType = BlueprintOpeningType.DOOR,
+            offsetInches = door.offsetInches,
+            newWidthInches = 60, // 12..72 overlaps window 60..96
+            existingOpeningsOnWall = allOpenings,
+            ignoreOpeningId = door.id
+        ) as BlueprintValidationResult.Invalid
+        assertEquals(BlueprintValidationErrorCode.OVERLAPPING_OPENING, overlappingDoor.code)
+
+        // Exceeding wall length rejected
+        val exceedingWall = MemoryPalaceBlueprintGeometry.validateOpeningResize(
+            wall = w,
+            openingType = BlueprintOpeningType.WINDOW,
+            offsetInches = window.offsetInches,
+            newWidthInches = 72, // 60..132 > 120
+            existingOpeningsOnWall = allOpenings,
+            ignoreOpeningId = window.id
+        ) as BlueprintValidationResult.Invalid
+        assertEquals(BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS, exceedingWall.code)
+    }
 }

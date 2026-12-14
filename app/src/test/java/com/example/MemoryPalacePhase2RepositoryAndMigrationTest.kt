@@ -588,4 +588,89 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
         assertEquals(10.0, afterRestore.walls.single().thicknessInches, 1e-6)
         assertEquals(2, afterRestore.openings.size)
     }
+
+    @Test
+    fun repo_08_resizableDoorsAndWindowsPersistInTwelveInchIncrementsAndRejectInvalidBoundsOrOverlap() = runBlocking {
+        val (dbName, _) = createTempDbName("test_bp_resizable_openings")
+        var now = 80_000L
+
+        val db1 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6,
+                AppDatabase.MIGRATION_6_7,
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
+            )
+            .allowMainThreadQueries()
+            .build()
+        val repo1 = MemoryPalaceBlueprintRepository(db1.memoryPalaceDao(), db1.memoryPalaceBlueprintDao(), clock = { now })
+
+        val room = repo1.createRoomWithBlueprint("Gallery", widthGridUnits = 12, heightGridUnits = 10).getOrThrow()
+        val wall = repo1.addWall(room.roomId, BlueprintGridPoint(0, 0), BlueprintGridPoint(10, 0)).getOrThrow() // 120 in
+
+        // Defaults: Door = 24 in (2 tiles), Window = 36 in (3 tiles)
+        assertEquals(24, BlueprintOpeningType.DOOR.defaultWidthInches)
+        assertEquals(36, BlueprintOpeningType.WINDOW.defaultWidthInches)
+
+        val door = repo1.addOpening(wall.id, BlueprintOpeningType.DOOR, offsetInches = 12, widthInches = BlueprintOpeningType.DOOR.defaultWidthInches).getOrThrow()
+        val window = repo1.addOpening(wall.id, BlueprintOpeningType.WINDOW, offsetInches = 60, widthInches = BlueprintOpeningType.WINDOW.defaultWidthInches).getOrThrow()
+        assertEquals(24, door.widthInches)
+        assertEquals(36, window.widthInches)
+
+        // Resize Door in 12-inch increments: 24 -> 36 -> 48 -> 12
+        now = 81_000L
+        assertEquals(36, repo1.updateOpening(door.id, BlueprintOpeningType.DOOR, 12, 36).getOrThrow().widthInches)
+        assertEquals(48, repo1.updateOpening(door.id, BlueprintOpeningType.DOOR, 12, 48).getOrThrow().widthInches)
+        assertEquals(12, repo1.updateOpening(door.id, BlueprintOpeningType.DOOR, 12, 12).getOrThrow().widthInches)
+
+        // Door resize overlapping Window (12 + 60 = 72 > 60) rejected without mutating DB
+        val doorOverlap = repo1.updateOpening(door.id, BlueprintOpeningType.DOOR, 12, 60)
+        assertTrue(doorOverlap.isFailure)
+        assertEquals(
+            BlueprintValidationErrorCode.OVERLAPPING_OPENING,
+            (doorOverlap.exceptionOrNull() as BlueprintValidationException).code
+        )
+        assertEquals(12, repo1.loadBlueprint(room.roomId).getOrThrow().openingById(door.id)!!.widthInches)
+
+        // Resize Window in 12-inch increments: 36 -> 48 -> 60 (flush to wall end at 120 in)
+        now = 82_000L
+        assertEquals(48, repo1.updateOpening(window.id, BlueprintOpeningType.WINDOW, 60, 48).getOrThrow().widthInches)
+        assertEquals(60, repo1.updateOpening(window.id, BlueprintOpeningType.WINDOW, 60, 60).getOrThrow().widthInches)
+
+        // Window resize exceeding wall end (60 + 72 = 132 > 120) rejected without mutating DB
+        val windowExceed = repo1.updateOpening(window.id, BlueprintOpeningType.WINDOW, 60, 72)
+        assertTrue(windowExceed.isFailure)
+        assertEquals(
+            BlueprintValidationErrorCode.INVALID_OPENING_BOUNDS,
+            (windowExceed.exceptionOrNull() as BlueprintValidationException).code
+        )
+        assertEquals(60, repo1.loadBlueprint(room.roomId).getOrThrow().openingById(window.id)!!.widthInches)
+
+        db1.close()
+
+        // Reopen DB from disk and verify resized widths persisted accurately
+        val db2 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6,
+                AppDatabase.MIGRATION_6_7,
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9
+            )
+            .allowMainThreadQueries()
+            .build()
+            .also { openDbs.add(it) }
+        val repo2 = MemoryPalaceBlueprintRepository(db2.memoryPalaceDao(), db2.memoryPalaceBlueprintDao(), clock = { now })
+
+        val reloaded = repo2.loadBlueprint(room.roomId).getOrThrow()
+        assertEquals(12, reloaded.openingById(door.id)!!.widthInches)
+        assertEquals(60, reloaded.openingById(window.id)!!.widthInches)
+    }
 }

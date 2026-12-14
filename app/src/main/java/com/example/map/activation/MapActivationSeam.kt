@@ -103,13 +103,25 @@ interface MapActivationBoundary {
     val isRuntimeInitialized: Boolean
 
     fun activate(context: Context): MapActivationResult
+    fun activate(context: Context, reason: String): MapActivationResult = activate(context)
+
     suspend fun deactivate(): MapDeactivationResult
+    suspend fun deactivate(reason: String): MapDeactivationResult = deactivate()
 
     @Composable
     fun Content(
         modifier: Modifier = Modifier,
         onOpenNotes: () -> Unit = {}
     )
+
+    @Composable
+    fun Content(
+        modifier: Modifier = Modifier,
+        onOpenNotes: () -> Unit = {},
+        onOpenMemoryPalace: () -> Unit = {}
+    ) {
+        Content(modifier = modifier, onOpenNotes = onOpenNotes)
+    }
 }
 
 /**
@@ -259,6 +271,16 @@ class MapActivationCoordinator(
             () -> Unit,
             ((() -> Unit)?) -> Unit
         ) -> Unit
+    )? = null,
+    private val activeSessionWorkspacesContent: (
+        @Composable (
+            Modifier,
+            MapRuntimeDependencies,
+            MapViewModel,
+            () -> Unit,
+            () -> Unit,
+            ((() -> Unit)?) -> Unit
+        ) -> Unit
     )? = null
 ) : MapActivationBoundary {
 
@@ -343,7 +365,10 @@ class MapActivationCoordinator(
         }
     }
 
-    override fun activate(context: Context): MapActivationResult {
+    override fun activate(context: Context): MapActivationResult =
+        activate(context = context, reason = "DEFAULT")
+
+    override fun activate(context: Context, reason: String): MapActivationResult {
         if (_state.value is MapActivationState.Active && _activeSession.value != null) {
             return MapActivationResult.AlreadyActive
         }
@@ -353,6 +378,7 @@ class MapActivationCoordinator(
                 return@synchronized MapActivationResult.AlreadyActive
             }
 
+            val isReactivation = _sessionActivationCount.get() > 0
             _state.value = MapActivationState.Activating
             try {
                 val appContext = context.applicationContext ?: context
@@ -373,11 +399,13 @@ class MapActivationCoordinator(
                 _sessionActivationCount.incrementAndGet()
                 _state.value = MapActivationState.Active
 
+                val stage = if (isReactivation) "MAP_REACTIVATED" else "MAP_ACTIVATED"
+                val label = if (isReactivation) "reactivated" else "activated"
                 DiagnosticRepository.log(
                     severity = LogSeverity.INFO,
                     source = "MapActivation",
-                    description = "Map session activated (#${session.sessionId})",
-                    stage = "MAP_ACTIVATED"
+                    description = "Map session $label (#${session.sessionId}); reason=$reason; runtimeInitialized=$isRuntimeInitialized",
+                    stage = stage
                 )
                 MapActivationResult.Activated
             } catch (ce: kotlinx.coroutines.CancellationException) {
@@ -385,22 +413,25 @@ class MapActivationCoordinator(
                 _state.value = MapActivationState.Inactive
                 throw ce
             } catch (t: Throwable) {
-                val reason = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                val failureReason = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
                 _activeSession.value = null
-                _state.value = MapActivationState.Failed(message = reason, cause = t)
+                _state.value = MapActivationState.Failed(message = failureReason, cause = t)
                 DiagnosticRepository.log(
                     severity = LogSeverity.ERROR,
                     source = "MapActivation",
-                    description = "Map activation failed: $reason",
+                    description = "Map activation failed (reason=$reason): $failureReason",
                     stage = "MAP_ACTIVATION_FAILED",
                     throwable = t
                 )
-                MapActivationResult.Failed(message = reason, cause = t)
+                MapActivationResult.Failed(message = failureReason, cause = t)
             }
         }
     }
 
-    override suspend fun deactivate(): MapDeactivationResult {
+    override suspend fun deactivate(): MapDeactivationResult =
+        deactivate(reason = "UNSPECIFIED")
+
+    override suspend fun deactivate(reason: String): MapDeactivationResult {
         if (_state.value is MapActivationState.Inactive && _activeSession.value == null) {
             return MapDeactivationResult.AlreadyInactive
         }
@@ -431,17 +462,17 @@ class MapActivationCoordinator(
 
                 if (flushResult.isFailure) {
                     val cause = flushResult.exceptionOrNull()
-                    val reason = cause?.message?.takeIf { it.isNotBlank() }
+                    val failureReason = cause?.message?.takeIf { it.isNotBlank() }
                         ?: cause?.javaClass?.simpleName
                         ?: "Failed to persist pending map state"
                     DiagnosticRepository.log(
                         severity = LogSeverity.ERROR,
                         source = "MapActivation",
-                        description = "Deactivation aborted because state persistence failed: $reason",
+                        description = "Deactivation aborted (reason=$reason) because state persistence failed: $failureReason",
                         stage = "MAP_DEACTIVATION_FAILED",
                         throwable = cause
                     )
-                    return@withLock MapDeactivationResult.Failed(message = reason, cause = cause)
+                    return@withLock MapDeactivationResult.Failed(message = failureReason, cause = cause)
                 }
             }
 
@@ -464,7 +495,7 @@ class MapActivationCoordinator(
                         DiagnosticRepository.log(
                             severity = LogSeverity.WARNING,
                             source = "MapActivation",
-                            description = "Controller teardown note during deactivation: ${t.message}",
+                            description = "Controller teardown note during deactivation (reason=$reason): ${t.message}",
                             throwable = t
                         )
                     }
@@ -478,7 +509,7 @@ class MapActivationCoordinator(
                         DiagnosticRepository.log(
                             severity = LogSeverity.WARNING,
                             source = "MapActivation",
-                            description = "Session ViewModelStore clear exception: ${t.message}",
+                            description = "Session ViewModelStore clear exception (reason=$reason): ${t.message}",
                             throwable = t
                         )
                     }
@@ -492,7 +523,7 @@ class MapActivationCoordinator(
                 DiagnosticRepository.log(
                     severity = LogSeverity.INFO,
                     source = "MapActivation",
-                    description = "Map session deactivated (#${session?.sessionId ?: 0}); runtimeInitialized=$isRuntimeInitialized",
+                    description = "Intentional map session deactivation (#${session?.sessionId ?: 0}); reason=$reason; runtimeInitialized=$isRuntimeInitialized",
                     stage = "MAP_DEACTIVATED"
                 )
                 MapDeactivationResult.Deactivated
@@ -504,6 +535,19 @@ class MapActivationCoordinator(
     override fun Content(
         modifier: Modifier,
         onOpenNotes: () -> Unit
+    ) {
+        Content(
+            modifier = modifier,
+            onOpenNotes = onOpenNotes,
+            onOpenMemoryPalace = {}
+        )
+    }
+
+    @Composable
+    override fun Content(
+        modifier: Modifier,
+        onOpenNotes: () -> Unit,
+        onOpenMemoryPalace: () -> Unit
     ) {
         val currentState by state.collectAsStateWithLifecycle()
         val session by _activeSession.collectAsStateWithLifecycle()
@@ -532,25 +576,41 @@ class MapActivationCoordinator(
                                         clearSessionFlushHookIfMatches(activeSession.sessionId)
                                     }
                                 }
+                                val customWorkspaceUi = activeSessionWorkspacesContent
                                 val customSessionUi = activeSessionContent
-                                if (customSessionUi != null) {
-                                    customSessionUi(
-                                        modifier,
-                                        activeSession.dependencies,
-                                        mapViewModel,
-                                        onOpenNotes
-                                    ) { teardown ->
-                                        registerControllerTeardownHook(activeSession.sessionId, teardown)
-                                    }
-                                } else {
-                                    MainMapScreen(
-                                        viewModel = mapViewModel,
-                                        modifier = modifier,
-                                        onOpenNotes = onOpenNotes,
-                                        onRegisterControllerTeardown = { teardown ->
+                                when {
+                                    customWorkspaceUi != null -> {
+                                        customWorkspaceUi(
+                                            modifier,
+                                            activeSession.dependencies,
+                                            mapViewModel,
+                                            onOpenNotes,
+                                            onOpenMemoryPalace
+                                        ) { teardown ->
                                             registerControllerTeardownHook(activeSession.sessionId, teardown)
                                         }
-                                    )
+                                    }
+                                    customSessionUi != null -> {
+                                        customSessionUi(
+                                            modifier,
+                                            activeSession.dependencies,
+                                            mapViewModel,
+                                            onOpenNotes
+                                        ) { teardown ->
+                                            registerControllerTeardownHook(activeSession.sessionId, teardown)
+                                        }
+                                    }
+                                    else -> {
+                                        MainMapScreen(
+                                            viewModel = mapViewModel,
+                                            modifier = modifier,
+                                            onOpenNotes = onOpenNotes,
+                                            onOpenMemoryPalace = onOpenMemoryPalace,
+                                            onRegisterControllerTeardown = { teardown ->
+                                                registerControllerTeardownHook(activeSession.sessionId, teardown)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -572,7 +632,7 @@ class MapActivationCoordinator(
                 val context = LocalContext.current
                 MapActivationRecoveryScreen(
                     failureMessage = st.message,
-                    onRetry = { activate(context) },
+                    onRetry = { activate(context, "RECOVERY_RETRY") },
                     onOpenNotes = onOpenNotes,
                     modifier = modifier
                 )
@@ -739,7 +799,13 @@ object MapFeatureActivation : MapActivationBoundary {
 
     override fun activate(context: Context): MapActivationResult = coordinator.activate(context)
 
+    override fun activate(context: Context, reason: String): MapActivationResult =
+        coordinator.activate(context, reason)
+
     override suspend fun deactivate(): MapDeactivationResult = coordinator.deactivate()
+
+    override suspend fun deactivate(reason: String): MapDeactivationResult =
+        coordinator.deactivate(reason)
 
     @Composable
     override fun Content(
@@ -747,5 +813,18 @@ object MapFeatureActivation : MapActivationBoundary {
         onOpenNotes: () -> Unit
     ) {
         coordinator.Content(modifier = modifier, onOpenNotes = onOpenNotes)
+    }
+
+    @Composable
+    override fun Content(
+        modifier: Modifier,
+        onOpenNotes: () -> Unit,
+        onOpenMemoryPalace: () -> Unit
+    ) {
+        coordinator.Content(
+            modifier = modifier,
+            onOpenNotes = onOpenNotes,
+            onOpenMemoryPalace = onOpenMemoryPalace
+        )
     }
 }

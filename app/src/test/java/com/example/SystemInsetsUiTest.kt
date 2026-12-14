@@ -21,15 +21,21 @@ import com.example.data.db.AppDatabase
 import com.example.data.expense.ExpenseCurrencyCatalog
 import com.example.data.expense.ExpenseRepository
 import com.example.data.habits.HabitsRepository
+import com.example.data.memorypalace.BlueprintGridPoint
+import com.example.data.memorypalace.BlueprintOpeningType
+import com.example.data.memorypalace.MemoryPalaceBlueprintRepository
 import com.example.data.notes.NoteType
 import com.example.data.notes.NotesRepository
 import com.example.data.preferences.AppPreferencesRepository
 import com.example.ui.expense.ExpenseViewModel
 import com.example.ui.habits.HabitsViewModel
+import com.example.ui.memorypalace.RoomBlueprintEditorScreen
+import com.example.ui.memorypalace.RoomBlueprintViewModel
 import com.example.ui.notes.NotesBottomTab
 import com.example.ui.notes.NotesHostScreen
 import com.example.ui.notes.NotesViewModel
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -359,5 +365,107 @@ class SystemInsetsUiTest {
         )
         composeTestRule.onNodeWithTag("expense_product_cancel_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_product_done_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun insets_05_roomBlueprintEditorBottomBarClears3ButtonGestureNavAndImeWithoutDoublePadding() {
+        val blueprintRepo = MemoryPalaceBlueprintRepository(
+            memoryPalaceDao = db.memoryPalaceDao(),
+            blueprintDao = db.memoryPalaceBlueprintDao(),
+            clock = { 200_000L }
+        )
+        val (roomId, wallId, doorId) = runBlocking {
+            val room = blueprintRepo.createRoomWithBlueprint("Inset Room", 12, 10).getOrThrow()
+            val wall = blueprintRepo.addWall(room.roomId, BlueprintGridPoint(0, 0), BlueprintGridPoint(8, 0)).getOrThrow()
+            val door = blueprintRepo.addOpening(wall.id, BlueprintOpeningType.DOOR, offsetInches = 24, widthInches = 24).getOrThrow()
+            Triple(room.roomId, wall.id, door.id)
+        }
+        val blueprintVm = RoomBlueprintViewModel(blueprintRepo, ioDispatcher = Dispatchers.Unconfined)
+        blueprintVm.loadRoom(roomId)
+        awaitCondition { blueprintVm.uiState.value.blueprint?.openings?.size == 1 }
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                RoomBlueprintEditorScreen(
+                    viewModel = blueprintVm,
+                    onNavigateBack = {}
+                )
+            }
+        }
+
+        // 1. 3-button Android navigation bar (48dp bottom) + status bar (32dp top)
+        dispatchSimulatedInsets(statusBarDp = 32, navBarDp = 48, imeDp = 0)
+        val rootBounds = composeTestRule.onNodeWithTag("blueprint_editor_root").getUnclippedBoundsInRoot()
+        val backBounds = composeTestRule.onNodeWithTag("blueprint_editor_back_button").getUnclippedBoundsInRoot()
+        val footer3Button = composeTestRule.onNodeWithTag("blueprint_summary_footer").getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Blueprint top bar back button must clear 32dp status bar (top=${backBounds.top})",
+            backBounds.top >= 32.dp - 1.dp
+        )
+        assertTrue(
+            "Blueprint footer must clear 48dp 3-button navigation bar (bottom=${footer3Button.bottom}, rootBottom=${rootBounds.bottom})",
+            footer3Button.bottom <= rootBounds.bottom - 48.dp + 1.dp
+        )
+        assertTrue(
+            "Blueprint footer must NOT double-pad 48dp 3-button navigation bar (bottom=${footer3Button.bottom}, rootBottom=${rootBounds.bottom})",
+            footer3Button.bottom >= rootBounds.bottom - 48.dp - 24.dp
+        )
+
+        // Verify selected wall bottom action controls clear 48dp 3-button nav bar
+        composeTestRule.runOnIdle { blueprintVm.selectWall(wallId) }
+        composeTestRule.waitForIdle()
+        val wallEditBounds = composeTestRule.onNodeWithTag("blueprint_selected_wall_edit").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Selected wall Edit button must clear 48dp nav bar (bottom=${wallEditBounds.bottom}, rootBottom=${rootBounds.bottom})",
+            wallEditBounds.bottom <= rootBounds.bottom - 48.dp + 1.dp
+        )
+
+        // Verify selected opening resize controls clear 48dp 3-button nav bar
+        composeTestRule.runOnIdle { blueprintVm.selectOpening(doorId) }
+        composeTestRule.waitForIdle()
+        val openingGrow3Button = composeTestRule.onNodeWithTag("blueprint_selected_opening_grow").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Selected opening +12 in button must clear 48dp nav bar (bottom=${openingGrow3Button.bottom}, rootBottom=${rootBounds.bottom})",
+            openingGrow3Button.bottom <= rootBounds.bottom - 48.dp + 1.dp
+        )
+
+        // 2. Gesture navigation bar (24dp bottom) -> bar clears 24dp and recovers space cleanly
+        dispatchSimulatedInsets(statusBarDp = 32, navBarDp = 24, imeDp = 0)
+        val openingGrowGesture = composeTestRule.onNodeWithTag("blueprint_selected_opening_grow").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Selected opening +12 in button must clear 24dp gesture bar (bottom=${openingGrowGesture.bottom}, rootBottom=${rootBounds.bottom})",
+            openingGrowGesture.bottom <= rootBounds.bottom - 24.dp + 1.dp
+        )
+        composeTestRule.runOnIdle { blueprintVm.clearSelection() }
+        composeTestRule.waitForIdle()
+        val footerGesture = composeTestRule.onNodeWithTag("blueprint_summary_footer").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Blueprint footer must clear 24dp gesture bar (bottom=${footerGesture.bottom}, rootBottom=${rootBounds.bottom})",
+            footerGesture.bottom <= rootBounds.bottom - 24.dp + 1.dp
+        )
+        assertTrue(
+            "Gesture bar (24dp) should yield lower footer position than 3-button bar (48dp) (gesture=${footerGesture.bottom}, 3button=${footer3Button.bottom})",
+            footerGesture.bottom > footer3Button.bottom + 12.dp
+        )
+
+        // 3. IME keyboard (220dp) while 48dp nav bar is active -> clears 220dp WITHOUT double-padding 268dp
+        dispatchSimulatedInsets(statusBarDp = 32, navBarDp = 48, imeDp = 220)
+        val footerIme = composeTestRule.onNodeWithTag("blueprint_summary_footer").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Blueprint footer must sit above 220dp IME (bottom=${footerIme.bottom}, rootBottom=${rootBounds.bottom})",
+            footerIme.bottom <= rootBounds.bottom - 220.dp + 2.dp
+        )
+        assertTrue(
+            "Blueprint footer must NOT double-pad IME + navBar (bottom=${footerIme.bottom}, rootBottom=${rootBounds.bottom})",
+            footerIme.bottom >= rootBounds.bottom - 220.dp - 24.dp
+        )
+        composeTestRule.runOnIdle { blueprintVm.selectOpening(doorId) }
+        composeTestRule.waitForIdle()
+        val openingGrowIme = composeTestRule.onNodeWithTag("blueprint_selected_opening_grow").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Selected opening +12 in button must sit above 220dp IME (bottom=${openingGrowIme.bottom}, rootBottom=${rootBounds.bottom})",
+            openingGrowIme.bottom <= rootBounds.bottom - 220.dp + 2.dp
+        )
     }
 }
