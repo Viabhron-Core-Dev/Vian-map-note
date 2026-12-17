@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -318,10 +319,19 @@ fun MemoryPalacePlusMenuDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("mp_plus_menu_dialog"),
         title = {
-            Text(text = stringResource(id = R.string.mp_plus_menu_title))
+            Text(
+                text = stringResource(id = R.string.mp_plus_menu_title),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 orderedTargets.forEach { target ->
                     val icon = when (target) {
                         MemoryPalaceCreateTarget.AREA -> Icons.Filled.Place
@@ -342,29 +352,34 @@ fun MemoryPalacePlusMenuDialog(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 56.dp)
+                            .heightIn(min = 48.dp)
                             .testTag(tag)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = MpTealAccent,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = target.menuLabel,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = target.subtitle,
                                     style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -734,36 +749,32 @@ fun MemoryPalaceExploreContent(
         }
 
         uiState.hierarchy.areas.forEach { areaNode ->
-            item(key = "area_${areaNode.area.id}") {
-                ExploreAreaBranch(
-                    areaNode = areaNode,
-                    isExpanded = areaNode.area.id in uiState.expandedAreaIds,
-                    expandedBuildingIds = uiState.expandedBuildingIds,
-                    expandedFloorIds = uiState.expandedFloorIds,
-                    focusedScope = uiState.focusedScope,
-                    blueprintSummariesByRoomId = uiState.blueprintSummariesByRoomId,
-                    onToggleArea = onToggleArea,
-                    onToggleBuilding = onToggleBuilding,
-                    onToggleFloor = onToggleFloor,
-                    onFocusScope = onFocusScope,
-                    onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpenPlanned3dView = onOpenPlanned3dView
-                )
-            }
+            exploreAreaItems(
+                areaNode = areaNode,
+                expandedAreaIds = uiState.expandedAreaIds,
+                expandedBuildingIds = uiState.expandedBuildingIds,
+                expandedFloorIds = uiState.expandedFloorIds,
+                focusedScope = uiState.focusedScope,
+                blueprintSummariesByRoomId = uiState.blueprintSummariesByRoomId,
+                onToggleArea = onToggleArea,
+                onToggleBuilding = onToggleBuilding,
+                onToggleFloor = onToggleFloor,
+                onFocusScope = onFocusScope,
+                onOpenRoomBlueprint = onOpenRoomBlueprint,
+                onOpenPlanned3dView = onOpenPlanned3dView
+            )
         }
 
         if (uiState.hierarchy.standaloneBuildings.isNotEmpty()) {
             item(key = "header_standalone_buildings") {
                 SectionDividerHeader(label = "Standalone Buildings")
             }
-            items(
-                items = uiState.hierarchy.standaloneBuildings,
-                key = { "standalone_building_${it.building.id}" }
-            ) { buildingNode ->
-                ExploreBuildingBranch(
+            uiState.hierarchy.standaloneBuildings.forEach { buildingNode ->
+                exploreBuildingItems(
                     buildingNode = buildingNode,
                     indentLevel = 0,
-                    isExpanded = buildingNode.building.id in uiState.expandedBuildingIds,
+                    keyPrefix = "standalone_",
+                    expandedBuildingIds = uiState.expandedBuildingIds,
                     expandedFloorIds = uiState.expandedFloorIds,
                     focusedScope = uiState.focusedScope,
                     blueprintSummariesByRoomId = uiState.blueprintSummariesByRoomId,
@@ -780,14 +791,12 @@ fun MemoryPalaceExploreContent(
             item(key = "header_standalone_floors") {
                 SectionDividerHeader(label = "Standalone Floors")
             }
-            items(
-                items = uiState.hierarchy.standaloneFloors,
-                key = { "standalone_floor_${it.floor.id}" }
-            ) { floorNode ->
-                ExploreFloorBranch(
+            uiState.hierarchy.standaloneFloors.forEach { floorNode ->
+                exploreFloorItems(
                     floorNode = floorNode,
                     indentLevel = 0,
-                    isExpanded = floorNode.floor.id in uiState.expandedFloorIds,
+                    keyPrefix = "standalone_",
+                    expandedFloorIds = uiState.expandedFloorIds,
                     focusedScope = uiState.focusedScope,
                     blueprintSummariesByRoomId = uiState.blueprintSummariesByRoomId,
                     onToggleFloor = onToggleFloor,
@@ -857,10 +866,9 @@ private fun SectionDividerHeader(label: String) {
     HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
 }
 
-@Composable
-private fun ExploreAreaBranch(
+private fun LazyListScope.exploreAreaItems(
     areaNode: MemoryPalaceAreaNode,
-    isExpanded: Boolean,
+    expandedAreaIds: Set<String>,
     expandedBuildingIds: Set<String>,
     expandedFloorIds: Set<String>,
     focusedScope: MemoryPalaceHierarchyScope,
@@ -873,30 +881,36 @@ private fun ExploreAreaBranch(
     onOpenPlanned3dView: (String) -> Unit
 ) {
     val area = areaNode.area
-    val isFocused = focusedScope == MemoryPalaceHierarchyScope.Area(area.id, area.name)
-    HierarchyContainerRow(
-        title = area.name,
-        subtitle = "${areaNode.buildings.size} building(s)",
-        icon = Icons.Filled.Place,
-        indentLevel = 0,
-        isExpanded = isExpanded,
-        isFocused = isFocused,
-        rowTag = "mp_area_node_${area.id}",
-        toggleTag = "mp_area_toggle_${area.id}",
-        onToggleExpand = { onToggleArea(area.id) },
-        onSelectFocus = { onFocusScope(MemoryPalaceHierarchyScope.Area(area.id, area.name)) }
-    )
-    HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
+    val isExpanded = area.id in expandedAreaIds
+    item(key = "area_${area.id}") {
+        val isFocused = focusedScope == MemoryPalaceHierarchyScope.Area(area.id, area.name)
+        HierarchyContainerRow(
+            title = area.name,
+            subtitle = "${areaNode.buildings.size} building(s)",
+            icon = Icons.Filled.Place,
+            indentLevel = 0,
+            isExpanded = isExpanded,
+            isFocused = isFocused,
+            rowTag = "mp_area_node_${area.id}",
+            toggleTag = "mp_area_toggle_${area.id}",
+            onToggleExpand = { onToggleArea(area.id) },
+            onSelectFocus = { onFocusScope(MemoryPalaceHierarchyScope.Area(area.id, area.name)) }
+        )
+        HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
+    }
 
     if (isExpanded) {
         if (areaNode.buildings.isEmpty()) {
-            EmptyChildNoticeRow(text = "No Buildings in this Area yet.", indentLevel = 1)
+            item(key = "area_empty_${area.id}") {
+                EmptyChildNoticeRow(text = "No Buildings in this Area yet.", indentLevel = 1)
+            }
         } else {
             areaNode.buildings.forEach { buildingNode ->
-                ExploreBuildingBranch(
+                exploreBuildingItems(
                     buildingNode = buildingNode,
                     indentLevel = 1,
-                    isExpanded = buildingNode.building.id in expandedBuildingIds,
+                    keyPrefix = "",
+                    expandedBuildingIds = expandedBuildingIds,
                     expandedFloorIds = expandedFloorIds,
                     focusedScope = focusedScope,
                     blueprintSummariesByRoomId = blueprintSummariesByRoomId,
@@ -911,11 +925,11 @@ private fun ExploreAreaBranch(
     }
 }
 
-@Composable
-private fun ExploreBuildingBranch(
+private fun LazyListScope.exploreBuildingItems(
     buildingNode: MemoryPalaceBuildingNode,
     indentLevel: Int,
-    isExpanded: Boolean,
+    keyPrefix: String,
+    expandedBuildingIds: Set<String>,
     expandedFloorIds: Set<String>,
     focusedScope: MemoryPalaceHierarchyScope,
     blueprintSummariesByRoomId: Map<String, RoomBlueprintSummary>,
@@ -926,32 +940,38 @@ private fun ExploreBuildingBranch(
     onOpenPlanned3dView: (String) -> Unit
 ) {
     val building = buildingNode.building
-    val isFocused = focusedScope == MemoryPalaceHierarchyScope.Building(building.id, building.name)
-    HierarchyContainerRow(
-        title = building.name,
-        subtitle = "${buildingNode.floors.size} floor(s)",
-        icon = Icons.Filled.Apartment,
-        indentLevel = indentLevel,
-        isExpanded = isExpanded,
-        isFocused = isFocused,
-        rowTag = "mp_building_node_${building.id}",
-        toggleTag = "mp_building_toggle_${building.id}",
-        onToggleExpand = { onToggleBuilding(building.id) },
-        onSelectFocus = {
-            onFocusScope(MemoryPalaceHierarchyScope.Building(building.id, building.name))
-        }
-    )
-    HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
+    val isExpanded = building.id in expandedBuildingIds
+    item(key = "${keyPrefix}building_${building.id}") {
+        val isFocused = focusedScope == MemoryPalaceHierarchyScope.Building(building.id, building.name)
+        HierarchyContainerRow(
+            title = building.name,
+            subtitle = "${buildingNode.floors.size} floor(s)",
+            icon = Icons.Filled.Apartment,
+            indentLevel = indentLevel,
+            isExpanded = isExpanded,
+            isFocused = isFocused,
+            rowTag = "mp_building_node_${building.id}",
+            toggleTag = "mp_building_toggle_${building.id}",
+            onToggleExpand = { onToggleBuilding(building.id) },
+            onSelectFocus = {
+                onFocusScope(MemoryPalaceHierarchyScope.Building(building.id, building.name))
+            }
+        )
+        HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
+    }
 
     if (isExpanded) {
         if (buildingNode.floors.isEmpty()) {
-            EmptyChildNoticeRow(text = "No Floors in this Building yet.", indentLevel = indentLevel + 1)
+            item(key = "${keyPrefix}building_empty_${building.id}") {
+                EmptyChildNoticeRow(text = "No Floors in this Building yet.", indentLevel = indentLevel + 1)
+            }
         } else {
             buildingNode.floors.forEach { floorNode ->
-                ExploreFloorBranch(
+                exploreFloorItems(
                     floorNode = floorNode,
                     indentLevel = indentLevel + 1,
-                    isExpanded = floorNode.floor.id in expandedFloorIds,
+                    keyPrefix = "",
+                    expandedFloorIds = expandedFloorIds,
                     focusedScope = focusedScope,
                     blueprintSummariesByRoomId = blueprintSummariesByRoomId,
                     onToggleFloor = onToggleFloor,
@@ -964,11 +984,11 @@ private fun ExploreBuildingBranch(
     }
 }
 
-@Composable
-private fun ExploreFloorBranch(
+private fun LazyListScope.exploreFloorItems(
     floorNode: MemoryPalaceFloorNode,
     indentLevel: Int,
-    isExpanded: Boolean,
+    keyPrefix: String,
+    expandedFloorIds: Set<String>,
     focusedScope: MemoryPalaceHierarchyScope,
     blueprintSummariesByRoomId: Map<String, RoomBlueprintSummary>,
     onToggleFloor: (String) -> Unit,
@@ -977,26 +997,34 @@ private fun ExploreFloorBranch(
     onOpenPlanned3dView: (String) -> Unit
 ) {
     val floor = floorNode.floor
-    val isFocused = focusedScope == MemoryPalaceHierarchyScope.Floor(floor.id, floor.name)
-    HierarchyContainerRow(
-        title = floor.name,
-        subtitle = "Level ${floor.levelIndex} · ${floorNode.rooms.size} room(s)",
-        icon = Icons.Filled.Layers,
-        indentLevel = indentLevel,
-        isExpanded = isExpanded,
-        isFocused = isFocused,
-        rowTag = "mp_floor_node_${floor.id}",
-        toggleTag = "mp_floor_toggle_${floor.id}",
-        onToggleExpand = { onToggleFloor(floor.id) },
-        onSelectFocus = { onFocusScope(MemoryPalaceHierarchyScope.Floor(floor.id, floor.name)) }
-    )
-    HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
+    val isExpanded = floor.id in expandedFloorIds
+    item(key = "${keyPrefix}floor_${floor.id}") {
+        val isFocused = focusedScope == MemoryPalaceHierarchyScope.Floor(floor.id, floor.name)
+        HierarchyContainerRow(
+            title = floor.name,
+            subtitle = "Level ${floor.levelIndex} · ${floorNode.rooms.size} room(s)",
+            icon = Icons.Filled.Layers,
+            indentLevel = indentLevel,
+            isExpanded = isExpanded,
+            isFocused = isFocused,
+            rowTag = "mp_floor_node_${floor.id}",
+            toggleTag = "mp_floor_toggle_${floor.id}",
+            onToggleExpand = { onToggleFloor(floor.id) },
+            onSelectFocus = { onFocusScope(MemoryPalaceHierarchyScope.Floor(floor.id, floor.name)) }
+        )
+        HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
+    }
 
     if (isExpanded) {
         if (floorNode.rooms.isEmpty()) {
-            EmptyChildNoticeRow(text = "No Rooms on this Floor yet.", indentLevel = indentLevel + 1)
+            item(key = "${keyPrefix}floor_empty_${floor.id}") {
+                EmptyChildNoticeRow(text = "No Rooms on this Floor yet.", indentLevel = indentLevel + 1)
+            }
         } else {
-            floorNode.rooms.forEach { room ->
+            items(
+                items = floorNode.rooms,
+                key = { "room_${it.id}" }
+            ) { room ->
                 ExploreRoomRow(
                     room = room,
                     indentLevel = indentLevel + 1,
@@ -1027,7 +1055,7 @@ private fun HierarchyContainerRow(
     onToggleExpand: () -> Unit,
     onSelectFocus: () -> Unit
 ) {
-    val startPad = (14 + indentLevel * 18).dp
+    val startPad = (14 + indentLevel * 12).dp
     val bgColor = if (isFocused) Color(0xFFF0FDFA) else SurfaceWhite
 
     Row(
@@ -1035,8 +1063,8 @@ private fun HierarchyContainerRow(
             .fillMaxWidth()
             .background(bgColor)
             .clickable(onClick = onToggleExpand)
-            .padding(start = startPad, end = 12.dp, top = 10.dp, bottom = 10.dp)
             .heightIn(min = 52.dp)
+            .padding(start = startPad, end = 12.dp, top = 8.dp, bottom = 8.dp)
             .testTag(rowTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1092,7 +1120,7 @@ private fun HierarchyContainerRow(
 
 @Composable
 private fun EmptyChildNoticeRow(text: String, indentLevel: Int) {
-    val startPad = (20 + indentLevel * 18).dp
+    val startPad = (20 + indentLevel * 12).dp
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1114,7 +1142,7 @@ private fun ExploreRoomRow(
     onOpenBlueprint: () -> Unit,
     onOpen3dView: () -> Unit
 ) {
-    val startPad = (16 + indentLevel * 18).dp
+    val startPad = (16 + indentLevel * 12).dp
     val bgColor = if (isFocused) Color(0xFFF0FDFA) else SurfaceWhite
     val dimensions = summary?.dimensions
     val summaryText = if (summary != null && summary.hasBlueprint && dimensions != null) {
@@ -1128,8 +1156,8 @@ private fun ExploreRoomRow(
             .fillMaxWidth()
             .background(bgColor)
             .clickable(onClick = onOpenBlueprint)
-            .padding(start = startPad, end = 12.dp, top = 10.dp, bottom = 10.dp)
-            .heightIn(min = 58.dp)
+            .heightIn(min = 56.dp)
+            .padding(start = startPad, end = 12.dp, top = 8.dp, bottom = 8.dp)
             .testTag("mp_room_node_${room.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {

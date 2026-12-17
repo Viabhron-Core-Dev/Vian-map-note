@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
@@ -159,6 +160,11 @@ class MemoryPalacePhase3WorkspaceTest {
             composeRule.onAllNodesWithTag("mp_plus_menu_dialog").fetchSemanticsNodes().isNotEmpty()
         }
 
+        composeRule.onNodeWithTag("mp_plus_add_area").assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_building").assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_floor").assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_room").assertIsDisplayed()
+
         val areaTop = composeRule.onNodeWithTag("mp_plus_add_area").getBoundsInRoot().top
         val buildingTop = composeRule.onNodeWithTag("mp_plus_add_building").getBoundsInRoot().top
         val floorTop = composeRule.onNodeWithTag("mp_plus_add_floor").getBoundsInRoot().top
@@ -180,7 +186,7 @@ class MemoryPalacePhase3WorkspaceTest {
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_create_error_text").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("mp_create_error_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_create_error_text").performScrollTo().assertIsDisplayed()
 
         // Also test ViewModel explicit missing-parent validation
         val vm = MemoryPalaceWorkspaceViewModel(
@@ -245,17 +251,23 @@ class MemoryPalacePhase3WorkspaceTest {
             composeRule.onAllNodesWithTag("mp_building_node_$buildingId").fetchSemanticsNodes().isNotEmpty()
         }
 
+        composeRule.onNodeWithTag("mp_explore_tree")
+            .performScrollToNode(hasTestTag("mp_building_node_$buildingId"))
         composeRule.onNodeWithTag("mp_building_node_$buildingId").performClick()
         assertTrue(composeRule.onAllNodesWithTag("mp_explore_loading").fetchSemanticsNodes().isEmpty())
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_floor_node_$floorId").fetchSemanticsNodes().isNotEmpty()
         }
 
+        composeRule.onNodeWithTag("mp_explore_tree")
+            .performScrollToNode(hasTestTag("mp_floor_node_$floorId"))
         composeRule.onNodeWithTag("mp_floor_node_$floorId").performClick()
         assertTrue(composeRule.onAllNodesWithTag("mp_explore_loading").fetchSemanticsNodes().isEmpty())
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_room_node_$nestedRoomId").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("mp_explore_tree")
+            .performScrollToNode(hasTestTag("mp_room_node_$nestedRoomId"))
         composeRule.onNodeWithTag("mp_room_node_$nestedRoomId").assertIsDisplayed()
 
         // Collapse Area cleanly hides nested Building
@@ -277,6 +289,9 @@ class MemoryPalacePhase3WorkspaceTest {
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_room_node_$nestedRoomId").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithTag("mp_explore_tree")
+            .performScrollToNode(hasTestTag("mp_room_node_$nestedRoomId"))
+        composeRule.onNodeWithTag("mp_room_node_$nestedRoomId").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithTag("mp_explore_summary_strip").fetchSemanticsNodes().isEmpty())
     }
 
