@@ -322,4 +322,25 @@
     <string name="blueprint_zoom_out_cd">Zoom out</string>
     <string name="memory_palace_workspace_title">Memory Palace</string>
     <string name="memory_palace_return_to_map_cd">Return to Map</string>
+
+    <!-- Memory Palace Phase 3 Stage 3A Home UI -->
+    <string name="mp_tab_explore">Explore</string>
+    <string name="mp_tab_list">List</string>
+    <string name="mp_tab_search">Search</string>
+    <string name="mp_tab_settings">Settings</string>
+    <string name="mp_add_button_cd">Add space</string>
+    <string name="mp_plus_menu_title">Add to Memory Palace</string>
+    <string name="mp_explore_empty_title">No spaces yet</string>
+    <string name="mp_explore_empty_subtitle">Tap + below to add an Area, Building, Floor, or Room.</string>
+    <string name="mp_list_linked_tasks_title">Linked Tasks</string>
+    <string name="mp_list_linked_tasks_empty">No linked Tasks yet. Linking real Tasks to spatial elements is planned for Phase 6.</string>
+    <string name="mp_list_linked_notes_title">Linked Notes</string>
+    <string name="mp_list_linked_notes_empty">No linked Notes yet. Automatic hierarchy tags and Note linking are planned for Phase 6.</string>
+    <string name="mp_search_placeholder">Search Areas, Buildings, Floors, Rooms…</string>
+    <string name="mp_search_prompt_title">Search Memory Palace</string>
+    <string name="mp_search_prompt_subtitle">Find Areas, Buildings, Floors, or Rooms by name or path. Linked Notes &amp; Tasks search is planned for Phase 6.</string>
+    <string name="mp_search_empty_title">No matching spaces</string>
+    <string name="mp_search_empty_subtitle">Try another name or hierarchy path.</string>
+    <string name="mp_3d_planned_title">3D View — Planned (Phase 7)</string>
+    <string name="mp_3d_planned_body">Interactive 3D visualization for \"%1$s\" is scheduled for Phase 7. No 3D renderer is initialized during Memory Palace browsing or Blueprint editing.</string>
 </resources>

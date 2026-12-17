@@ -425,3 +425,29 @@
   - Could not commit/push to GitHub or trigger a live GitHub Actions run directly from this container because `.git` and GitHub push auth are unavailable here. Code scope had zero deviations (only `MemoryPalacePhase2ViewModelAndUiTest.kt` + required `BLUEPRINT.md` and `receipts/RECEIPTS_005.md` docs were modified).
 * **Known issues / follow-up**:
   - Export/push workspace to GitHub via AI Studio settings to trigger GitHub Actions and verify live CI green run + debug APK artifact upload; run on-device QA for Memory Palace room creation, Back navigation, and reopen persistence.
+
+---
+
+### Entry — 2026-12-16 (Memory Palace — Phase 3 Stage 3A Implemented, Halted at Build/Test Gate Due to Container Runtime)
+* **Timestamp**: 2026-12-16T12:57:00-08:00
+* **Requested**: Implement Memory Palace Phase 3 (Stage 3A Home UI, Stage 3B Blueprint interactions, Stage 3C Furniture & Fixtures + Room v9->v10) sequentially, verifying compilation and focused tests after each sub-stage before starting the next.
+* **Exact files touched**:
+  - Created:
+    * `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceViewModel.kt`
+    * `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceComponents.kt`
+    * `app/src/test/java/com/example/MemoryPalacePhase3WorkspaceTest.kt`
+  - Modified:
+    * `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceHostScreen.kt`
+    * `app/src/main/java/com/example/ui/components/AppModalManager.kt`
+    * `app/src/main/res/values/strings.xml`
+    * `receipts/RECEIPTS_005.md`
+* **What was actually done**:
+  - Implemented Stage 3A only: Notes-style 5-slot sculpted bottom bar (`Explore | List | + | Search | Settings`), 4-item Central Plus menu (`Add Area`, `Add Building`, `Add Floor`, `Add Room`) with repository/parent validation dialogs, expandable Area/Building/Floor/Room + Standalone hierarchy in Explore without full-screen reload on toggles, direct Room Blueprint launch & Back navigation preserving Map/Memory Palace lifecycle separation, honest Phase 7 `3D View` planned dialog, ordered List shell (`Linked Tasks` before `Linked Notes`) with scope filter, local hierarchy Search, Memory Palace-specific Settings, removal of obsolete `MemoryPalaceContent()` Overview/Placemarks/Routes/Notes placeholder tabs, and 5 unit/Compose UI tests (`mp3a_01`–`mp3a_05`).
+  - Did **not** start Stage 3B or Stage 3C (`BLUEPRINT.md` left at verified Phase 2 baseline) because verification could not run.
+* **How it was verified**:
+  - **Not tested / not compiled**: Attempted `./gradlew :app:prepareRobolectricDependencies :app:compileDebugKotlin :app:testDebugUnitTest ...` (`ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH`), verified no `java`/`javac`/`adb`/Android SDK exists in container (`GOOGLE_RUNTIME=nodejs22`), and attempted `compile_applet` (`error: Script not found "build"`). Stage 3A compilation, unit/UI tests, and APK build remain unverified in this container.
+* **Deviations from request**:
+  - Halted cleanly after Stage 3A code & tests per the Stage-Gate mandate and No-Silent-Compromise mandate because Gradle/Kotlin/KSP compilation and Android tests cannot execute inside the active `GOOGLE_RUNTIME=nodejs22` container without JDK/Android SDK.
+* **Known issues / follow-up**:
+  - Requires either switching/restarting the container back to the Android SDK/JDK build environment (or pushing Stage 3A / running GitHub Actions CI) before verifying Stage 3A and proceeding to Stage 3B and Stage 3C (especially KSP Room `10.json` schema generation).
+
