@@ -91,3 +91,41 @@
 * **Known issues / follow-up**:
   - Stage 3A remains **BLOCKED** until `app/src/test/java/com/example/MemoryPalacePhase3WorkspaceTest.kt` and `receipts/RECEIPTS_006.md` are exported/pushed to `Viabhron-Core-Dev/Vian-map-note` `main` and GitHub Actions verifies all tests (`mp3a_01`–`mp3a_05`, `MapActivationSeamTest`, `NotesStage1Test`, full `:app:testDebugUnitTest`), `:app:lintDebug`, `:app:assembleDebug`, and debug APK artifact upload.
 
+---
+
+### Entry — 2026-12-17T12:14:01-08:00 — Dev Server Notice Diagnostic Check
+* **Timestamp**: 2026-12-17T12:14:01-08:00
+* **Requested**: Fix `"The dev server didn't start, please fix it"`.
+* **Exact files touched**: `receipts/RECEIPTS_006.md` (this log entry only; zero application, build, or config files modified).
+* **What was actually done**: Verified running container processes (`control-plane-api --default-app-port=3000`, `nginx`, `GOOGLE_RUNTIME=nodejs22`) and root workspace structure (`app/build.gradle.kts`, `settings.gradle.kts`, `gradlew`, no `package.json`). Confirmed this is a native Android Kotlin/Compose project that builds APKs via GitHub Actions rather than running a Node web dev server on port `3000`; left all Stage 3A source/test/build files untouched rather than introducing a dummy web server.
+* **How it was verified**: Process, environment, directory, and security inspection confirming zero `.keystore*`, `.jks`, `.p12`, `.env`, or stray `.apk`/`.aab` files outside `app/build/` and `.gradle/`. No Gradle tasks executed because JDK/Android SDK are absent in `nodejs22`.
+* **Deviations from request**: None — no web dev server exists in a native Android project.
+* **Known issues / follow-up**: Unpushed Stage 3A Run #25 fix (`app/src/test/java/com/example/MemoryPalacePhase3WorkspaceTest.kt` and `receipts/RECEIPTS_006.md`) remains ready in the workspace to export/push to `Viabhron-Core-Dev/Vian-map-note` `main` for GitHub Actions CI verification.
+
+
+
+---
+
+### Entry — 2026-12-17T14:12:30-08:00 (Stage 3B.1 — Opening Movement Along Owning Walls; Held at Verification Gate Before 3B.2)
+* **Timestamp**: 2026-12-17T14:12:30-08:00
+* **Requested**: Implement **Memory Palace Phase 3B — Stage 3B.1 (Opening Movement along owning walls)** on `Viabhron-Core-Dev/Vian-map-note` `main` (verified baseline `09d3152fb8e17266d809766ba13d3a6ff99eadc8`) without starting Stage 3B.2 until Stage 3B.1 passes its focused tests, without starting Stage 3C or altering Stage 3A Home UI / Room DB schema v9 / unrelated subsystems.
+* **Exact files touched**:
+  - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintGeometry.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintViewModel.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt`
+  - `app/src/test/java/com/example/MemoryPalacePhase3BOpeningMovementTest.kt` (new)
+  - `receipts/RECEIPTS_006.md`
+* **What was actually done**:
+  - **Preflight**: Verified live GitHub `main` HEAD is `09d3152fb8e17266d809766ba13d3a6ff99eadc8`; verified all tracked source, test, schema (`4.json`..`9.json` at DB v9), and config files matched `09d3152` identically except preserved local diagnostic entries in `receipts/RECEIPTS_006.md`.
+  - **Geometry & Validation (`MemoryPalaceBlueprintGeometry.kt`)**: Added `computeViewportTransform(...)` (shared by `BlueprintInteractiveCanvas` and tests); added `projectPointOntoWallInchesUnclamped(...)` (refactored `projectPointOntoWallInches` to coerce it) so out-of-bounds drags are detected and rejected instead of silently clamped; added `snapOffsetToWholeInches(...)` (`floor(raw + 0.5).toInt()`), `computeMovedOpeningOffsetInches(...)` preserving pointer grab point, `canStartDraggingSelectedOpening(...)` requiring the nearest hit opening to equal `selectedOpeningId`, and `validateOpeningMove(...)` enforcing owning wall attachment, wall bounds `[0, maxUsableWallLengthInches - widthInches]`, preserved width, and non-overlap with sibling doors/windows.
+  - **ViewModel (`RoomBlueprintViewModel.kt`)**: Added `OpeningDragPreviewState` and `RoomBlueprintUiState.openingDragPreview`; added private `ActiveOpeningDragSession` cleared across `loadRoom`, `selectTool`, `clearSelection`, `selectWall`, `selectOpening`, `undo`, `redo`, drag end, and drag cancel; implemented `onOpeningDragStart`, `onOpeningDragMove` (in-memory preview + live validation with zero DB writes during drag), `onOpeningDragEnd`, `onOpeningDragCancel`, and `moveOpening(openingId, newOffsetInches)` (validates, logs `BLUEPRINT_SAVE_FAILED` and surfaces `errorMessage` without DB write or Undo entry on rejection, skips unchanged offsets as no-op, commits valid moves as a single persisted `OPENING_MOVE` / `OPENING_MOVED` operation with one Undo/Redo snapshot).
+  - **Canvas, Gesture Arbitration & UI (`RoomBlueprintEditorScreen.kt`)**: Wired drag callbacks and `openingDragPreview` into `RoomBlueprintEditorScreen`, `BlueprintToolbarStrip`, `BlueprintInteractiveCanvas`, `drawWallWithOpenings`, and `BlueprintBottomInspectorBar`. Implemented `BlueprintPointerGestureMode` (`UNDECIDED`, `OPENING_DRAG`, `WALL_DRAG`, `CANVAS_PAN`, `IGNORED_DRAG`, `MULTI_TOUCH`) in `awaitEachGesture` so single-finger drags touching the already-selected opening move it along its wall without panning the canvas, touching empty canvas or unselected openings pans in Select mode, multi-touch pinch cancels any active drag and zooms cleanly, and Wall/Door/Window tools keep existing behavior. Updated `drawWallWithOpenings` to render valid drag previews seamlessly splitting the wall and to keep invalid targets at the opening's original valid position while rendering an `IndicatorAlert` dashed preview overlay. Preserved all existing inspector buttons/tags and added `blueprint_selected_opening_move_hint`.
+  - **Focused Stage 3B.1 Tests (`MemoryPalacePhase3BOpeningMovementTest.kt`)**: Added 4 test suites (`mp3b1_01`–`mp3b1_04`) covering geometry snapping, horizontal/vertical/diagonal wall bounds, orthogonal projection, sibling overlap & short-wall rejection, `canStartDraggingSelectedOpening`, Compose UI tap-select + drag movement + canvas pan/pinch arbitration + drag-to-pinch cancellation, invalid drag error banner & unchanged DB/Undo preservation + wall tap/drag regression check, and multi-step drag -> single-step Undo/Redo + Room disk DB close/reopen persistence + diagnostic stages.
+  - **Strict Gate Compliance**: Intentionally did **not** start Stage 3B.2 (continuous wall drawing), Stage 3C, or mark `BLUEPRINT.md` verified.
+* **How it was verified**:
+  - **Not compiled / not unit tested / not linted / APK not assembled locally**: Executed `env -u JAVA_TOOL_OPTIONS ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests "com.example.MemoryPalacePhase3BOpeningMovementTest" --console=plain` -> exited `1` (`ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH`). Container runs `GOOGLE_RUNTIME=nodejs22` without JDK, Android SDK, `.git`, or GitHub push auth.
+  - Security scan confirmed zero `.keystore*`, `.jks`, `.p12`, `.env`, or stray `.apk`/`.aab` files outside `app/build/` and `.gradle/`, and zero hardcoded signing passwords or credentials in modified files or `.env.example`.
+* **Deviations from request**:
+  - Could not execute Stage 3B.1 unit tests or Gradle compilation locally because JDK/Android SDK are absent in this container; per the mandatory Stage 3B.1 verification gate (*"Only proceed to 3B.2 after 3B.1 passes its focused tests"*), execution paused after Stage 3B.1 pending GitHub Actions verification.
+* **Known issues / follow-up**:
+  - Export/push this workspace to `Viabhron-Core-Dev/Vian-map-note` `main` via AI Studio settings to run GitHub Actions (`.github/workflows/build-debug-apk.yml`) and verify `:app:compileDebugKotlin`, `MemoryPalacePhase3BOpeningMovementTest`, full `:app:testDebugUnitTest`, `:app:lintDebug`, and `:app:assembleDebug` pass before beginning Stage 3B.2.

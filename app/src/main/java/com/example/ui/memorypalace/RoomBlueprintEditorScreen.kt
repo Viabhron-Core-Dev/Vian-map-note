@@ -105,12 +105,14 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import com.example.R
 import com.example.data.memorypalace.BlueprintCoordinateConvention
+import com.example.data.memorypalace.BlueprintDoorOpening
 import com.example.data.memorypalace.BlueprintGridPoint
 import com.example.data.memorypalace.BlueprintOpeningType
 import com.example.data.memorypalace.BlueprintValidationResult
 import com.example.data.memorypalace.BlueprintViewportTransform
 import com.example.data.memorypalace.BlueprintWall
 import com.example.data.memorypalace.BlueprintWallOpening
+import com.example.data.memorypalace.BlueprintWindowOpening
 import com.example.data.memorypalace.MemoryPalaceBlueprintGeometry
 import com.example.data.memorypalace.RoomBlueprint
 import com.example.ui.theme.IndicatorAlert
@@ -128,7 +130,6 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 private val BlueprintDoorColor = Color(0xFFB45309)      // Warm architectural amber/bronze for Doors
@@ -258,6 +259,7 @@ fun RoomBlueprintEditorScreen(
                     blueprint = bp,
                     selectedWall = uiState.selectedWall,
                     selectedOpening = uiState.selectedOpening,
+                    openingDragPreview = uiState.openingDragPreview,
                     isSaving = uiState.isSaving,
                     onEditWall = { viewModel.openEditWallDialog(it.id) },
                     onAddDoorToWall = { viewModel.openAddOpeningDialog(it.id, BlueprintOpeningType.DOOR) },
@@ -334,6 +336,8 @@ fun RoomBlueprintEditorScreen(
                     val blueprint = uiState.blueprint!!
                     BlueprintToolbarStrip(
                         activeTool = uiState.activeTool,
+                        selectedOpening = uiState.selectedOpening,
+                        openingDragPreview = uiState.openingDragPreview,
                         pendingWallStart = uiState.pendingWallStart,
                         previewWallEnd = uiState.previewWallEnd,
                         previewValidation = uiState.previewWallValidation,
@@ -354,6 +358,18 @@ fun RoomBlueprintEditorScreen(
                         onWallDragStart = { viewModel.onWallDragStart(it) },
                         onWallDragMove = { viewModel.onWallDragMove(it) },
                         onWallDragEnd = { viewModel.onWallDragEnd(it) },
+                        onOpeningDragStart = { openingId, downWx, downWy ->
+                            viewModel.onOpeningDragStart(openingId, downWx, downWy)
+                        },
+                        onOpeningDragMove = { wx, wy ->
+                            viewModel.onOpeningDragMove(wx, wy)
+                        },
+                        onOpeningDragEnd = { wx, wy ->
+                            viewModel.onOpeningDragEnd(wx, wy)
+                        },
+                        onOpeningDragCancel = {
+                            viewModel.onOpeningDragCancel()
+                        },
                         onViewportChange = { zoom, panX, panY ->
                             viewModel.updateViewport(zoom, panX, panY)
                         },
@@ -433,6 +449,8 @@ fun RoomBlueprintEditorScreen(
 @Composable
 private fun BlueprintToolbarStrip(
     activeTool: BlueprintEditorTool,
+    selectedOpening: BlueprintWallOpening?,
+    openingDragPreview: OpeningDragPreviewState?,
     pendingWallStart: BlueprintGridPoint?,
     previewWallEnd: BlueprintGridPoint?,
     previewValidation: BlueprintValidationResult?,
@@ -497,8 +515,18 @@ private fun BlueprintToolbarStrip(
                 }
             }
 
-            // Guidance / Live preview length strip
+            // Guidance / Live preview length & opening move feedback strip
+            val isInvalidHint = previewValidation is BlueprintValidationResult.Invalid ||
+                openingDragPreview?.validation is BlueprintValidationResult.Invalid
             val hintText = when {
+                openingDragPreview != null -> {
+                    val dragInvalid = openingDragPreview.validation as? BlueprintValidationResult.Invalid
+                    if (dragInvalid != null) {
+                        "Invalid move (${openingDragPreview.candidateOffsetInches} in) · ${dragInvalid.message}"
+                    } else {
+                        "Moving ${openingDragPreview.openingType.displayLabel} · Offset ${openingDragPreview.candidateOffsetInches} in (was ${openingDragPreview.originalOffsetInches} in)"
+                    }
+                }
                 pendingWallStart != null && previewWallEnd != null && pendingWallStart != previewWallEnd -> {
                     val len = MemoryPalaceBlueprintGeometry.wallLengthFeet(pendingWallStart, previewWallEnd)
                     val lenLabel = MemoryPalaceBlueprintGeometry.formatLengthFeet(len)
@@ -509,6 +537,9 @@ private fun BlueprintToolbarStrip(
                 }
                 pendingWallStart != null -> {
                     "Wall start (${pendingWallStart.x}, ${pendingWallStart.y}) — tap or drag to another grid intersection"
+                }
+                activeTool == BlueprintEditorTool.SELECT && selectedOpening != null -> {
+                    "Drag selected ${selectedOpening.type.displayLabel.lowercase()} along its wall to move; drag empty canvas to pan; pinch to zoom."
                 }
                 else -> when (activeTool) {
                     BlueprintEditorTool.SELECT -> "Tap a wall or opening to inspect/edit; drag canvas to pan; pinch to zoom."
@@ -530,7 +561,7 @@ private fun BlueprintToolbarStrip(
                 Text(
                     text = hintText,
                     fontSize = 11.sp,
-                    color = if (previewValidation is BlueprintValidationResult.Invalid) IndicatorAlert else TextDarkSecondary,
+                    color = if (isInvalidHint) IndicatorAlert else TextDarkSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -646,6 +677,15 @@ private fun ToolModeChip(
     )
 }
 
+private enum class BlueprintPointerGestureMode {
+    UNDECIDED,
+    OPENING_DRAG,
+    WALL_DRAG,
+    CANVAS_PAN,
+    IGNORED_DRAG,
+    MULTI_TOUCH
+}
+
 @Composable
 private fun BlueprintInteractiveCanvas(
     blueprint: RoomBlueprint,
@@ -654,6 +694,10 @@ private fun BlueprintInteractiveCanvas(
     onWallDragStart: (BlueprintGridPoint) -> Unit,
     onWallDragMove: (BlueprintGridPoint) -> Unit,
     onWallDragEnd: (BlueprintGridPoint) -> Unit,
+    onOpeningDragStart: (openingId: String, downWorldX: Double, downWorldY: Double) -> Unit,
+    onOpeningDragMove: (worldX: Double, worldY: Double) -> Unit,
+    onOpeningDragEnd: (worldX: Double, worldY: Double) -> Unit,
+    onOpeningDragCancel: () -> Unit,
     onViewportChange: (zoom: Float, panX: Float, panY: Float) -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
@@ -691,27 +735,17 @@ private fun BlueprintInteractiveCanvas(
         val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
         val dims = blueprint.dimensions
-        val availableWidth = (canvasWidthPx - canvasPaddingPx * 2f).coerceAtLeast(48f)
-        val availableHeight = (canvasHeightPx - canvasPaddingPx * 2f).coerceAtLeast(48f)
-
-        // Single scalar guarantees strict 1:1 square grid cells
-        val basePixelsPerGridUnit = min(
-            availableWidth / dims.widthGridUnits.toFloat(),
-            availableHeight / dims.heightGridUnits.toFloat()
-        ).coerceAtLeast(4f)
-
-        val pixelsPerGridUnit = basePixelsPerGridUnit * uiState.viewportZoom
-        val roomPixelWidth = dims.widthGridUnits * pixelsPerGridUnit
-        val roomPixelHeight = dims.heightGridUnits * pixelsPerGridUnit
-        val originX = (canvasWidthPx - roomPixelWidth) / 2f + uiState.viewportPanX
-        val originY = (canvasHeightPx - roomPixelHeight) / 2f + uiState.viewportPanY
-
-        val transform = BlueprintViewportTransform(
-            originScreenX = originX,
-            originScreenY = originY,
-            pixelsPerGridUnit = pixelsPerGridUnit
+        val transform = MemoryPalaceBlueprintGeometry.computeViewportTransform(
+            canvasWidthPx = canvasWidthPx,
+            canvasHeightPx = canvasHeightPx,
+            canvasPaddingPx = canvasPaddingPx,
+            dimensions = dims,
+            viewportZoom = uiState.viewportZoom,
+            viewportPanX = uiState.viewportPanX,
+            viewportPanY = uiState.viewportPanY
         )
 
+        val latestBlueprint by rememberUpdatedState(blueprint)
         val latestTransform by rememberUpdatedState(transform)
         val latestUiState by rememberUpdatedState(uiState)
         val latestDims by rememberUpdatedState(dims)
@@ -725,25 +759,52 @@ private fun BlueprintInteractiveCanvas(
                         val firstDown = awaitFirstDown(requireUnconsumed = false)
                         val downPos = firstDown.position
                         var lastPos = downPos
-                        var moved = false
-                        var multiTouchUsed = false
-                        var dragWallStarted = false
+                        var gestureMode = BlueprintPointerGestureMode.UNDECIDED
+
+                        val startTransform = latestTransform
+                        val startUiState = latestUiState
+                        val startBlueprint = latestBlueprint
+                        val startDims = latestDims
                         val startSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
                             screenX = downPos.x,
                             screenY = downPos.y,
-                            transform = latestTransform,
-                            dimensions = latestDims
+                            transform = startTransform,
+                            dimensions = startDims
                         )
+                        val (downWorldX, downWorldY) = MemoryPalaceBlueprintGeometry.screenToWorld(
+                            screenX = downPos.x,
+                            screenY = downPos.y,
+                            transform = startTransform
+                        )
+                        val hitThresholdGridAtDown = max(0.45, (hitTargetPx / startTransform.pixelsPerGridUnit).toDouble())
+                        val candidateOpeningId = if (startUiState.activeTool == BlueprintEditorTool.SELECT && !startUiState.isSaving) {
+                            startUiState.selectedOpeningId?.takeIf { selectedId ->
+                                MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(
+                                    worldX = downWorldX,
+                                    worldY = downWorldY,
+                                    blueprint = startBlueprint,
+                                    selectedOpeningId = selectedId,
+                                    maxDistanceGridUnits = hitThresholdGridAtDown
+                                )
+                            }
+                        } else {
+                            null
+                        }
 
                         while (true) {
                             val event = awaitPointerEvent()
                             val pressedChanges = event.changes.filter { it.pressed }
                             if (pressedChanges.isEmpty()) {
+                                val releasePos = event.changes.firstOrNull { it.id == firstDown.id }?.position ?: lastPos
+                                lastPos = releasePos
                                 break
                             }
 
                             if (pressedChanges.size >= 2) {
-                                multiTouchUsed = true
+                                if (gestureMode == BlueprintPointerGestureMode.OPENING_DRAG) {
+                                    onOpeningDragCancel()
+                                }
+                                gestureMode = BlueprintPointerGestureMode.MULTI_TOUCH
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 val centroid = event.calculateCentroid(useCurrent = true)
@@ -767,60 +828,89 @@ private fun BlueprintInteractiveCanvas(
                                     onViewportChange(nextZoom, nextPanX, nextPanY)
                                 }
                                 pressedChanges.forEach { it.consume() }
-                            } else if (!multiTouchUsed) {
-                                val change = pressedChanges.first()
+                            } else if (gestureMode != BlueprintPointerGestureMode.MULTI_TOUCH) {
+                                val change = pressedChanges.firstOrNull { it.id == firstDown.id } ?: pressedChanges.first()
                                 val delta = change.position - lastPos
                                 lastPos = change.position
                                 val totalDist = hypot(
                                     (change.position.x - downPos.x).toDouble(),
                                     (change.position.y - downPos.y).toDouble()
                                 )
-                                if (!moved && totalDist > touchSlopPx) {
-                                    moved = true
-                                    if (latestUiState.activeTool == BlueprintEditorTool.WALL) {
-                                        dragWallStarted = true
-                                        onWallDragStart(startSnap)
+                                if (gestureMode == BlueprintPointerGestureMode.UNDECIDED && totalDist > touchSlopPx) {
+                                    gestureMode = when {
+                                        candidateOpeningId != null && latestUiState.activeTool == BlueprintEditorTool.SELECT -> {
+                                            onOpeningDragStart(candidateOpeningId, downWorldX, downWorldY)
+                                            BlueprintPointerGestureMode.OPENING_DRAG
+                                        }
+                                        latestUiState.activeTool == BlueprintEditorTool.WALL -> {
+                                            onWallDragStart(startSnap)
+                                            BlueprintPointerGestureMode.WALL_DRAG
+                                        }
+                                        latestUiState.activeTool == BlueprintEditorTool.SELECT -> {
+                                            BlueprintPointerGestureMode.CANVAS_PAN
+                                        }
+                                        else -> BlueprintPointerGestureMode.IGNORED_DRAG
                                     }
                                 }
-                                if (moved) {
-                                    when (latestUiState.activeTool) {
-                                        BlueprintEditorTool.SELECT -> {
-                                            val stateNow = latestUiState
-                                            onViewportChange(
-                                                stateNow.viewportZoom,
-                                                stateNow.viewportPanX + delta.x,
-                                                stateNow.viewportPanY + delta.y
-                                            )
-                                            change.consume()
-                                        }
-                                        BlueprintEditorTool.WALL -> {
-                                            val currentSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
-                                                screenX = change.position.x,
-                                                screenY = change.position.y,
-                                                transform = latestTransform,
-                                                dimensions = latestDims
-                                            )
-                                            onWallDragMove(currentSnap)
-                                            change.consume()
-                                        }
-                                        BlueprintEditorTool.DOOR,
-                                        BlueprintEditorTool.WINDOW -> Unit
+
+                                when (gestureMode) {
+                                    BlueprintPointerGestureMode.OPENING_DRAG -> {
+                                        val (wx, wy) = MemoryPalaceBlueprintGeometry.screenToWorld(
+                                            screenX = change.position.x,
+                                            screenY = change.position.y,
+                                            transform = latestTransform
+                                        )
+                                        onOpeningDragMove(wx, wy)
+                                        change.consume()
                                     }
+                                    BlueprintPointerGestureMode.CANVAS_PAN -> {
+                                        val stateNow = latestUiState
+                                        onViewportChange(
+                                            stateNow.viewportZoom,
+                                            stateNow.viewportPanX + delta.x,
+                                            stateNow.viewportPanY + delta.y
+                                        )
+                                        change.consume()
+                                    }
+                                    BlueprintPointerGestureMode.WALL_DRAG -> {
+                                        val currentSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
+                                            screenX = change.position.x,
+                                            screenY = change.position.y,
+                                            transform = latestTransform,
+                                            dimensions = latestDims
+                                        )
+                                        onWallDragMove(currentSnap)
+                                        change.consume()
+                                    }
+                                    BlueprintPointerGestureMode.UNDECIDED,
+                                    BlueprintPointerGestureMode.IGNORED_DRAG,
+                                    BlueprintPointerGestureMode.MULTI_TOUCH -> Unit
                                 }
                             }
                         }
 
-                        if (!multiTouchUsed) {
-                            val currentTransform = latestTransform
-                            if (dragWallStarted && latestUiState.activeTool == BlueprintEditorTool.WALL) {
-                                val endSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
+                        val currentTransform = latestTransform
+                        when (gestureMode) {
+                            BlueprintPointerGestureMode.OPENING_DRAG -> {
+                                val (finalWorldX, finalWorldY) = MemoryPalaceBlueprintGeometry.screenToWorld(
                                     screenX = lastPos.x,
                                     screenY = lastPos.y,
-                                    transform = currentTransform,
-                                    dimensions = latestDims
+                                    transform = currentTransform
                                 )
-                                onWallDragEnd(endSnap)
-                            } else if (!moved) {
+                                onOpeningDragEnd(finalWorldX, finalWorldY)
+                            }
+                            BlueprintPointerGestureMode.WALL_DRAG -> {
+                                if (latestUiState.activeTool == BlueprintEditorTool.WALL) {
+                                    val endSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
+                                        screenX = lastPos.x,
+                                        screenY = lastPos.y,
+                                        transform = currentTransform,
+                                        dimensions = latestDims
+                                    )
+                                    onWallDragEnd(endSnap)
+                                }
+                            }
+                            BlueprintPointerGestureMode.UNDECIDED -> {
                                 val (wx, wy) = MemoryPalaceBlueprintGeometry.screenToWorld(
                                     screenX = downPos.x,
                                     screenY = downPos.y,
@@ -835,6 +925,9 @@ private fun BlueprintInteractiveCanvas(
                                 val thresholdGrid = max(0.45, (hitTargetPx / currentTransform.pixelsPerGridUnit).toDouble())
                                 onCanvasTap(wx, wy, snapped, thresholdGrid)
                             }
+                            BlueprintPointerGestureMode.CANVAS_PAN,
+                            BlueprintPointerGestureMode.IGNORED_DRAG,
+                            BlueprintPointerGestureMode.MULTI_TOUCH -> Unit
                         }
                     }
                 }
@@ -986,11 +1079,13 @@ private fun DrawScope.drawBlueprintScene(
     for (wall in blueprint.walls) {
         val isWallSelected = wall.id == uiState.selectedWallId
         val openings = blueprint.openingsForWall(wall.id)
+        val previewForWall = uiState.openingDragPreview?.takeIf { it.wallId == wall.id }
         drawWallWithOpenings(
             wall = wall,
             openings = openings,
             isWallSelected = isWallSelected,
             selectedOpeningId = uiState.selectedOpeningId,
+            openingDragPreview = previewForWall,
             transform = transform,
             wallStrokePx = baseWallStrokePx,
             wallLengthPaint = wallLengthPaint
@@ -1057,6 +1152,7 @@ private fun DrawScope.drawWallWithOpenings(
     openings: List<BlueprintWallOpening>,
     isWallSelected: Boolean,
     selectedOpeningId: String?,
+    openingDragPreview: OpeningDragPreviewState?,
     transform: BlueprintViewportTransform,
     wallStrokePx: Float,
     wallLengthPaint: Paint
@@ -1089,8 +1185,25 @@ private fun DrawScope.drawWallWithOpenings(
         )
     }
 
+    val effectiveOpenings = if (openingDragPreview != null && openingDragPreview.validation.isValid) {
+        openings.map { opening ->
+            if (opening.id == openingDragPreview.openingId) {
+                when (opening) {
+                    is BlueprintDoorOpening ->
+                        opening.copy(offsetInches = openingDragPreview.candidateOffsetInches)
+                    is BlueprintWindowOpening ->
+                        opening.copy(offsetInches = openingDragPreview.candidateOffsetInches)
+                }
+            } else {
+                opening
+            }
+        }
+    } else {
+        openings
+    }
+
     // Build solid wall intervals split around openings so openings visibly interrupt the wall line
-    val sortedOpenings = openings.sortedBy { it.offsetInches }
+    val sortedOpenings = effectiveOpenings.sortedBy { it.offsetInches }
     var cursorInches = 0.0
     for (opening in sortedOpenings) {
         val openStart = opening.offsetInches.toDouble().coerceIn(0.0, totalInches)
@@ -1225,6 +1338,40 @@ private fun DrawScope.drawWallWithOpenings(
         }
     }
 
+    if (openingDragPreview != null && openingDragPreview.validation is BlueprintValidationResult.Invalid) {
+        val candStartT = (openingDragPreview.candidateOffsetInches / totalInches).toFloat()
+        val candEndT = ((openingDragPreview.candidateOffsetInches + openingDragPreview.widthInches) / totalInches).toFloat()
+        val cp1 = Offset(sx1 + dx * candStartT, sy1 + dy * candStartT)
+        val cp2 = Offset(sx1 + dx * candEndT, sy1 + dy * candEndT)
+        val jambHalf = wallStrokePx * 0.72f
+        drawLine(
+            color = IndicatorAlert.copy(alpha = 0.22f),
+            start = cp1,
+            end = cp2,
+            strokeWidth = wallStrokePx + 10f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = IndicatorAlert,
+            start = cp1,
+            end = cp2,
+            strokeWidth = 2.8f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+        )
+        drawLine(
+            color = IndicatorAlert,
+            start = Offset(cp1.x - nx * jambHalf, cp1.y - ny * jambHalf),
+            end = Offset(cp1.x + nx * jambHalf, cp1.y + ny * jambHalf),
+            strokeWidth = 2.2f
+        )
+        drawLine(
+            color = IndicatorAlert,
+            start = Offset(cp2.x - nx * jambHalf, cp2.y - ny * jambHalf),
+            end = Offset(cp2.x + nx * jambHalf, cp2.y + ny * jambHalf),
+            strokeWidth = 2.2f
+        )
+    }
+
     // Readable length label for selected wall
     if (isWallSelected) {
         val midX = (sx1 + sx2) / 2f + nx * (wallStrokePx + 14f)
@@ -1244,6 +1391,7 @@ private fun BlueprintBottomInspectorBar(
     blueprint: RoomBlueprint,
     selectedWall: BlueprintWall?,
     selectedOpening: BlueprintWallOpening?,
+    openingDragPreview: OpeningDragPreviewState?,
     isSaving: Boolean,
     onEditWall: (BlueprintWall) -> Unit,
     onAddDoorToWall: (BlueprintWall) -> Unit,
@@ -1347,17 +1495,37 @@ private fun BlueprintBottomInspectorBar(
                 selectedOpening != null -> {
                     val step = BlueprintCoordinateConvention.OPENING_WIDTH_INCREMENT_INCHES
                     val widthLabel = MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(selectedOpening.widthInches)
+                    val activePreview = openingDragPreview?.takeIf { it.openingId == selectedOpening.id }
+                    val displayedOffset = activePreview?.candidateOffsetInches ?: selectedOpening.offsetInches
+                    val moveHintText = when {
+                        activePreview != null && activePreview.validation is BlueprintValidationResult.Invalid ->
+                            activePreview.validation.message
+                        activePreview != null ->
+                            "Dragging along wall → Offset ${activePreview.candidateOffsetInches} in (release to save)"
+                        else ->
+                            "Drag along wall to move (1 in snap) · or tap Edit for exact offset"
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "${selectedOpening.type.displayLabel} · Width $widthLabel · Offset ${selectedOpening.offsetInches} in",
+                            text = "${selectedOpening.type.displayLabel} · Width $widthLabel · Offset $displayedOffset in",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = TextDarkPrimary,
                             modifier = Modifier.testTag("blueprint_selected_opening_summary")
+                        )
+                        Text(
+                            text = moveHintText,
+                            fontSize = 11.sp,
+                            color = if (activePreview?.validation is BlueprintValidationResult.Invalid) IndicatorAlert else TextDarkSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .testTag("blueprint_selected_opening_move_hint")
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(

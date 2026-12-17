@@ -152,6 +152,35 @@ object MemoryPalaceBlueprintGeometry {
         return BlueprintGridPoint(snappedX, snappedY)
     }
 
+    fun computeViewportTransform(
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        canvasPaddingPx: Float,
+        dimensions: BlueprintRoomDimensions,
+        viewportZoom: Float,
+        viewportPanX: Float,
+        viewportPanY: Float
+    ): BlueprintViewportTransform {
+        val safeWidth = canvasWidthPx.coerceAtLeast(1f)
+        val safeHeight = canvasHeightPx.coerceAtLeast(1f)
+        val availableWidth = (safeWidth - canvasPaddingPx * 2f).coerceAtLeast(48f)
+        val availableHeight = (safeHeight - canvasPaddingPx * 2f).coerceAtLeast(48f)
+        val basePixelsPerGridUnit = min(
+            availableWidth / dimensions.widthGridUnits.toFloat(),
+            availableHeight / dimensions.heightGridUnits.toFloat()
+        ).coerceAtLeast(4f)
+        val pixelsPerGridUnit = basePixelsPerGridUnit * viewportZoom
+        val roomPixelWidth = dimensions.widthGridUnits * pixelsPerGridUnit
+        val roomPixelHeight = dimensions.heightGridUnits * pixelsPerGridUnit
+        val originX = (safeWidth - roomPixelWidth) / 2f + viewportPanX
+        val originY = (safeHeight - roomPixelHeight) / 2f + viewportPanY
+        return BlueprintViewportTransform(
+            originScreenX = originX,
+            originScreenY = originY,
+            pixelsPerGridUnit = pixelsPerGridUnit
+        )
+    }
+
     /**
      * Snaps a screen tap coordinate to the nearest integer grid intersection clamped to the room boundary.
      */
@@ -198,14 +227,44 @@ object MemoryPalaceBlueprintGeometry {
         worldX: Double,
         worldY: Double,
         wall: BlueprintWall
+    ): Double = projectPointOntoWallInchesUnclamped(worldX, worldY, wall)
+        .coerceIn(0.0, wall.lengthInches)
+
+    /**
+     * Projects a world point onto a wall's infinite line in inches measured from wall.start
+     * toward wall.end without clamping to [0.0, wall.lengthInches], allowing drags outside
+     * wall boundaries to be explicitly detected and rejected rather than silently clamped.
+     */
+    fun projectPointOntoWallInchesUnclamped(
+        worldX: Double,
+        worldY: Double,
+        wall: BlueprintWall
     ): Double {
         val dx = (wall.end.x - wall.start.x).toDouble()
         val dy = (wall.end.y - wall.start.y).toDouble()
         val lenSq = dx * dx + dy * dy
         if (lenSq <= LENGTH_EPSILON) return 0.0
-        val t = (((worldX - wall.start.x) * dx + (worldY - wall.start.y) * dy) / lenSq).coerceIn(0.0, 1.0)
+        val t = ((worldX - wall.start.x) * dx + (worldY - wall.start.y) * dy) / lenSq
         return t * wall.lengthInches
     }
+
+    /**
+     * Snaps an inch offset or delta deterministically to whole inches via floor(value + 0.5).
+     */
+    fun snapOffsetToWholeInches(rawInches: Double): Int {
+        require(rawInches.isFinite()) { "Opening offset in inches must be finite." }
+        return floor(rawInches + 0.5).toInt()
+    }
+
+    /**
+     * Computes a whole-inch candidate offset along the owning wall preserving the user's
+     * initial grab offset within the opening.
+     */
+    fun computeMovedOpeningOffsetInches(
+        initialOffsetInches: Int,
+        dragStartProjectionInches: Double,
+        currentProjectionInches: Double
+    ): Int = initialOffsetInches + snapOffsetToWholeInches(currentProjectionInches - dragStartProjectionInches)
 
     /**
      * Computes exact world-coordinate start and end points of an opening along its owning wall.
@@ -250,6 +309,26 @@ object MemoryPalaceBlueprintGeometry {
             }
         }
         return best
+    }
+
+    /**
+     * Returns true iff a pointer at (worldX, worldY) in Select mode should initiate dragging
+     * the currently selected opening rather than panning the canvas.
+     */
+    fun canStartDraggingSelectedOpening(
+        worldX: Double,
+        worldY: Double,
+        blueprint: RoomBlueprint,
+        selectedOpeningId: String?,
+        maxDistanceGridUnits: Double
+    ): Boolean {
+        if (selectedOpeningId == null) return false
+        return findNearestOpeningAtWorldPoint(
+            worldX = worldX,
+            worldY = worldY,
+            blueprint = blueprint,
+            maxDistanceGridUnits = maxDistanceGridUnits
+        )?.id == selectedOpeningId
     }
 
     fun findNearestWallAtWorldPoint(
@@ -601,6 +680,32 @@ object MemoryPalaceBlueprintGeometry {
             widthInches = newWidthInches,
             existingOpeningsOnWall = existingOpeningsOnWall,
             ignoreOpeningId = ignoreOpeningId
+        )
+    }
+
+    /**
+     * Validates moving an existing Door or Window to [newOffsetInches] along its owning [wall]
+     * while preserving its width, type, and attachment to [wall].
+     */
+    fun validateOpeningMove(
+        wall: BlueprintWall,
+        opening: BlueprintWallOpening,
+        newOffsetInches: Int,
+        existingOpeningsOnWall: List<BlueprintWallOpening>
+    ): BlueprintValidationResult {
+        if (opening.wallId != wall.id) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                message = "${opening.type.displayLabel} can only be moved along its owning wall."
+            )
+        }
+        return validateOpening(
+            wall = wall,
+            openingType = opening.type,
+            offsetInches = newOffsetInches,
+            widthInches = opening.widthInches,
+            existingOpeningsOnWall = existingOpeningsOnWall,
+            ignoreOpeningId = opening.id
         )
     }
 

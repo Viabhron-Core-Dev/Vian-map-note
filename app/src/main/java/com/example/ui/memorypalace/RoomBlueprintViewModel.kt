@@ -67,6 +67,16 @@ data class OpeningEditDialogState(
         get() = openingId != null
 }
 
+data class OpeningDragPreviewState(
+    val openingId: String,
+    val wallId: String,
+    val openingType: BlueprintOpeningType,
+    val originalOffsetInches: Int,
+    val candidateOffsetInches: Int,
+    val widthInches: Int,
+    val validation: BlueprintValidationResult
+)
+
 data class RoomBlueprintUiState(
     val roomId: String? = null,
     val blueprint: RoomBlueprint? = null,
@@ -79,6 +89,7 @@ data class RoomBlueprintUiState(
     val previewWallValidation: BlueprintValidationResult? = null,
     val selectedWallId: String? = null,
     val selectedOpeningId: String? = null,
+    val openingDragPreview: OpeningDragPreviewState? = null,
     val pendingWallDeleteConfirmation: WallDeleteConfirmationState? = null,
     val showDimensionsDialog: Boolean = false,
     val dimensionsDialogError: String? = null,
@@ -115,10 +126,20 @@ class RoomBlueprintViewModel(
     private val _uiState = MutableStateFlow(RoomBlueprintUiState())
     val uiState: StateFlow<RoomBlueprintUiState> = _uiState.asStateFlow()
 
+    private data class ActiveOpeningDragSession(
+        val openingId: String,
+        val wallId: String,
+        val openingType: BlueprintOpeningType,
+        val initialOffsetInches: Int,
+        val widthInches: Int,
+        val startProjectionInches: Double
+    )
+
     private val operationMutex = Mutex()
     private val undoStack = ArrayDeque<RoomBlueprint>()
     private val redoStack = ArrayDeque<RoomBlueprint>()
     private var observeJob: Job? = null
+    private var activeOpeningDrag: ActiveOpeningDragSession? = null
 
     companion object {
         const val MAX_UNDO_DEPTH = 30
@@ -162,6 +183,7 @@ class RoomBlueprintViewModel(
         }
 
         observeJob?.cancel()
+        activeOpeningDrag = null
         undoStack.clear()
         redoStack.clear()
         _uiState.value = RoomBlueprintUiState(
@@ -256,12 +278,14 @@ class RoomBlueprintViewModel(
     // -------------------------------------------------------------------------
 
     fun selectTool(tool: BlueprintEditorTool) {
+        activeOpeningDrag = null
         _uiState.update { state ->
             state.copy(
                 activeTool = tool,
                 pendingWallStart = if (tool == BlueprintEditorTool.WALL) state.pendingWallStart else null,
                 previewWallEnd = if (tool == BlueprintEditorTool.WALL) state.previewWallEnd else null,
                 previewWallValidation = if (tool == BlueprintEditorTool.WALL) state.previewWallValidation else null,
+                openingDragPreview = null,
                 errorMessage = null
             )
         }
@@ -316,29 +340,35 @@ class RoomBlueprintViewModel(
     }
 
     fun clearSelection() {
+        activeOpeningDrag = null
         _uiState.update {
             it.copy(
                 selectedWallId = null,
-                selectedOpeningId = null
+                selectedOpeningId = null,
+                openingDragPreview = null
             )
         }
     }
 
     fun selectWall(wallId: String?) {
+        activeOpeningDrag = null
         _uiState.update {
             it.copy(
                 selectedWallId = wallId,
                 selectedOpeningId = null,
+                openingDragPreview = null,
                 errorMessage = null
             )
         }
     }
 
     fun selectOpening(openingId: String?) {
+        activeOpeningDrag = null
         _uiState.update {
             it.copy(
                 selectedOpeningId = openingId,
                 selectedWallId = null,
+                openingDragPreview = null,
                 errorMessage = null
             )
         }
@@ -405,6 +435,120 @@ class RoomBlueprintViewModel(
             )
         }
         createWall(start, endPoint)
+    }
+
+    fun onOpeningDragStart(openingId: String, downWorldX: Double, downWorldY: Double) {
+        val state = _uiState.value
+        if (state.isSaving) return
+        val bp = state.blueprint ?: return
+        val existing = bp.openingById(openingId) ?: return
+        val wall = bp.wallById(existing.wallId) ?: return
+        val startProj = MemoryPalaceBlueprintGeometry.projectPointOntoWallInchesUnclamped(
+            worldX = downWorldX,
+            worldY = downWorldY,
+            wall = wall
+        )
+        activeOpeningDrag = ActiveOpeningDragSession(
+            openingId = existing.id,
+            wallId = wall.id,
+            openingType = existing.type,
+            initialOffsetInches = existing.offsetInches,
+            widthInches = existing.widthInches,
+            startProjectionInches = startProj
+        )
+        _uiState.update {
+            it.copy(
+                selectedOpeningId = existing.id,
+                selectedWallId = null,
+                openingDragPreview = OpeningDragPreviewState(
+                    openingId = existing.id,
+                    wallId = wall.id,
+                    openingType = existing.type,
+                    originalOffsetInches = existing.offsetInches,
+                    candidateOffsetInches = existing.offsetInches,
+                    widthInches = existing.widthInches,
+                    validation = BlueprintValidationResult.Valid
+                ),
+                errorMessage = null,
+                statusMessage = null
+            )
+        }
+    }
+
+    fun onOpeningDragMove(currentWorldX: Double, currentWorldY: Double) {
+        val session = activeOpeningDrag ?: return
+        val bp = _uiState.value.blueprint ?: run {
+            onOpeningDragCancel()
+            return
+        }
+        val existing = bp.openingById(session.openingId)
+        val wall = bp.wallById(session.wallId)
+        if (existing == null || wall == null || existing.wallId != wall.id) {
+            onOpeningDragCancel()
+            return
+        }
+        val currentProj = MemoryPalaceBlueprintGeometry.projectPointOntoWallInchesUnclamped(
+            worldX = currentWorldX,
+            worldY = currentWorldY,
+            wall = wall
+        )
+        val candidateOffset = MemoryPalaceBlueprintGeometry.computeMovedOpeningOffsetInches(
+            initialOffsetInches = session.initialOffsetInches,
+            dragStartProjectionInches = session.startProjectionInches,
+            currentProjectionInches = currentProj
+        )
+        val validation = MemoryPalaceBlueprintGeometry.validateOpeningMove(
+            wall = wall,
+            opening = existing,
+            newOffsetInches = candidateOffset,
+            existingOpeningsOnWall = bp.openingsForWall(wall.id)
+        )
+        _uiState.update {
+            it.copy(
+                openingDragPreview = OpeningDragPreviewState(
+                    openingId = existing.id,
+                    wallId = wall.id,
+                    openingType = existing.type,
+                    originalOffsetInches = session.initialOffsetInches,
+                    candidateOffsetInches = candidateOffset,
+                    widthInches = existing.widthInches,
+                    validation = validation
+                )
+            )
+        }
+    }
+
+    fun onOpeningDragEnd(finalWorldX: Double, finalWorldY: Double) {
+        val session = activeOpeningDrag ?: return
+        activeOpeningDrag = null
+        val bp = _uiState.value.blueprint
+        if (bp == null) {
+            _uiState.update { it.copy(openingDragPreview = null) }
+            return
+        }
+        val existing = bp.openingById(session.openingId)
+        val wall = bp.wallById(session.wallId)
+        if (existing == null || wall == null) {
+            _uiState.update { it.copy(openingDragPreview = null) }
+            return
+        }
+        val finalProj = MemoryPalaceBlueprintGeometry.projectPointOntoWallInchesUnclamped(
+            worldX = finalWorldX,
+            worldY = finalWorldY,
+            wall = wall
+        )
+        val finalOffset = MemoryPalaceBlueprintGeometry.computeMovedOpeningOffsetInches(
+            initialOffsetInches = session.initialOffsetInches,
+            dragStartProjectionInches = session.startProjectionInches,
+            currentProjectionInches = finalProj
+        )
+        _uiState.update { it.copy(openingDragPreview = null) }
+        moveOpening(openingId = existing.id, newOffsetInches = finalOffset)
+    }
+
+    fun onOpeningDragCancel() {
+        activeOpeningDrag = null
+        _uiState.update { it.copy(openingDragPreview = null) }
     }
 
     fun onCanvasTap(
@@ -828,6 +972,90 @@ class RoomBlueprintViewModel(
         )
     }
 
+    /**
+     * Moves an existing Door or Window along its owning wall to [newOffsetInches] while
+     * preserving width and wall attachment. Invalid moves are rejected cleanly without
+     * persisting geometry or creating an undo entry.
+     */
+    fun moveOpening(openingId: String, newOffsetInches: Int) {
+        val bp = _uiState.value.blueprint ?: return
+        val existing = bp.openingById(openingId)
+        val wall = existing?.let { bp.wallById(it.wallId) }
+        if (existing == null || wall == null) {
+            val msg = "Opening or owning wall could not be found."
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "BlueprintEditor",
+                description = "Opening move rejected (roomId=${bp.roomId}, openingId=$openingId): $msg",
+                stage = "BLUEPRINT_SAVE_FAILED"
+            )
+            _uiState.update { it.copy(openingDragPreview = null, errorMessage = msg) }
+            return
+        }
+
+        val validation = MemoryPalaceBlueprintGeometry.validateOpeningMove(
+            wall = wall,
+            opening = existing,
+            newOffsetInches = newOffsetInches,
+            existingOpeningsOnWall = bp.openingsForWall(wall.id)
+        )
+        if (validation is BlueprintValidationResult.Invalid) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "BlueprintEditor",
+                description = "Opening move rejected (roomId=${bp.roomId}, openingId=$openingId, targetOffsetIn=$newOffsetInches, code=${validation.code}): ${validation.message}",
+                stage = "BLUEPRINT_SAVE_FAILED"
+            )
+            _uiState.update {
+                it.copy(
+                    openingDragPreview = null,
+                    errorMessage = validation.message,
+                    statusMessage = null
+                )
+            }
+            return
+        }
+
+        if (newOffsetInches == existing.offsetInches) {
+            _uiState.update { it.copy(openingDragPreview = null, errorMessage = null) }
+            return
+        }
+
+        val previousOffset = existing.offsetInches
+        runPersistedMutation(
+            operationName = "OPENING_MOVE",
+            successStage = "OPENING_MOVED",
+            successLogDetail = { moved ->
+                "roomId=${bp.roomId}, wallId=${moved.wallId}, openingId=${moved.id}, type=${moved.type.storageKey}, prevOffsetIn=$previousOffset, newOffsetIn=${moved.offsetInches}, widthIn=${moved.widthInches}"
+            },
+            statusOnSuccess = { moved ->
+                "${moved.type.displayLabel} moved to offset ${moved.offsetInches} in."
+            },
+            action = {
+                repository.updateOpening(
+                    openingId = existing.id,
+                    type = existing.type,
+                    offsetInches = newOffsetInches,
+                    widthInches = existing.widthInches
+                )
+            },
+            onSuccessState = { state, moved ->
+                state.copy(
+                    selectedOpeningId = moved.id,
+                    selectedWallId = null,
+                    openingDragPreview = null,
+                    openingDialog = null
+                )
+            },
+            onFailureState = { state, message ->
+                state.copy(
+                    openingDragPreview = null,
+                    errorMessage = message
+                )
+            }
+        )
+    }
+
     fun deleteOpening(openingId: String) {
         val bp = _uiState.value.blueprint
         val existing = bp?.openingById(openingId)
@@ -987,9 +1215,10 @@ class RoomBlueprintViewModel(
     fun undo() {
         viewModelScope.launch {
             operationMutex.withLock {
+                activeOpeningDrag = null
                 val current = _uiState.value.blueprint ?: return@withLock
                 val target = undoStack.removeLastOrNull() ?: return@withLock
-                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, openingDragPreview = null) }
 
                 val result = withContext(ioDispatcher) {
                     repository.restoreBlueprintSnapshot(target)
@@ -1012,6 +1241,7 @@ class RoomBlueprintViewModel(
                                 pendingWallStart = null,
                                 previewWallEnd = null,
                                 previewWallValidation = null,
+                                openingDragPreview = null,
                                 selectedWallId = state.selectedWallId?.takeIf { restored.wallById(it) != null },
                                 selectedOpeningId = state.selectedOpeningId?.takeIf { restored.openingById(it) != null },
                                 statusMessage = "Undid last blueprint change."
@@ -1045,9 +1275,10 @@ class RoomBlueprintViewModel(
     fun redo() {
         viewModelScope.launch {
             operationMutex.withLock {
+                activeOpeningDrag = null
                 val current = _uiState.value.blueprint ?: return@withLock
                 val target = redoStack.removeLastOrNull() ?: return@withLock
-                _uiState.update { it.copy(isSaving = true, errorMessage = null) }
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, openingDragPreview = null) }
 
                 val result = withContext(ioDispatcher) {
                     repository.restoreBlueprintSnapshot(target)
@@ -1070,6 +1301,7 @@ class RoomBlueprintViewModel(
                                 pendingWallStart = null,
                                 previewWallEnd = null,
                                 previewWallValidation = null,
+                                openingDragPreview = null,
                                 selectedWallId = state.selectedWallId?.takeIf { restored.wallById(it) != null },
                                 selectedOpeningId = state.selectedOpeningId?.takeIf { restored.openingById(it) != null },
                                 statusMessage = "Redid blueprint change."
