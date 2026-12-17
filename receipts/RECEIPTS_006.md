@@ -57,3 +57,13 @@
 * **Known issues / follow-up**:
   - Push/export updated files (`MemoryPalaceWorkspaceComponents.kt`, `MemoryPalacePhase3WorkspaceTest.kt`, `receipts/RECEIPTS_006.md`) to `Viabhron-Core-Dev/Vian-map-note` `main` to trigger GitHub Actions and verify `:app:compileDebugKotlin`, `:app:testDebugUnitTest` (all 257+ tests passing), `:app:lintDebug`, and `:app:assembleDebug` APK generation before marking Stage 3A complete or beginning Stage 3B.
 
+---
+
+### Entry — 2026-12-17T08:59:30-08:00 — Dev Server Notice Diagnostic Check
+* **Timestamp**: 2026-12-17T08:59:30-08:00
+* **Requested**: Fix `"The dev server didn't start, please fix it"`.
+* **Exact files touched**: `receipts/RECEIPTS_006.md` (this log entry only; zero application, build, or config files modified).
+* **What was actually done**: Verified running processes (`control-plane-api --default-app-port=3000`, `nginx`, `GOOGLE_RUNTIME=nodejs22`) and root workspace structure (`app/build.gradle.kts`, no `package.json`). Confirmed no Node web dev server exists in this native Android Kotlin/Compose project and left source/build files untouched rather than adding a dummy port-3000 web server.
+* **How it was verified**: Process, environment, directory, and security inspection confirming zero `.keystore*`, `.jks`, `.p12`, `.env`, or stray `.apk`/`.aab` files outside `app/build/` and `.gradle/`. No Gradle tasks executed because JDK/Android SDK are absent in `nodejs22`.
+* **Deviations from request**: None — no web dev server belongs in a native Android project.
+* **Known issues / follow-up**: Stage 3A CI fixes (`MemoryPalaceWorkspaceComponents.kt`, `MemoryPalacePhase3WorkspaceTest.kt`, `receipts/RECEIPTS_006.md`) remain ready to export/push to `Viabhron-Core-Dev/Vian-map-note` `main` for GitHub Actions CI verification.
