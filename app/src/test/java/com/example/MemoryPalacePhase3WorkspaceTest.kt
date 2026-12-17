@@ -23,6 +23,7 @@ import com.example.data.memorypalace.MemoryPalaceBlueprintRepository
 import com.example.data.memorypalace.MemoryPalaceBuildingDraft
 import com.example.data.memorypalace.MemoryPalaceFloorDraft
 import com.example.data.memorypalace.MemoryPalaceRepository
+import com.example.data.memorypalace.MemoryPalaceRoomDraft
 import com.example.diagnostics.DiagnosticRepository
 import com.example.ui.memorypalace.MemoryPalaceCreateTarget
 import com.example.ui.memorypalace.MemoryPalaceHostScreen
@@ -282,12 +283,14 @@ class MemoryPalacePhase3WorkspaceTest {
     @Test
     fun mp3a_04_openingRoomBlueprintAndPlanned3dDialogPreserveLifecycleAndBackReturn() {
         val room = runBlocking {
-            blueprintRepo.createRoomWithBlueprint(
+            val created = blueprintRepo.createRoomWithBlueprint(
                 name = "Study",
                 widthGridUnits = 14,
                 heightGridUnits = 10,
                 floorId = null
             ).getOrThrow()
+            mpRepo.createRoom(MemoryPalaceRoomDraft(name = "Annex", floorId = null)).getOrThrow()
+            created
         }
 
         setWorkspaceContent()
@@ -295,6 +298,8 @@ class MemoryPalacePhase3WorkspaceTest {
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_room_node_${room.roomId}").fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithText("14 × 10 ft · 0 walls · 0 openings").assertIsDisplayed()
+        composeRule.onNodeWithText("Blueprint ready to initialize").assertIsDisplayed()
 
         // 3D View opens honest Phase 7 planned dialog
         composeRule.onNodeWithTag("mp_open_3d_${room.roomId}").performClick()
@@ -310,9 +315,10 @@ class MemoryPalacePhase3WorkspaceTest {
         composeRule.onNodeWithTag("mp_open_blueprint_${room.roomId}").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("blueprint_editor_root").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("blueprint_canvas").fetchSemanticsNodes().isNotEmpty() &&
                 composeRule.onAllNodesWithText("Study").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("blueprint_editor_canvas").assertIsDisplayed()
+        composeRule.onNodeWithTag("blueprint_canvas").assertIsDisplayed()
         assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "BLUEPRINT_EDITOR_ENTERED" })
 
         // Back from Blueprint Editor returns cleanly to Memory Palace Explore

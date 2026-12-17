@@ -451,3 +451,13 @@
 * **Known issues / follow-up**:
   - Requires either switching/restarting the container back to the Android SDK/JDK build environment (or pushing Stage 3A / running GitHub Actions CI) before verifying Stage 3A and proceeding to Stage 3B and Stage 3C (especially KSP Room `10.json` schema generation).
 
+---
+
+### Entry — 2026-12-16T21:42:00-08:00 — Dev Server Diagnostic Check
+* **Timestamp**: 2026-12-16T21:42:00-08:00
+* **Requested**: Fix `"The dev server didn't start, please fix it"`.
+* **Exact files touched**: `receipts/RECEIPTS_005.md` (this log entry only; no app source, build, or config files modified).
+* **What was actually done**: Checked running processes, environment variables, and workspace files. Confirmed this is a native Android Kotlin/Compose project (`app/build.gradle.kts`, no `package.json` or web server on port `3000`), while the current container started with `GOOGLE_RUNTIME=nodejs22` (no `java`/`javac`/`adb`/Android SDK present) and `control-plane-api` expects `--default-app-port=3000`. Did not add a dummy Node/HTTP server and did not create keystores or `.env`.
+* **How it was verified**: Process & environment check (`ps aux`, `env`, security scan finding zero `.keystore`, `.jks`, `.p12`, `.env`, or stray `.apk`/`.aab`); `./gradlew` remains unusable in this `nodejs22` container runtime without JDK/Android SDK.
+* **Deviations from request**: None — no web dev server exists to start in a native Android project.
+* **Known issues / follow-up**: Stage 3A remains implemented and awaiting an Android JDK/SDK runtime (or GitHub Actions CI run) to compile and test before Stages 3B/3C proceed.

@@ -1116,8 +1116,9 @@ private fun ExploreRoomRow(
 ) {
     val startPad = (16 + indentLevel * 18).dp
     val bgColor = if (isFocused) Color(0xFFF0FDFA) else SurfaceWhite
-    val summaryText = if (summary != null) {
-        "${summary.widthGridUnits} × ${summary.heightGridUnits} ft · ${summary.wallCount} walls · ${summary.openingCount} openings"
+    val dimensions = summary?.dimensions
+    val summaryText = if (summary != null && summary.hasBlueprint && dimensions != null) {
+        "${dimensions.widthGridUnits} × ${dimensions.heightGridUnits} ft · ${summary.wallCount} walls · ${summary.openingCount} openings"
     } else {
         "Blueprint ready to initialize"
     }
