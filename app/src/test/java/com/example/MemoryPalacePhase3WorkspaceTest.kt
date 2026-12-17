@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -264,7 +265,7 @@ class MemoryPalacePhase3WorkspaceTest {
         composeRule.onNodeWithTag("mp_floor_node_$floorId").performClick()
         assertTrue(composeRule.onAllNodesWithTag("mp_explore_loading").fetchSemanticsNodes().isEmpty())
         waitForUiCondition {
-            composeRule.onAllNodesWithTag("mp_room_node_$nestedRoomId").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithContentDescription("Collapse Ground Floor").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("mp_explore_tree")
             .performScrollToNode(hasTestTag("mp_room_node_$nestedRoomId"))
@@ -287,7 +288,8 @@ class MemoryPalacePhase3WorkspaceTest {
         composeRule.onNodeWithTag("mp_settings_expand_all").performClick()
         composeRule.onNodeWithTag("mp_bottom_nav_explore").performClick()
         waitForUiCondition {
-            composeRule.onAllNodesWithTag("mp_room_node_$nestedRoomId").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("mp_explore_tree").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithContentDescription("Collapse Ground Floor").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("mp_explore_tree")
             .performScrollToNode(hasTestTag("mp_room_node_$nestedRoomId"))
