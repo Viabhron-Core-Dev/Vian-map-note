@@ -38,6 +38,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
@@ -45,8 +47,18 @@ import org.robolectric.Shadows
 @RunWith(RobolectricTestRunner::class)
 class MemoryPalacePhase2ViewModelAndUiTest {
 
-    @get:Rule
     val composeRule = createComposeRule()
+
+    private val dbCleanupRule = object : ExternalResource() {
+        override fun after() {
+            if (::db.isInitialized) {
+                runCatching { db.close() }
+            }
+        }
+    }
+
+    @get:Rule
+    val ruleChain: RuleChain = RuleChain.outerRule(dbCleanupRule).around(composeRule)
 
     private lateinit var context: Context
     private lateinit var db: AppDatabase
@@ -68,7 +80,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
 
     @After
     fun tearDown() {
-        runCatching { db.close() }
+        // Handled by dbCleanupRule outside composeRule so Compose disposes active Flow collectors before db.close().
     }
 
     private fun awaitCondition(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
@@ -585,13 +597,12 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         }
         assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "BLUEPRINT_EDITOR_ENTERED" })
 
-        // Exit editor back to picker -> logs BLUEPRINT_EDITOR_EXITED
+        // Exit editor back to picker -> logs BLUEPRINT_EDITOR_EXITED and waits for Room summary reload
         composeRule.onNodeWithTag("blueprint_editor_back_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("blueprint_picker_root").assertIsDisplayed()
-                true
-            }.getOrDefault(false)
+        waitForUiCondition {
+            composeRule.onNodeWithTag("blueprint_picker_root").assertIsDisplayed()
+            composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").assertIsDisplayed()
+            true
         }
         assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "BLUEPRINT_EDITOR_EXITED" })
     }

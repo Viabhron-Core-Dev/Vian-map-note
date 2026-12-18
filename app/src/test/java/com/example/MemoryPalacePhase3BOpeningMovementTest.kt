@@ -44,6 +44,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
@@ -54,8 +56,27 @@ import java.io.File
 @Config(sdk = [36])
 class MemoryPalacePhase3BOpeningMovementTest {
 
-    @get:Rule
     val composeRule = createComposeRule()
+
+    private val dbCleanupRule = object : ExternalResource() {
+        override fun after() {
+            if (::db.isInitialized) {
+                runCatching { db.close() }
+            }
+            extraDbs.forEach { runCatching { it.close() } }
+            extraDbs.clear()
+            tempDbFiles.forEach { file ->
+                runCatching { file.delete() }
+                runCatching { File("${file.path}-wal").delete() }
+                runCatching { File("${file.path}-shm").delete() }
+                runCatching { File("${file.path}-journal").delete() }
+            }
+            tempDbFiles.clear()
+        }
+    }
+
+    @get:Rule
+    val ruleChain: RuleChain = RuleChain.outerRule(dbCleanupRule).around(composeRule)
 
     private lateinit var context: Context
     private lateinit var db: AppDatabase
@@ -79,16 +100,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
 
     @After
     fun tearDown() {
-        runCatching { db.close() }
-        extraDbs.forEach { runCatching { it.close() } }
-        extraDbs.clear()
-        tempDbFiles.forEach { file ->
-            runCatching { file.delete() }
-            runCatching { File("${file.path}-wal").delete() }
-            runCatching { File("${file.path}-shm").delete() }
-            runCatching { File("${file.path}-journal").delete() }
-        }
-        tempDbFiles.clear()
+        // Handled by dbCleanupRule outside composeRule so Compose disposes before Room closes.
     }
 
     private fun awaitCondition(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
@@ -232,6 +244,14 @@ class MemoryPalacePhase3BOpeningMovementTest {
         assertFalse(MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(2.0, 2.0, bp, door.id, 0.5))
         assertFalse(MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(8.5, 5.0, bp, door.id, 0.5))
         assertFalse(MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(2.0, 5.0, bp, null, 0.5))
+
+        // 6. Canvas hit threshold stays bounded across high zoom and compact/zoomed-out viewports
+        assertEquals(0.45, MemoryPalaceBlueprintGeometry.computeCanvasHitThresholdGridUnits(26f, 80f), 1e-6)
+        assertEquals(26.0 / 35.0, MemoryPalaceBlueprintGeometry.computeCanvasHitThresholdGridUnits(26f, 35f), 1e-6)
+        val lowScaleThreshold = MemoryPalaceBlueprintGeometry.computeCanvasHitThresholdGridUnits(26f, 6f)
+        assertEquals(0.95, lowScaleThreshold, 1e-6)
+        assertFalse(MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(6.0, 2.0, bp, door.id, lowScaleThreshold))
+        assertTrue(MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(2.0, 5.0, bp, door.id, lowScaleThreshold))
     }
 
     @Test

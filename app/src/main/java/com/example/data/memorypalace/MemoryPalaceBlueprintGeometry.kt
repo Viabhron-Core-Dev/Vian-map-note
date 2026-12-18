@@ -182,6 +182,23 @@ object MemoryPalaceBlueprintGeometry {
     }
 
     /**
+     * Converts a pixel hit-test target radius into world grid units bounded safely so
+     * zoomed-in precision stays tappable (>= [minGridUnits]) while compact or zoomed-out
+     * viewports never inflate hit radii across distant grid squares and hijack canvas pans/taps.
+     */
+    fun computeCanvasHitThresholdGridUnits(
+        hitTargetPx: Float,
+        pixelsPerGridUnit: Float,
+        minGridUnits: Double = 0.45,
+        maxGridUnits: Double = 0.95
+    ): Double {
+        if (!hitTargetPx.isFinite() || !pixelsPerGridUnit.isFinite() || pixelsPerGridUnit <= 0f) {
+            return minGridUnits
+        }
+        return (hitTargetPx / pixelsPerGridUnit).toDouble().coerceIn(minGridUnits, maxGridUnits)
+    }
+
+    /**
      * Snaps a screen tap coordinate to the nearest integer grid intersection clamped to the room boundary.
      */
     fun snapScreenToClampedGridIntersection(

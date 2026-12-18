@@ -129,7 +129,6 @@ import com.example.ui.theme.TextDarkSecondary
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.sin
 
 private val BlueprintDoorColor = Color(0xFFB45309)      // Warm architectural amber/bronze for Doors
@@ -705,7 +704,7 @@ private fun BlueprintInteractiveCanvas(
 ) {
     val density = LocalDensity.current
     val canvasPaddingPx = with(density) { 36.dp.toPx() }
-    val touchSlopPx = with(density) { 10.dp.toPx() }
+    val touchSlopPx = with(density) { 8.dp.toPx() }
     val hitTargetPx = with(density) { 26.dp.toPx() }
     val labelTextSizePx = with(density) { 11.sp.toPx() }
     val wallLengthTextSizePx = with(density) { 12.sp.toPx() }
@@ -776,7 +775,10 @@ private fun BlueprintInteractiveCanvas(
                             screenY = downPos.y,
                             transform = startTransform
                         )
-                        val hitThresholdGridAtDown = max(0.45, (hitTargetPx / startTransform.pixelsPerGridUnit).toDouble())
+                        val hitThresholdGridAtDown = MemoryPalaceBlueprintGeometry.computeCanvasHitThresholdGridUnits(
+                            hitTargetPx = hitTargetPx,
+                            pixelsPerGridUnit = startTransform.pixelsPerGridUnit
+                        )
                         val candidateOpeningId = if (startUiState.activeTool == BlueprintEditorTool.SELECT && !startUiState.isSaving) {
                             startUiState.selectedOpeningId?.takeIf { selectedId ->
                                 MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(
@@ -922,7 +924,10 @@ private fun BlueprintInteractiveCanvas(
                                     transform = currentTransform,
                                     dimensions = latestDims
                                 )
-                                val thresholdGrid = max(0.45, (hitTargetPx / currentTransform.pixelsPerGridUnit).toDouble())
+                                val thresholdGrid = MemoryPalaceBlueprintGeometry.computeCanvasHitThresholdGridUnits(
+                                    hitTargetPx = hitTargetPx,
+                                    pixelsPerGridUnit = currentTransform.pixelsPerGridUnit
+                                )
                                 onCanvasTap(wx, wy, snapped, thresholdGrid)
                             }
                             BlueprintPointerGestureMode.CANVAS_PAN,
