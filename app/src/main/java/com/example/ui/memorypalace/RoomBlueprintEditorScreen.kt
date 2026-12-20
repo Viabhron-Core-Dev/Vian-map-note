@@ -89,7 +89,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -715,13 +714,11 @@ private fun BlueprintInteractiveCanvas(
 ) {
     val density = LocalDensity.current
     val canvasPaddingPx = with(density) { 36.dp.toPx() }
-    val densityFallbackTouchSlopPx = with(density) { 8.dp.toPx() }
-    val platformTouchSlopPx = LocalViewConfiguration.current.touchSlop
-    val baseTouchSlopPx = if (platformTouchSlopPx.isFinite() && platformTouchSlopPx > 0f) {
-        platformTouchSlopPx
+    val densityTouchSlopPx = with(density) { 8.dp.toPx() }
+    val baseTouchSlopPx = if (densityTouchSlopPx.isFinite() && densityTouchSlopPx > 0f) {
+        densityTouchSlopPx
     } else {
-        densityFallbackTouchSlopPx.takeIf { it.isFinite() && it > 0f }
-            ?: MemoryPalaceBlueprintGeometry.OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX
+        MemoryPalaceBlueprintGeometry.OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX
     }
     val hitTargetPx = with(density) { 26.dp.toPx() }
     val labelTextSizePx = with(density) { 11.sp.toPx() }

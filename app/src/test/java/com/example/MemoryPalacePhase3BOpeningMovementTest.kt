@@ -786,13 +786,29 @@ class MemoryPalacePhase3BOpeningMovementTest {
 
     @Test
     fun mp3b1_06_openingDragThresholdRespectsJitterAndSupportsOneFootDragAcrossScales() = runBlocking {
+        fun measureRenderedCanvasPpu(vm: RoomBlueprintViewModel, density: Density): Float {
+            val s = vm.uiState.value
+            val node = composeRule.onNodeWithTag("blueprint_canvas").fetchSemanticsNode()
+            return MemoryPalaceBlueprintGeometry.computeViewportTransform(
+                canvasWidthPx = node.size.width.toFloat().coerceAtLeast(1f),
+                canvasHeightPx = node.size.height.toFloat().coerceAtLeast(1f),
+                canvasPaddingPx = with(density) { 36.dp.toPx() },
+                dimensions = s.blueprint!!.dimensions,
+                viewportZoom = s.viewportZoom,
+                viewportPanX = s.viewportPanX,
+                viewportPanY = s.viewportPanY
+            ).pixelsPerGridUnit
+        }
+
         val compactRoom = repository.createRoomWithBlueprint("ScaleLabCompact", 12, 10).getOrThrow()
         val compactWall = repository.addWall(compactRoom.roomId, BlueprintGridPoint(1, 5), BlueprintGridPoint(11, 5)).getOrThrow()
         val compactWindow = repository.addOpening(compactWall.id, BlueprintOpeningType.WINDOW, offsetInches = 72, widthInches = 36).getOrThrow()
 
-        val extremeRoom = repository.createRoomWithBlueprint("ScaleLabExtreme", 20, 20).getOrThrow()
-        val extremeWall = repository.addWall(extremeRoom.roomId, BlueprintGridPoint(2, 10), BlueprintGridPoint(18, 10)).getOrThrow()
-        val extremeWindow = repository.addOpening(extremeWall.id, BlueprintOpeningType.WINDOW, offsetInches = 96, widthInches = 36).getOrThrow()
+        // 45x45 room guarantees computeViewportTransform hits the 4.0f PPU floor on the rendered 320dp-wide canvas
+        // both before opening selection (170 / 45 = 3.78 -> 4.0) and with inspector open (78 / 45 = 1.73 -> 4.0).
+        val extremeRoom = repository.createRoomWithBlueprint("ScaleLabExtreme", 45, 45).getOrThrow()
+        val extremeWall = repository.addWall(extremeRoom.roomId, BlueprintGridPoint(10, 22), BlueprintGridPoint(34, 22)).getOrThrow()
+        val extremeWindow = repository.addOpening(extremeWall.id, BlueprintOpeningType.WINDOW, offsetInches = 120, widthInches = 36).getOrThrow()
 
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(compactRoom.roomId)
@@ -814,9 +830,11 @@ class MemoryPalacePhase3BOpeningMovementTest {
         composeRule.runOnIdle { vm.selectOpening(compactWindow.id) }
         composeRule.waitForIdle()
 
-        // 1. Normal scale (zoom = 2.0f -> ppu ~ 15.6): 5 px jitter stays UNDECIDED; 1 ft drag commits cleanly
+        // 1. Normal scale (zoom = 2.0f -> measured ppu ~ 15.6): 5 px jitter stays UNDECIDED; 1 ft drag commits cleanly
         composeRule.runOnIdle { vm.updateViewport(zoom = 2.0f, panX = 0f, panY = 0f) }
         composeRule.waitForIdle()
+        val normalPpu = measureRenderedCanvasPpu(vm, canvasDensity)
+        assertTrue("Expected normal-scale ppu >= 13.5f, got $normalPpu", normalPpu >= 13.5f)
         val normalWinCenter = canvasOffsetForWorld(8.5, 5.0, vm.uiState.value, canvasDensity)
         composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
             down(0, normalWinCenter)
@@ -859,7 +877,9 @@ class MemoryPalacePhase3BOpeningMovementTest {
         }
         composeRule.waitForIdle()
 
-        // 2. Compact scale (zoom = 1.0f -> ppu ~ 7.8): 2 px jitter stays UNDECIDED; 1 ft drag commits cleanly
+        // 2. Compact scale (zoom = 1.0f -> measured ppu ~ 7.8): 2 px jitter stays UNDECIDED; 1 ft drag commits cleanly
+        val compactPpu = measureRenderedCanvasPpu(vm, canvasDensity)
+        assertTrue("Expected compact-scale ppu in 6.5..9.5, got $compactPpu", compactPpu in 6.5f..9.5f)
         val compactWinCenter = canvasOffsetForWorld(8.5, 5.0, vm.uiState.value, canvasDensity)
         composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
             down(0, compactWinCenter)
@@ -890,7 +910,8 @@ class MemoryPalacePhase3BOpeningMovementTest {
         assertEquals(0f, vm.uiState.value.viewportPanX, 1e-3f)
         assertEquals(0f, vm.uiState.value.viewportPanY, 1e-3f)
 
-        // 3. Extreme minimum supported scale (20x20 room, zoom = 1.0f -> ppu = 4.0): 1.5 px jitter stays UNDECIDED; 1 ft drag commits
+        // 3. Extreme minimum supported scale (45x45 room, zoom = 1.0f -> measured ppu == 4.0 after selection):
+        // 1.5 px jitter stays UNDECIDED; 1 ft drag (4.0 px > 2.4 px slop) commits cleanly
         composeRule.runOnIdle { vm.loadRoom(extremeRoom.roomId) }
         awaitCondition(label = "load_extreme_scale_room", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
             vm.uiState.value.blueprint?.roomId == extremeRoom.roomId &&
@@ -899,20 +920,8 @@ class MemoryPalacePhase3BOpeningMovementTest {
         }
         composeRule.waitForIdle()
 
-        val extremeCanvas = composeRule.onNodeWithTag("blueprint_canvas").fetchSemanticsNode()
-        val extremePpu = MemoryPalaceBlueprintGeometry.computeViewportTransform(
-            canvasWidthPx = extremeCanvas.size.width.toFloat().coerceAtLeast(1f),
-            canvasHeightPx = extremeCanvas.size.height.toFloat().coerceAtLeast(1f),
-            canvasPaddingPx = with(canvasDensity) { 36.dp.toPx() },
-            dimensions = vm.uiState.value.blueprint!!.dimensions,
-            viewportZoom = vm.uiState.value.viewportZoom,
-            viewportPanX = vm.uiState.value.viewportPanX,
-            viewportPanY = vm.uiState.value.viewportPanY
-        ).pixelsPerGridUnit
-        assertEquals(MemoryPalaceBlueprintGeometry.MIN_OPENING_DRAG_SUPPORTED_PPU, extremePpu, 1e-3f)
-
-        // Select extreme Window via tap at center (11.5, 10.0)
-        val extremeTap = canvasOffsetForWorld(11.5, 10.0, vm.uiState.value, canvasDensity)
+        // Select extreme Window via tap at center (21.5, 22.0) first so inspector layout matches real drag conditions
+        val extremeTap = canvasOffsetForWorld(21.5, 22.0, vm.uiState.value, canvasDensity)
         composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
             down(0, extremeTap)
             advanceEventTime(16L)
@@ -923,7 +932,10 @@ class MemoryPalacePhase3BOpeningMovementTest {
         }
         composeRule.waitForIdle()
 
-        val extremeJitterStart = canvasOffsetForWorld(11.5, 10.0, vm.uiState.value, canvasDensity)
+        val extremePpu = measureRenderedCanvasPpu(vm, canvasDensity)
+        assertEquals(MemoryPalaceBlueprintGeometry.MIN_OPENING_DRAG_SUPPORTED_PPU, extremePpu, 1e-3f)
+
+        val extremeJitterStart = canvasOffsetForWorld(21.5, 22.0, vm.uiState.value, canvasDensity)
         composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
             down(0, extremeJitterStart)
             advanceEventTime(16L)
@@ -934,11 +946,11 @@ class MemoryPalacePhase3BOpeningMovementTest {
         assertNull(vm.uiState.value.openingDragPreview)
         composeRule.onNodeWithTag("blueprint_canvas").performTouchInput { up(0) }
         composeRule.waitForIdle()
-        assertEquals(96, vm.uiState.value.blueprint!!.openingById(extremeWindow.id)!!.offsetInches)
+        assertEquals(120, vm.uiState.value.blueprint!!.openingById(extremeWindow.id)!!.offsetInches)
         assertFalse(vm.uiState.value.canUndo)
 
-        val extremeDragStart = canvasOffsetForWorld(11.5, 10.0, vm.uiState.value, canvasDensity)
-        val extremeDragEnd = canvasOffsetForWorld(10.5, 10.0, vm.uiState.value, canvasDensity)
+        val extremeDragStart = canvasOffsetForWorld(21.5, 22.0, vm.uiState.value, canvasDensity)
+        val extremeDragEnd = canvasOffsetForWorld(20.5, 22.0, vm.uiState.value, canvasDensity)
         composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
             down(0, extremeDragStart)
             advanceEventTime(16L)
@@ -948,7 +960,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
         }
         awaitCondition(label = "extreme_scale_1ft_drag", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
             !vm.uiState.value.isSaving &&
-                vm.uiState.value.blueprint?.openingById(extremeWindow.id)?.offsetInches == 84
+                vm.uiState.value.blueprint?.openingById(extremeWindow.id)?.offsetInches == 108
         }
         assertEquals(0f, vm.uiState.value.viewportPanX, 1e-3f)
         assertEquals(0f, vm.uiState.value.viewportPanY, 1e-3f)
