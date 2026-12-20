@@ -42,6 +42,11 @@ object MemoryPalaceBlueprintGeometry {
 
     private const val LENGTH_EPSILON = 1e-6
 
+    const val MIN_OPENING_DRAG_SUPPORTED_PPU = 4.0f
+    const val OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX = 8.0f
+    const val OPENING_DRAG_MIN_SLOP_PX = 2.0f
+    const val OPENING_DRAG_GRID_SLOP_FRACTION = 0.6f
+
     // -------------------------------------------------------------------------
     // UNITS, LENGTHS & READABLE MEASUREMENTS
     // -------------------------------------------------------------------------
@@ -196,6 +201,41 @@ object MemoryPalaceBlueprintGeometry {
             return minGridUnits
         }
         return (hitTargetPx / pixelsPerGridUnit).toDouble().coerceIn(minGridUnits, maxGridUnits)
+    }
+
+    /**
+     * Computes a scale-aware touch slop (in screen pixels) for dragging an already-selected opening.
+     *
+     * Guarantees a minimum 1-ft (1 grid unit) move exceeds the threshold across supported scales down
+     * to [MIN_OPENING_DRAG_SUPPORTED_PPU] (`4.0 px/gridUnit`) while preserving tap-jitter protection.
+     *
+     * Fallback contract:
+     * - Invalid [baseTouchSlopPx] (NaN, infinity, <= 0) independently defaults to
+     *   [OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX] (`8.0f px`), never `0f`.
+     * - Invalid [pixelsPerGridUnit] (NaN, infinity, <= 0) independently falls back to the
+     *   sanitized base touch slop.
+     * - Return value is guaranteed finite and strictly `> 0f`.
+     */
+    fun computeOpeningDragTouchSlopPx(
+        baseTouchSlopPx: Float,
+        pixelsPerGridUnit: Float
+    ): Float {
+        val safeBase = if (baseTouchSlopPx.isFinite() && baseTouchSlopPx > 0f) {
+            baseTouchSlopPx
+        } else {
+            OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX
+        }
+        if (!pixelsPerGridUnit.isFinite() || pixelsPerGridUnit <= 0f) {
+            return safeBase
+        }
+        val minSlopPx = min(safeBase, OPENING_DRAG_MIN_SLOP_PX)
+        val scaledSlopPx = pixelsPerGridUnit * OPENING_DRAG_GRID_SLOP_FRACTION
+        val result = if (scaledSlopPx.isFinite()) {
+            scaledSlopPx.coerceIn(minSlopPx, safeBase)
+        } else {
+            safeBase
+        }
+        return if (result.isFinite() && result > 0f) result else OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX
     }
 
     /**

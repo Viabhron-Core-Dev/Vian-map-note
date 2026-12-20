@@ -282,6 +282,41 @@ class MemoryPalacePhase3BOpeningMovementTest {
         assertEquals(0.95, lowScaleThreshold, 1e-6)
         assertFalse(MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(6.0, 2.0, bp, door.id, lowScaleThreshold))
         assertTrue(MemoryPalaceBlueprintGeometry.canStartDraggingSelectedOpening(2.0, 5.0, bp, door.id, lowScaleThreshold))
+
+        // 7. Scale-aware selected-opening drag slop across supported scales & invalid-input fallbacks
+        // Valid scale progression (mdpi base = 8f)
+        assertEquals(2.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(8f, 2f), 1e-4f)
+        assertEquals(2.4f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(8f, 4f), 1e-4f)
+        assertEquals(4.68f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(8f, 7.8f), 1e-4f)
+        assertEquals(7.998f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(8f, 13.33f), 1e-4f)
+        assertEquals(8.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(8f, 20f), 1e-4f)
+
+        // Valid scale progression (xxhdpi base = 24f; 20 * 0.6 = 12f, full 24f reached at >= 40f)
+        assertEquals(2.4f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(24f, 4f), 1e-4f)
+        assertEquals(4.68f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(24f, 7.8f), 1e-4f)
+        assertEquals(12.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(24f, 20f), 1e-4f)
+        assertEquals(24.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(24f, 40f), 1e-4f)
+
+        // Invalid baseTouchSlopPx never produces 0f or non-finite values; falls back to 8.0f
+        assertEquals(8.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(Float.NaN, 20f), 1e-4f)
+        assertEquals(4.68f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(Float.NaN, 7.8f), 1e-4f)
+        assertEquals(8.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(Float.POSITIVE_INFINITY, 20f), 1e-4f)
+        assertEquals(4.68f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(Float.POSITIVE_INFINITY, 7.8f), 1e-4f)
+        assertEquals(8.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(0f, 20f), 1e-4f)
+        assertEquals(4.68f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(0f, 7.8f), 1e-4f)
+        assertEquals(8.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(-5f, 20f), 1e-4f)
+        assertEquals(4.68f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(-5f, 7.8f), 1e-4f)
+
+        // Invalid pixelsPerGridUnit independently falls back to sanitized base slop
+        assertEquals(24.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(24f, Float.NaN), 1e-4f)
+        assertEquals(24.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(24f, Float.POSITIVE_INFINITY), 1e-4f)
+        assertEquals(24.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(24f, 0f), 1e-4f)
+        assertEquals(24.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(24f, -3f), 1e-4f)
+
+        // Both inputs invalid -> safe fallback base (8.0f)
+        assertEquals(8.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(Float.NaN, Float.NaN), 1e-4f)
+        assertEquals(8.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(0f, -1f), 1e-4f)
+        assertEquals(8.0f, MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY), 1e-4f)
     }
 
     @Test
@@ -682,21 +717,28 @@ class MemoryPalacePhase3BOpeningMovementTest {
         val f0End = canvasOffsetForWorld(5.0, 5.0, vm.uiState.value, canvasDensity)
         val f1End = canvasOffsetForWorld(11.0, 2.5, vm.uiState.value, canvasDensity)
 
+        // Steps 1-2: First finger presses and moves while staying down; after block flush, OPENING_DRAG preview is active
         composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
             down(0, f0Start)
             advanceEventTime(16L)
             moveTo(0, f0Step)
             advanceEventTime(16L)
-            assertNotNull(
-                "Expected active OPENING_DRAG preview before second finger lands | sel=${vm.uiState.value.selectedOpeningId}, zoom=${vm.uiState.value.viewportZoom}, pan=(${vm.uiState.value.viewportPanX},${vm.uiState.value.viewportPanY})",
-                vm.uiState.value.openingDragPreview
-            )
+        }
+        awaitCondition(label = "opening_drag_preview_active", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.openingDragPreview != null
+        }
+
+        // Steps 3-4: While pointer 0 stays pressed, second finger lands and immediately cancels active OPENING_DRAG preview
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
             down(1, f1Start)
             advanceEventTime(16L)
-            assertNull(
-                "Second finger must cancel active OPENING_DRAG preview | preview=${vm.uiState.value.openingDragPreview?.candidateOffsetInches}, zoom=${vm.uiState.value.viewportZoom}, pan=(${vm.uiState.value.viewportPanX},${vm.uiState.value.viewportPanY})",
-                vm.uiState.value.openingDragPreview
-            )
+        }
+        awaitCondition(label = "second_finger_cancels_opening_drag", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.openingDragPreview == null
+        }
+
+        // Steps 5-7: Simultaneous spread + pan with both fingers, then release; zoom & pan apply cleanly, offset stays 72, no Undo
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
             updatePointerTo(0, f0End)
             updatePointerTo(1, f1End)
             move()
@@ -740,5 +782,176 @@ class MemoryPalacePhase3BOpeningMovementTest {
         assertNull(vm.uiState.value.openingDragPreview)
         assertEquals(72, vm.uiState.value.blueprint!!.openingById(window.id)!!.offsetInches)
         assertFalse(vm.uiState.value.canUndo)
+    }
+
+    @Test
+    fun mp3b1_06_openingDragThresholdRespectsJitterAndSupportsOneFootDragAcrossScales() = runBlocking {
+        val compactRoom = repository.createRoomWithBlueprint("ScaleLabCompact", 12, 10).getOrThrow()
+        val compactWall = repository.addWall(compactRoom.roomId, BlueprintGridPoint(1, 5), BlueprintGridPoint(11, 5)).getOrThrow()
+        val compactWindow = repository.addOpening(compactWall.id, BlueprintOpeningType.WINDOW, offsetInches = 72, widthInches = 36).getOrThrow()
+
+        val extremeRoom = repository.createRoomWithBlueprint("ScaleLabExtreme", 20, 20).getOrThrow()
+        val extremeWall = repository.addWall(extremeRoom.roomId, BlueprintGridPoint(2, 10), BlueprintGridPoint(18, 10)).getOrThrow()
+        val extremeWindow = repository.addOpening(extremeWall.id, BlueprintOpeningType.WINDOW, offsetInches = 96, widthInches = 36).getOrThrow()
+
+        val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+        vm.loadRoom(compactRoom.roomId)
+        awaitCondition(label = "load_compact_scale_room") {
+            vm.uiState.value.blueprint?.roomId == compactRoom.roomId &&
+                vm.uiState.value.blueprint?.openings?.size == 1
+        }
+
+        lateinit var canvasDensity: Density
+        composeRule.setContent {
+            canvasDensity = LocalDensity.current
+            MyApplicationTheme {
+                RoomBlueprintEditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {}
+                )
+            }
+        }
+        composeRule.runOnIdle { vm.selectOpening(compactWindow.id) }
+        composeRule.waitForIdle()
+
+        // 1. Normal scale (zoom = 2.0f -> ppu ~ 15.6): 5 px jitter stays UNDECIDED; 1 ft drag commits cleanly
+        composeRule.runOnIdle { vm.updateViewport(zoom = 2.0f, panX = 0f, panY = 0f) }
+        composeRule.waitForIdle()
+        val normalWinCenter = canvasOffsetForWorld(8.5, 5.0, vm.uiState.value, canvasDensity)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, normalWinCenter)
+            advanceEventTime(16L)
+            moveTo(0, normalWinCenter + Offset(5.0f, 0f))
+            advanceEventTime(16L)
+        }
+        composeRule.waitForIdle()
+        assertNull(vm.uiState.value.openingDragPreview)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput { up(0) }
+        composeRule.waitForIdle()
+        assertEquals(72, vm.uiState.value.blueprint!!.openingById(compactWindow.id)!!.offsetInches)
+        assertFalse(vm.uiState.value.canUndo)
+
+        val normalDragStart = canvasOffsetForWorld(8.5, 5.0, vm.uiState.value, canvasDensity)
+        val normalDragEnd = canvasOffsetForWorld(7.5, 5.0, vm.uiState.value, canvasDensity)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, normalDragStart)
+            advanceEventTime(16L)
+            moveTo(0, normalDragEnd)
+            advanceEventTime(16L)
+            up(0)
+        }
+        awaitCondition(label = "normal_scale_1ft_drag", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            !vm.uiState.value.isSaving &&
+                vm.uiState.value.blueprint?.openingById(compactWindow.id)?.offsetInches == 60
+        }
+        assertEquals(0f, vm.uiState.value.viewportPanX, 1e-3f)
+        assertEquals(0f, vm.uiState.value.viewportPanY, 1e-3f)
+
+        // Reset compact room back to 72 in and 1.0x zoom
+        composeRule.runOnIdle {
+            vm.undo()
+            vm.resetViewport()
+        }
+        awaitCondition(label = "reset_compact_room") {
+            !vm.uiState.value.isSaving &&
+                vm.uiState.value.blueprint?.openingById(compactWindow.id)?.offsetInches == 72 &&
+                !vm.uiState.value.canUndo
+        }
+        composeRule.waitForIdle()
+
+        // 2. Compact scale (zoom = 1.0f -> ppu ~ 7.8): 2 px jitter stays UNDECIDED; 1 ft drag commits cleanly
+        val compactWinCenter = canvasOffsetForWorld(8.5, 5.0, vm.uiState.value, canvasDensity)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, compactWinCenter)
+            advanceEventTime(16L)
+            moveTo(0, compactWinCenter + Offset(2.0f, 0f))
+            advanceEventTime(16L)
+        }
+        composeRule.waitForIdle()
+        assertNull(vm.uiState.value.openingDragPreview)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput { up(0) }
+        composeRule.waitForIdle()
+        assertEquals(72, vm.uiState.value.blueprint!!.openingById(compactWindow.id)!!.offsetInches)
+        assertFalse(vm.uiState.value.canUndo)
+
+        val compactDragStart = canvasOffsetForWorld(8.5, 5.0, vm.uiState.value, canvasDensity)
+        val compactDragEnd = canvasOffsetForWorld(7.5, 5.0, vm.uiState.value, canvasDensity)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, compactDragStart)
+            advanceEventTime(16L)
+            moveTo(0, compactDragEnd)
+            advanceEventTime(16L)
+            up(0)
+        }
+        awaitCondition(label = "compact_scale_1ft_drag", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            !vm.uiState.value.isSaving &&
+                vm.uiState.value.blueprint?.openingById(compactWindow.id)?.offsetInches == 60
+        }
+        assertEquals(0f, vm.uiState.value.viewportPanX, 1e-3f)
+        assertEquals(0f, vm.uiState.value.viewportPanY, 1e-3f)
+
+        // 3. Extreme minimum supported scale (20x20 room, zoom = 1.0f -> ppu = 4.0): 1.5 px jitter stays UNDECIDED; 1 ft drag commits
+        composeRule.runOnIdle { vm.loadRoom(extremeRoom.roomId) }
+        awaitCondition(label = "load_extreme_scale_room", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.blueprint?.roomId == extremeRoom.roomId &&
+                vm.uiState.value.blueprint?.openings?.size == 1 &&
+                !vm.uiState.value.canUndo
+        }
+        composeRule.waitForIdle()
+
+        val extremeCanvas = composeRule.onNodeWithTag("blueprint_canvas").fetchSemanticsNode()
+        val extremePpu = MemoryPalaceBlueprintGeometry.computeViewportTransform(
+            canvasWidthPx = extremeCanvas.size.width.toFloat().coerceAtLeast(1f),
+            canvasHeightPx = extremeCanvas.size.height.toFloat().coerceAtLeast(1f),
+            canvasPaddingPx = with(canvasDensity) { 36.dp.toPx() },
+            dimensions = vm.uiState.value.blueprint!!.dimensions,
+            viewportZoom = vm.uiState.value.viewportZoom,
+            viewportPanX = vm.uiState.value.viewportPanX,
+            viewportPanY = vm.uiState.value.viewportPanY
+        ).pixelsPerGridUnit
+        assertEquals(MemoryPalaceBlueprintGeometry.MIN_OPENING_DRAG_SUPPORTED_PPU, extremePpu, 1e-3f)
+
+        // Select extreme Window via tap at center (11.5, 10.0)
+        val extremeTap = canvasOffsetForWorld(11.5, 10.0, vm.uiState.value, canvasDensity)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, extremeTap)
+            advanceEventTime(16L)
+            up(0)
+        }
+        awaitCondition(label = "select_extreme_window", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.selectedOpeningId == extremeWindow.id
+        }
+        composeRule.waitForIdle()
+
+        val extremeJitterStart = canvasOffsetForWorld(11.5, 10.0, vm.uiState.value, canvasDensity)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, extremeJitterStart)
+            advanceEventTime(16L)
+            moveTo(0, extremeJitterStart + Offset(1.5f, 0f))
+            advanceEventTime(16L)
+        }
+        composeRule.waitForIdle()
+        assertNull(vm.uiState.value.openingDragPreview)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput { up(0) }
+        composeRule.waitForIdle()
+        assertEquals(96, vm.uiState.value.blueprint!!.openingById(extremeWindow.id)!!.offsetInches)
+        assertFalse(vm.uiState.value.canUndo)
+
+        val extremeDragStart = canvasOffsetForWorld(11.5, 10.0, vm.uiState.value, canvasDensity)
+        val extremeDragEnd = canvasOffsetForWorld(10.5, 10.0, vm.uiState.value, canvasDensity)
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, extremeDragStart)
+            advanceEventTime(16L)
+            moveTo(0, extremeDragEnd)
+            advanceEventTime(16L)
+            up(0)
+        }
+        awaitCondition(label = "extreme_scale_1ft_drag", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            !vm.uiState.value.isSaving &&
+                vm.uiState.value.blueprint?.openingById(extremeWindow.id)?.offsetInches == 84
+        }
+        assertEquals(0f, vm.uiState.value.viewportPanX, 1e-3f)
+        assertEquals(0f, vm.uiState.value.viewportPanY, 1e-3f)
+        assertTrue(vm.uiState.value.canUndo)
     }
 }

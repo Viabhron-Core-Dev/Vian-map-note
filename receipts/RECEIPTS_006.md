@@ -178,3 +178,30 @@
 * **Known issues / follow-up**:
   - Export/push the workspace to `Viabhron-Core-Dev/Vian-map-note` `main` and check GitHub Actions separately for focused tests (`MemoryPalacePhase3BOpeningMovementTest`), full `:app:testDebugUnitTest`, `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:assembleDebug`, and debug APK artifact upload. Keep Stage 3B.2 held until CI passes.
 
+---
+
+### Entry — 2026-12-20T10:47:00-08:00 (Stage 3B.1 — Run #30 Repair: Scale-Aware Selected-Opening Slop & Pointer Continuity; Held Pending CI)
+* **Timestamp**: 2026-12-20T10:47:00-08:00
+* **Requested**: Implement the approved Stage 3B.1 repair plan for the two Run `#30` (`50589518765`) CI failures on `Viabhron-Core-Dev/Vian-map-note` `main` (`11c2bd31a6b347cd8e976d9fb51e358670014fe8`): Failure A (`mp3b1_02_composeSelectAndDragOpeningMovesWithoutPanningAndPreservesPanPinchArbitration` at `drag_window_to_60in`, `canvas=320x150, ppu=7.8`) and Failure B (`mp3b1_05_activeOpeningDragTransitionsToTwoFingerPinchAndPanWithoutCommittingMove` line `690`), without responsive canvas padding changes, without modifying `WALL_DRAG` multi-touch handling, without starting Stage 3B.2/3C, and without updating `BLUEPRINT.md` until GitHub Actions passes.
+* **Exact files touched**:
+  - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintGeometry.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt`
+  - `app/src/test/java/com/example/MemoryPalacePhase3BOpeningMovementTest.kt`
+  - `receipts/RECEIPTS_006.md`
+* **What was actually done**:
+  - **Geometry (`MemoryPalaceBlueprintGeometry.kt`)**: Added constants `MIN_OPENING_DRAG_SUPPORTED_PPU = 4.0f`, `OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX = 8.0f`, `OPENING_DRAG_MIN_SLOP_PX = 2.0f`, and `OPENING_DRAG_GRID_SLOP_FRACTION = 0.6f`, plus `computeOpeningDragTouchSlopPx(baseTouchSlopPx, pixelsPerGridUnit)`. Guarantees 1-ft drags clear `totalDist > slop` across all supported scales down to `4.0 px/gridUnit` (including `7.8 px/gridUnit` -> `4.68 px` and `4.0 px/gridUnit` -> `2.4 px`), reaches full `24 px` on `xxhdpi` at `ppu >= 40.0` (`12.0 px` at `ppu = 20.0`), and handles invalid `baseTouchSlopPx` (`NaN`, `Infinity`, `<= 0` -> `8.0f` fallback base, never `0f`) and invalid `pixelsPerGridUnit` (`NaN`, `Infinity`, `<= 0` -> sanitized base) independently with finite `> 0f` output.
+  - **Canvas Gesture Handler (`RoomBlueprintEditorScreen.kt`)**: Wired `LocalViewConfiguration.current.touchSlop` with density (`8.dp.toPx()`) and `OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX` fallbacks inside `BlueprintInteractiveCanvas`, and applied `computeOpeningDragTouchSlopPx` strictly when `activeCandidateOpeningId != null` (`SELECT` mode on the already-selected opening) alongside finiteness guards (`totalDist.isFinite() && effectiveTouchSlopPx.isFinite()`). Empty-canvas pans, unselected-opening pans, wall drags, and all taps continue using `baseTouchSlopPx`.
+  - **Tests (`MemoryPalacePhase3BOpeningMovementTest.kt`)**:
+    - Expanded `mp3b1_01` Section `7` with valid scale assertions (`mdpi` and `xxhdpi`, including `ppu = 20.0 -> 12.0f` and `40.0 -> 24.0f`), invalid base slop (`NaN`, `Float.POSITIVE_INFINITY`, `0f`, `-5f`), invalid PPU (`NaN`, `Float.POSITIVE_INFINITY`, `0f`, `-3f`), and combined invalid inputs.
+    - Updated `mp3b1_05` to three consecutive pointer-continuous `performTouchInput` blocks (`down(0)+moveTo(0)` -> flush & await `openingDragPreview != null` -> `down(1)` with pointer `0` held -> flush & await `openingDragPreview == null` -> simultaneous spread+pan+`up(0)+up(1)` -> assert zoom, pan, unchanged offset `72`, `!canUndo`, plus sequential pinch compounding).
+    - Added `mp3b1_06_openingDragThresholdRespectsJitterAndSupportsOneFootDragAcrossScales` testing sub-threshold jitter (`UNDECIDED`) vs 1-ft drags at normal (`zoom = 2.0f`, `ppu ~ 15.6`), compact (`zoom = 1.0f`, `ppu ~ 7.8`), and extreme minimum supported (`20x20` room, `zoom = 1.0f`, `ppu = 4.0f`) scales.
+  - **Scope Discipline**: Left `mp3b1_02` assertions/timeout untouched; did not change canvas padding, `WALL_DRAG` multi-touch behavior, Stage 3B.2, Stage 3C, DB schema v9, or `BLUEPRINT.md`.
+* **How it was verified**:
+  - **Not compiled / not unit tested / not linted / APK not assembled locally**: Executed `env -u JAVA_TOOL_OPTIONS ./gradlew :app:testDebugUnitTest --tests "com.example.MemoryPalacePhase3BOpeningMovementTest" --console=plain` -> exited `1` (`ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH.` in this `nodejs22` container).
+  - Security scan confirmed clean (only `./.env.example` matched outside `.gradle`, `app/build`, `build`, and `node_modules`; zero `.keystore`, `.jks`, `.p12`, `.env`, `local.properties`, `.apk`, or `.aab` files) and confirmed `NO_GIT` (cannot push from container).
+* **Deviations from request**:
+  - None — exact approved plan implemented across the 3 targeted files plus `receipts/RECEIPTS_006.md`. Local Gradle build/test and Git push require user export/push to GitHub Actions because JDK, Android SDK, and `.git` push credentials are absent in the container.
+* **Known issues / follow-up**:
+  - **Pending CI verification (required before completion):** Export/push this workspace to `Viabhron-Core-Dev/Vian-map-note` `main` and confirm GitHub Actions passes `MemoryPalacePhase3BOpeningMovementTest` (`mp3b1_01`–`mp3b1_06`), full `:app:testDebugUnitTest`, `:app:compileDebugKotlin`, `:app:lintDebug`, and `:app:assembleDebug` + APK upload.
+  - **Separate recorded follow-up (untouched here):** `WALL_DRAG` does not clear `pendingWallStart` / `previewWallEnd` / `previewWallValidation` when a second finger switches `gestureMode` to `MULTI_TOUCH` (`RoomBlueprintEditorScreen.kt`).
+

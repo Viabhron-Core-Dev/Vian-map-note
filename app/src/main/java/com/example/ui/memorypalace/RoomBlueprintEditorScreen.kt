@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -714,7 +715,14 @@ private fun BlueprintInteractiveCanvas(
 ) {
     val density = LocalDensity.current
     val canvasPaddingPx = with(density) { 36.dp.toPx() }
-    val touchSlopPx = with(density) { 8.dp.toPx() }
+    val densityFallbackTouchSlopPx = with(density) { 8.dp.toPx() }
+    val platformTouchSlopPx = LocalViewConfiguration.current.touchSlop
+    val baseTouchSlopPx = if (platformTouchSlopPx.isFinite() && platformTouchSlopPx > 0f) {
+        platformTouchSlopPx
+    } else {
+        densityFallbackTouchSlopPx.takeIf { it.isFinite() && it > 0f }
+            ?: MemoryPalaceBlueprintGeometry.OPENING_DRAG_FALLBACK_BASE_TOUCH_SLOP_PX
+    }
     val hitTargetPx = with(density) { 26.dp.toPx() }
     val labelTextSizePx = with(density) { 11.sp.toPx() }
     val wallLengthTextSizePx = with(density) { 12.sp.toPx() }
@@ -758,6 +766,7 @@ private fun BlueprintInteractiveCanvas(
         val latestTransform by rememberUpdatedState(transform)
         val latestUiState by rememberUpdatedState(uiState)
         val latestDims by rememberUpdatedState(dims)
+        val latestBaseTouchSlopPx by rememberUpdatedState(baseTouchSlopPx)
 
         Canvas(
             modifier = Modifier
@@ -872,10 +881,27 @@ private fun BlueprintInteractiveCanvas(
                                     (change.position.x - downPos.x).toDouble(),
                                     (change.position.y - downPos.y).toDouble()
                                 )
-                                if (gestureMode == BlueprintPointerGestureMode.UNDECIDED && totalDist > touchSlopPx) {
+                                val activeCandidateOpeningId = if (latestUiState.activeTool == BlueprintEditorTool.SELECT) {
+                                    candidateOpeningId
+                                } else {
+                                    null
+                                }
+                                val effectiveTouchSlopPx = if (activeCandidateOpeningId != null) {
+                                    MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(
+                                        baseTouchSlopPx = latestBaseTouchSlopPx,
+                                        pixelsPerGridUnit = startTransform.pixelsPerGridUnit
+                                    )
+                                } else {
+                                    latestBaseTouchSlopPx
+                                }
+                                if (gestureMode == BlueprintPointerGestureMode.UNDECIDED &&
+                                    totalDist.isFinite() &&
+                                    effectiveTouchSlopPx.isFinite() &&
+                                    totalDist > effectiveTouchSlopPx.toDouble()
+                                ) {
                                     gestureMode = when {
-                                        candidateOpeningId != null && latestUiState.activeTool == BlueprintEditorTool.SELECT -> {
-                                            onOpeningDragStart(candidateOpeningId, downWorldX, downWorldY)
+                                        activeCandidateOpeningId != null -> {
+                                            onOpeningDragStart(activeCandidateOpeningId, downWorldX, downWorldY)
                                             BlueprintPointerGestureMode.OPENING_DRAG
                                         }
                                         latestUiState.activeTool == BlueprintEditorTool.WALL -> {
