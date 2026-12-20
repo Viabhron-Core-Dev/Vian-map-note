@@ -103,7 +103,12 @@ class MemoryPalacePhase3BOpeningMovementTest {
         // Handled by dbCleanupRule outside composeRule so Compose disposes before Room closes.
     }
 
-    private fun awaitCondition(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
+    private fun awaitCondition(
+        timeoutMs: Long = 5_000L,
+        label: String = "condition",
+        details: (() -> String)? = null,
+        condition: () -> Boolean
+    ) {
         val deadline = System.currentTimeMillis() + timeoutMs
         val mainLooperShadow = Shadows.shadowOf(Looper.getMainLooper())
         while (System.currentTimeMillis() < deadline) {
@@ -112,7 +117,32 @@ class MemoryPalacePhase3BOpeningMovementTest {
             Thread.sleep(15)
         }
         mainLooperShadow.idle()
-        assertTrue("Condition was not satisfied within ${timeoutMs}ms", condition())
+        val extra = details?.let { " | state=${it()}" } ?: ""
+        assertTrue("Condition [$label] was not satisfied within ${timeoutMs}ms$extra", condition())
+    }
+
+    private fun formatViewportDiagnostics(vm: RoomBlueprintViewModel, density: Density): String {
+        val s = vm.uiState.value
+        val dims = s.blueprint?.dimensions
+        val canvasNode = runCatching { composeRule.onNodeWithTag("blueprint_canvas").fetchSemanticsNode() }.getOrNull()
+        val sizeStr = canvasNode?.let { "${it.size.width}x${it.size.height}" } ?: "n/a"
+        val ppu = if (canvasNode != null && dims != null) {
+            MemoryPalaceBlueprintGeometry.computeViewportTransform(
+                canvasWidthPx = canvasNode.size.width.toFloat().coerceAtLeast(1f),
+                canvasHeightPx = canvasNode.size.height.toFloat().coerceAtLeast(1f),
+                canvasPaddingPx = with(density) { 36.dp.toPx() },
+                dimensions = dims,
+                viewportZoom = s.viewportZoom,
+                viewportPanX = s.viewportPanX,
+                viewportPanY = s.viewportPanY
+            ).pixelsPerGridUnit
+        } else {
+            -1f
+        }
+        val openings = s.blueprint?.openings?.joinToString(",") { "${it.type.storageKey}@${it.offsetInches}(w=${it.widthInches})" } ?: "none"
+        return "canvas=$sizeStr,ppu=$ppu,zoom=${s.viewportZoom},pan=(${s.viewportPanX},${s.viewportPanY})," +
+            "sel=${s.selectedOpeningId},preview=${s.openingDragPreview?.candidateOffsetInches}," +
+            "saving=${s.isSaving},openings=[$openings],err=${s.errorMessage}"
     }
 
     private fun canvasOffsetForWorld(
@@ -284,7 +314,9 @@ class MemoryPalacePhase3BOpeningMovementTest {
             advanceEventTime(16L)
             up(0)
         }
-        awaitCondition { vm.uiState.value.selectedOpeningId == door.id }
+        awaitCondition(label = "select_door_tap", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.selectedOpeningId == door.id
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("blueprint_selected_opening_summary")
             .assertTextContains("Door · Width 24 in (2 tiles) · Offset 12 in", substring = true)
@@ -303,7 +335,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
             up(0)
         }
 
-        awaitCondition {
+        awaitCondition(label = "drag_door_to_36in", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
             !vm.uiState.value.isSaving &&
                 vm.uiState.value.blueprint?.openingById(door.id)?.offsetInches == 36
         }
@@ -328,7 +360,9 @@ class MemoryPalacePhase3BOpeningMovementTest {
             advanceEventTime(16L)
             up(0)
         }
-        awaitCondition { vm.uiState.value.viewportPanX > 5f }
+        awaitCondition(label = "pan_empty_canvas_with_door_selected", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.viewportPanX > 5f
+        }
         assertEquals(36, vm.uiState.value.blueprint!!.openingById(door.id)!!.offsetInches)
 
         // Step 4: Reset viewport, select Window (8.5, 5.0), and drag Window leftward by -12 in (72 -> 60)
@@ -340,7 +374,9 @@ class MemoryPalacePhase3BOpeningMovementTest {
             advanceEventTime(16L)
             up(0)
         }
-        awaitCondition { vm.uiState.value.selectedOpeningId == window.id }
+        awaitCondition(label = "select_window_tap", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.selectedOpeningId == window.id
+        }
         composeRule.waitForIdle()
 
         // Dragging unselected Door while Window is selected pans canvas instead of moving Door or Window
@@ -356,7 +392,9 @@ class MemoryPalacePhase3BOpeningMovementTest {
             advanceEventTime(16L)
             up(0)
         }
-        awaitCondition { vm.uiState.value.viewportPanX > 5f }
+        awaitCondition(label = "pan_on_unselected_door", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.viewportPanX > 5f
+        }
         assertEquals(36, vm.uiState.value.blueprint!!.openingById(door.id)!!.offsetInches)
         assertEquals(72, vm.uiState.value.blueprint!!.openingById(window.id)!!.offsetInches)
 
@@ -372,7 +410,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
             advanceEventTime(16L)
             up(0)
         }
-        awaitCondition {
+        awaitCondition(label = "drag_window_to_60in", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
             !vm.uiState.value.isSaving &&
                 vm.uiState.value.blueprint?.openingById(window.id)?.offsetInches == 60
         }
@@ -396,7 +434,9 @@ class MemoryPalacePhase3BOpeningMovementTest {
             up(0)
             up(1)
         }
-        awaitCondition { vm.uiState.value.viewportZoom > 1.05f }
+        awaitCondition(label = "pinch_zoom_after_opening_drag", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.viewportZoom > 1.05f
+        }
         assertNull(vm.uiState.value.openingDragPreview)
         assertEquals(60, vm.uiState.value.blueprint!!.openingById(window.id)!!.offsetInches)
     }
@@ -608,5 +648,97 @@ class MemoryPalacePhase3BOpeningMovementTest {
         assertTrue(stages.contains("BLUEPRINT_UNDO"))
         assertTrue(stages.contains("BLUEPRINT_REDO"))
         assertTrue(stages.contains("BLUEPRINT_SAVE_SUCCESS"))
+    }
+
+    @Test
+    fun mp3b1_05_activeOpeningDragTransitionsToTwoFingerPinchAndPanWithoutCommittingMove() = runBlocking {
+        val room = repository.createRoomWithBlueprint("PinchLab", 12, 10).getOrThrow()
+        val wall = repository.addWall(room.roomId, BlueprintGridPoint(1, 5), BlueprintGridPoint(11, 5)).getOrThrow()
+        repository.addOpening(wall.id, BlueprintOpeningType.DOOR, offsetInches = 12, widthInches = 24).getOrThrow()
+        val window = repository.addOpening(wall.id, BlueprintOpeningType.WINDOW, offsetInches = 72, widthInches = 36).getOrThrow()
+
+        val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
+        vm.loadRoom(room.roomId)
+        awaitCondition(label = "load_pinchlab_room") { vm.uiState.value.blueprint?.openings?.size == 2 }
+
+        lateinit var canvasDensity: Density
+        composeRule.setContent {
+            canvasDensity = LocalDensity.current
+            MyApplicationTheme {
+                RoomBlueprintEditorScreen(
+                    viewModel = vm,
+                    onNavigateBack = {}
+                )
+            }
+        }
+        composeRule.runOnIdle { vm.selectOpening(window.id) }
+        composeRule.waitForIdle()
+        assertFalse(vm.uiState.value.canUndo)
+
+        // Start a real one-finger opening drag, verify preview is active, then drop second finger and spread+pan
+        val f0Start = canvasOffsetForWorld(8.5, 5.0, vm.uiState.value, canvasDensity)
+        val f0Step = canvasOffsetForWorld(7.25, 5.0, vm.uiState.value, canvasDensity)
+        val f1Start = canvasOffsetForWorld(9.5, 3.0, vm.uiState.value, canvasDensity)
+        val f0End = canvasOffsetForWorld(5.0, 5.0, vm.uiState.value, canvasDensity)
+        val f1End = canvasOffsetForWorld(11.0, 2.5, vm.uiState.value, canvasDensity)
+
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, f0Start)
+            advanceEventTime(16L)
+            moveTo(0, f0Step)
+            advanceEventTime(16L)
+            assertNotNull(
+                "Expected active OPENING_DRAG preview before second finger lands | sel=${vm.uiState.value.selectedOpeningId}, zoom=${vm.uiState.value.viewportZoom}, pan=(${vm.uiState.value.viewportPanX},${vm.uiState.value.viewportPanY})",
+                vm.uiState.value.openingDragPreview
+            )
+            down(1, f1Start)
+            advanceEventTime(16L)
+            assertNull(
+                "Second finger must cancel active OPENING_DRAG preview | preview=${vm.uiState.value.openingDragPreview?.candidateOffsetInches}, zoom=${vm.uiState.value.viewportZoom}, pan=(${vm.uiState.value.viewportPanX},${vm.uiState.value.viewportPanY})",
+                vm.uiState.value.openingDragPreview
+            )
+            updatePointerTo(0, f0End)
+            updatePointerTo(1, f1End)
+            move()
+            advanceEventTime(16L)
+            up(0)
+            up(1)
+        }
+
+        awaitCondition(label = "simultaneous_pinch_and_pan", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.viewportZoom > 1.2f &&
+                (kotlin.math.abs(vm.uiState.value.viewportPanX) > 1f || kotlin.math.abs(vm.uiState.value.viewportPanY) > 1f)
+        }
+        assertNull(vm.uiState.value.openingDragPreview)
+        assertEquals(72, vm.uiState.value.blueprint!!.openingById(window.id)!!.offsetInches)
+        assertEquals(72, repository.loadBlueprint(room.roomId).getOrThrow().openingById(window.id)!!.offsetInches)
+        assertFalse(vm.uiState.value.canUndo)
+
+        // Reset viewport and verify back-to-back sequential multi-touch moves compound zoom without overwriting prior delta
+        composeRule.runOnIdle { vm.resetViewport() }
+        composeRule.waitForIdle()
+        val s0Start = canvasOffsetForWorld(5.0, 5.0, vm.uiState.value, canvasDensity)
+        val s1Start = canvasOffsetForWorld(7.0, 5.0, vm.uiState.value, canvasDensity)
+        val s0End = canvasOffsetForWorld(4.0, 5.0, vm.uiState.value, canvasDensity)
+        val s1End = canvasOffsetForWorld(8.0, 5.0, vm.uiState.value, canvasDensity)
+
+        composeRule.onNodeWithTag("blueprint_canvas").performTouchInput {
+            down(0, s0Start)
+            advanceEventTime(16L)
+            down(1, s1Start)
+            advanceEventTime(16L)
+            moveTo(0, s0End)
+            moveTo(1, s1End)
+            advanceEventTime(16L)
+            up(0)
+            up(1)
+        }
+
+        awaitCondition(label = "sequential_pinch_compounds_zoom", details = { formatViewportDiagnostics(vm, canvasDensity) }) {
+            vm.uiState.value.viewportZoom >= 1.8f
+        }
+        assertNull(vm.uiState.value.openingDragPreview)
+        assertEquals(72, vm.uiState.value.blueprint!!.openingById(window.id)!!.offsetInches)
+        assertFalse(vm.uiState.value.canUndo)
     }
 }

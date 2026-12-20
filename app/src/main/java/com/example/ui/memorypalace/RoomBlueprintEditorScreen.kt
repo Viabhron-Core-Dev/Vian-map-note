@@ -188,6 +188,8 @@ fun RoomBlueprintEditorScreen(
                             text = uiState.blueprint?.roomName?.ifBlank { "Untitled Room" }
                                 ?: stringResource(R.string.blueprint_editor_title_fallback),
                             fontSize = 16.sp,
+                            lineHeight = 20.sp,
+                            letterSpacing = 0.sp,
                             fontWeight = FontWeight.Bold,
                             color = TextDarkPrimary,
                             maxLines = 1,
@@ -199,6 +201,8 @@ fun RoomBlueprintEditorScreen(
                             Text(
                                 text = "${dims.widthGridUnits} × ${dims.heightGridUnits} ft · 1 ft (12 in) grid",
                                 fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                letterSpacing = 0.sp,
                                 color = TextDarkSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -560,6 +564,8 @@ private fun BlueprintToolbarStrip(
                 Text(
                     text = hintText,
                     fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    letterSpacing = 0.sp,
                     color = if (isInvalidHint) IndicatorAlert else TextDarkSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -570,6 +576,8 @@ private fun BlueprintToolbarStrip(
                     Text(
                         text = "Saving…",
                         fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        letterSpacing = 0.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = SkyBluePrimary,
                         modifier = Modifier.testTag("blueprint_saving_indicator")
@@ -579,6 +587,8 @@ private fun BlueprintToolbarStrip(
                     Text(
                         text = statusMessage,
                         fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        letterSpacing = 0.sp,
                         fontWeight = FontWeight.Medium,
                         color = SkyBlueDim,
                         maxLines = 1,
@@ -793,6 +803,11 @@ private fun BlueprintInteractiveCanvas(
                             null
                         }
 
+                        var hasViewportBaseline = false
+                        var gestureZoom = startUiState.viewportZoom
+                        var gesturePanX = startUiState.viewportPanX
+                        var gesturePanY = startUiState.viewportPanY
+
                         while (true) {
                             val event = awaitPointerEvent()
                             val pressedChanges = event.changes.filter { it.pressed }
@@ -806,27 +821,46 @@ private fun BlueprintInteractiveCanvas(
                                 if (gestureMode == BlueprintPointerGestureMode.OPENING_DRAG) {
                                     onOpeningDragCancel()
                                 }
+                                if (gestureMode != BlueprintPointerGestureMode.MULTI_TOUCH) {
+                                    hasViewportBaseline = false
+                                }
                                 gestureMode = BlueprintPointerGestureMode.MULTI_TOUCH
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
                                 val centroid = event.calculateCentroid(useCurrent = true)
-                                if (zoomChange != 1f || panChange != Offset.Zero) {
-                                    val stateNow = latestUiState
-                                    val nextZoom = (stateNow.viewportZoom * zoomChange).coerceIn(
+                                if ((zoomChange != 1f || panChange != Offset.Zero) &&
+                                    zoomChange.isFinite() &&
+                                    panChange.x.isFinite() &&
+                                    panChange.y.isFinite() &&
+                                    centroid != Offset.Unspecified &&
+                                    centroid.x.isFinite() &&
+                                    centroid.y.isFinite()
+                                ) {
+                                    if (!hasViewportBaseline) {
+                                        val stateNow = latestUiState
+                                        gestureZoom = stateNow.viewportZoom
+                                        gesturePanX = stateNow.viewportPanX
+                                        gesturePanY = stateNow.viewportPanY
+                                        hasViewportBaseline = true
+                                    }
+                                    val nextZoom = (gestureZoom * zoomChange).coerceIn(
                                         RoomBlueprintViewModel.MIN_VIEWPORT_ZOOM,
                                         RoomBlueprintViewModel.MAX_VIEWPORT_ZOOM
                                     )
-                                    val appliedFactor = if (stateNow.viewportZoom > 0f) {
-                                        nextZoom / stateNow.viewportZoom
+                                    val appliedFactor = if (gestureZoom > 0f) {
+                                        nextZoom / gestureZoom
                                     } else {
                                         1f
                                     }
                                     val centerOffsetX = centroid.x - canvasWidthPx / 2f
                                     val centerOffsetY = centroid.y - canvasHeightPx / 2f
-                                    val nextPanX = (stateNow.viewportPanX - centerOffsetX) * appliedFactor +
+                                    val nextPanX = (gesturePanX - centerOffsetX) * appliedFactor +
                                         centerOffsetX + panChange.x
-                                    val nextPanY = (stateNow.viewportPanY - centerOffsetY) * appliedFactor +
+                                    val nextPanY = (gesturePanY - centerOffsetY) * appliedFactor +
                                         centerOffsetY + panChange.y
+                                    gestureZoom = nextZoom
+                                    gesturePanX = nextPanX
+                                    gesturePanY = nextPanY
                                     onViewportChange(nextZoom, nextPanX, nextPanY)
                                 }
                                 pressedChanges.forEach { it.consume() }
@@ -866,12 +900,18 @@ private fun BlueprintInteractiveCanvas(
                                         change.consume()
                                     }
                                     BlueprintPointerGestureMode.CANVAS_PAN -> {
-                                        val stateNow = latestUiState
-                                        onViewportChange(
-                                            stateNow.viewportZoom,
-                                            stateNow.viewportPanX + delta.x,
-                                            stateNow.viewportPanY + delta.y
-                                        )
+                                        if (!hasViewportBaseline) {
+                                            val stateNow = latestUiState
+                                            gestureZoom = stateNow.viewportZoom
+                                            gesturePanX = stateNow.viewportPanX
+                                            gesturePanY = stateNow.viewportPanY
+                                            hasViewportBaseline = true
+                                        }
+                                        val nextPanX = gesturePanX + delta.x
+                                        val nextPanY = gesturePanY + delta.y
+                                        gesturePanX = nextPanX
+                                        gesturePanY = nextPanY
+                                        onViewportChange(gestureZoom, nextPanX, nextPanY)
                                         change.consume()
                                     }
                                     BlueprintPointerGestureMode.WALL_DRAG -> {
@@ -1436,6 +1476,8 @@ private fun BlueprintBottomInspectorBar(
                         Text(
                             text = "Wall (${selectedWall.start.x}, ${selectedWall.start.y}) → (${selectedWall.end.x}, ${selectedWall.end.y}) · $lengthLabel · $thicknessLabel thick · $openingsCount opening(s)",
                             fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            letterSpacing = 0.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = TextDarkPrimary,
                             modifier = Modifier.testTag("blueprint_selected_wall_summary")
@@ -1518,6 +1560,8 @@ private fun BlueprintBottomInspectorBar(
                         Text(
                             text = "${selectedOpening.type.displayLabel} · Width $widthLabel · Offset $displayedOffset in",
                             fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            letterSpacing = 0.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = TextDarkPrimary,
                             modifier = Modifier.testTag("blueprint_selected_opening_summary")
@@ -1525,6 +1569,8 @@ private fun BlueprintBottomInspectorBar(
                         Text(
                             text = moveHintText,
                             fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.sp,
                             color = if (activePreview?.validation is BlueprintValidationResult.Invalid) IndicatorAlert else TextDarkSecondary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -1604,12 +1650,16 @@ private fun BlueprintBottomInspectorBar(
                         Text(
                             text = "Walls: ${blueprint.walls.size} · Doors: $doorCount · Windows: $windowCount",
                             fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            letterSpacing = 0.sp,
                             fontWeight = FontWeight.Medium,
                             color = TextDarkPrimary
                         )
                         Text(
                             text = "1 sq = 1 ft (12 in)",
                             fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.sp,
                             color = TextDarkMuted
                         )
                     }
