@@ -228,3 +228,13 @@
   - **Pending CI & Physical-Device QA:** Export/push workspace to `Viabhron-Core-Dev/Vian-map-note` `main`, confirm GitHub Actions passes `MemoryPalacePhase3BOpeningMovementTest` (`mp3b1_01`–`mp3b1_06`), full `:app:testDebugUnitTest` (`263` tests), `:app:compileDebugKotlin`, `:app:lintDebug`, `:app:assembleDebug`, and APK upload, then complete on-device QA before accepting Stage 3B.1 or starting Stage 3B.2.
   - **Separate recorded follow-up (untouched):** `WALL_DRAG` does not clear `pendingWallStart` / `previewWallEnd` / `previewWallValidation` when a second finger switches `gestureMode` to `MULTI_TOUCH` (`RoomBlueprintEditorScreen.kt`).
 
+---
+
+### Entry — 2026-12-20T13:45:00-08:00 — Dev Server Notice Diagnostic Check
+* **Timestamp**: 2026-12-20T13:45:00-08:00
+* **Requested**: Fix `"The dev server didn't start, please fix it"`.
+* **Exact files touched**: `receipts/RECEIPTS_006.md` (this log entry only; zero application, build, or config files modified).
+* **What was actually done**: Verified running container processes (`control-plane-api --default-app-port=3000`, `nginx`, `GOOGLE_RUNTIME=nodejs22`) and root workspace structure (`app/build.gradle.kts`, `settings.gradle.kts`, `gradlew`, no `package.json`). Confirmed this is a native Android Kotlin/Compose project that compiles and builds APKs via GitHub Actions rather than running a Node web dev server on port `3000`; left all pending Stage 3B.1 Run `#31` repair files (`RoomBlueprintEditorScreen.kt`, `MemoryPalacePhase3BOpeningMovementTest.kt`) untouched rather than adding a dummy web server.
+* **How it was verified**: Process, environment, directory, and security inspection confirming zero `.keystore*`, `.jks`, `.p12`, `.env`, `local.properties`, `.gradle`, or `.apk`/`.aab` files in the workspace. No Gradle tasks executed because JDK/Android SDK are absent in `nodejs22`.
+* **Deviations from request**: None — no web dev server exists in a native Android project.
+* **Known issues / follow-up**: Unpushed Stage 3B.1 Run `#31` repair (`RoomBlueprintEditorScreen.kt`, `MemoryPalacePhase3BOpeningMovementTest.kt`, `receipts/RECEIPTS_006.md`) remains ready to export/push to `Viabhron-Core-Dev/Vian-map-note` `main` for GitHub Actions CI verification.
