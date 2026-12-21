@@ -4,8 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.memorypalace.BlueprintCoordinateConvention
+import com.example.data.memorypalace.BlueprintFurnitureCategory
+import com.example.data.memorypalace.BlueprintFurnitureItem
 import com.example.data.memorypalace.BlueprintGridPoint
 import com.example.data.memorypalace.BlueprintOpeningType
+import com.example.data.memorypalace.BlueprintValidationErrorCode
 import com.example.data.memorypalace.BlueprintValidationResult
 import com.example.data.memorypalace.BlueprintWall
 import com.example.data.memorypalace.BlueprintWallOpening
@@ -26,12 +29,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.math.floor
 
 enum class BlueprintEditorTool(val label: String) {
     SELECT("Select"),
     WALL("Wall"),
     DOOR("Door"),
-    WINDOW("Window")
+    WINDOW("Window"),
+    FURNITURE("Furniture")
 }
 
 data class WallDeleteConfirmationState(
@@ -77,6 +82,18 @@ data class OpeningDragPreviewState(
     val validation: BlueprintValidationResult
 )
 
+data class FurnitureDraftState(
+    val editingFurnitureId: String?,
+    val category: BlueprintFurnitureCategory,
+    val cells: List<BlueprintGridPoint>,
+    val initialCells: List<BlueprintGridPoint> = emptyList(),
+    val validation: BlueprintValidationResult,
+    val isLiveDragPreview: Boolean = false
+) {
+    val isEditingExisting: Boolean
+        get() = editingFurnitureId != null
+}
+
 data class RoomBlueprintUiState(
     val roomId: String? = null,
     val blueprint: RoomBlueprint? = null,
@@ -89,6 +106,9 @@ data class RoomBlueprintUiState(
     val previewWallValidation: BlueprintValidationResult? = null,
     val selectedWallId: String? = null,
     val selectedOpeningId: String? = null,
+    val selectedFurnitureCategory: BlueprintFurnitureCategory = BlueprintFurnitureCategory.CHAIR_STOOL,
+    val selectedFurnitureId: String? = null,
+    val furnitureDraft: FurnitureDraftState? = null,
     val openingDragPreview: OpeningDragPreviewState? = null,
     val pendingWallDeleteConfirmation: WallDeleteConfirmationState? = null,
     val showDimensionsDialog: Boolean = false,
@@ -108,15 +128,18 @@ data class RoomBlueprintUiState(
 
     val selectedOpening: BlueprintWallOpening?
         get() = selectedOpeningId?.let { id -> blueprint?.openingById(id) }
+
+    val selectedFurniture: BlueprintFurnitureItem?
+        get() = selectedFurnitureId?.let { id -> blueprint?.furnitureById(id) }
 }
 
 /**
  * Dedicated ViewModel for the Memory Palace Phase 2 2D Room Blueprint Editor.
  *
  * Manages room blueprint loading/observation, tool modes, snapped wall previews,
- * selection, explicit wall-with-openings deletion confirmation, dialog validation,
- * zoom/pan viewport state, and operation-level persisted Undo/Redo without performing
- * database writes during pointer drag gestures.
+ * selection, furniture placement/shape drafting, explicit wall-with-openings deletion confirmation,
+ * dialog validation, zoom/pan viewport state, and operation-level persisted Undo/Redo without
+ * performing database writes during pointer drag gestures.
  */
 class RoomBlueprintViewModel(
     private val repository: MemoryPalaceBlueprintRepository,
@@ -135,11 +158,22 @@ class RoomBlueprintViewModel(
         val startProjectionInches: Double
     )
 
+    private data class ActiveFurniturePaintStroke(
+        val hadDraftBeforeStroke: Boolean,
+        val preStrokeCells: List<BlueprintGridPoint>,
+        val editingFurnitureId: String?,
+        val category: BlueprintFurnitureCategory,
+        val initialCells: List<BlueprintGridPoint>,
+        val isAdding: Boolean,
+        val visitedCells: MutableSet<BlueprintGridPoint> = mutableSetOf()
+    )
+
     private val operationMutex = Mutex()
     private val undoStack = ArrayDeque<RoomBlueprint>()
     private val redoStack = ArrayDeque<RoomBlueprint>()
     private var observeJob: Job? = null
     private var activeOpeningDrag: ActiveOpeningDragSession? = null
+    private var activeFurniturePaintStroke: ActiveFurniturePaintStroke? = null
 
     companion object {
         const val MAX_UNDO_DEPTH = 30
@@ -184,6 +218,7 @@ class RoomBlueprintViewModel(
 
         observeJob?.cancel()
         activeOpeningDrag = null
+        activeFurniturePaintStroke = null
         undoStack.clear()
         redoStack.clear()
         _uiState.value = RoomBlueprintUiState(
@@ -200,7 +235,7 @@ class RoomBlueprintViewModel(
                     DiagnosticRepository.log(
                         severity = LogSeverity.INFO,
                         source = "BlueprintEditor",
-                        description = "Loaded room blueprint (roomId=$trimmedId, size=${loaded.dimensions.widthGridUnits}x${loaded.dimensions.heightGridUnits}ft, walls=${loaded.walls.size}, openings=${loaded.openings.size})",
+                        description = "Loaded room blueprint (roomId=$trimmedId, size=${loaded.dimensions.widthGridUnits}x${loaded.dimensions.heightGridUnits}ft, walls=${loaded.walls.size}, openings=${loaded.openings.size}, furniture=${loaded.furniture.size})",
                         stage = "ROOM_LOADED"
                     )
                     _uiState.update { state ->
@@ -260,12 +295,33 @@ class RoomBlueprintViewModel(
                             val validSelectedOpening = state.selectedOpeningId?.takeIf { id ->
                                 updated.openingById(id) != null
                             }
+                            val validSelectedFurniture = state.selectedFurnitureId?.takeIf { id ->
+                                updated.furnitureById(id) != null
+                            }
+                            val refreshedDraft = state.furnitureDraft?.let { draft ->
+                                if (draft.editingFurnitureId != null && updated.furnitureById(draft.editingFurnitureId) == null) {
+                                    null
+                                } else {
+                                    draft.copy(
+                                        validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+                                            category = draft.category,
+                                            cells = draft.cells,
+                                            dimensions = updated.dimensions,
+                                            existingWalls = updated.walls,
+                                            existingFurniture = updated.furniture,
+                                            ignoreFurnitureId = draft.editingFurnitureId
+                                        )
+                                    )
+                                }
+                            }
                             state.copy(
                                 blueprint = updated,
                                 isLoading = false,
                                 loadError = null,
                                 selectedWallId = validSelectedWall,
-                                selectedOpeningId = validSelectedOpening
+                                selectedOpeningId = validSelectedOpening,
+                                selectedFurnitureId = validSelectedFurniture,
+                                furnitureDraft = refreshedDraft
                             )
                         }
                     }
@@ -279,14 +335,32 @@ class RoomBlueprintViewModel(
 
     fun selectTool(tool: BlueprintEditorTool) {
         activeOpeningDrag = null
+        activeFurniturePaintStroke = null
         _uiState.update { state ->
             state.copy(
                 activeTool = tool,
                 pendingWallStart = if (tool == BlueprintEditorTool.WALL) state.pendingWallStart else null,
                 previewWallEnd = if (tool == BlueprintEditorTool.WALL) state.previewWallEnd else null,
                 previewWallValidation = if (tool == BlueprintEditorTool.WALL) state.previewWallValidation else null,
+                furnitureDraft = if (tool == BlueprintEditorTool.FURNITURE) state.furnitureDraft else null,
                 openingDragPreview = null,
                 errorMessage = null
+            )
+        }
+    }
+
+    fun selectFurnitureCategory(category: BlueprintFurnitureCategory) {
+        activeOpeningDrag = null
+        activeFurniturePaintStroke = null
+        _uiState.update { state ->
+            state.copy(
+                activeTool = BlueprintEditorTool.FURNITURE,
+                selectedFurnitureCategory = category,
+                furnitureDraft = null,
+                selectedWallId = null,
+                selectedOpeningId = null,
+                errorMessage = null,
+                statusMessage = null
             )
         }
     }
@@ -345,6 +419,7 @@ class RoomBlueprintViewModel(
             it.copy(
                 selectedWallId = null,
                 selectedOpeningId = null,
+                selectedFurnitureId = null,
                 openingDragPreview = null
             )
         }
@@ -356,6 +431,7 @@ class RoomBlueprintViewModel(
             it.copy(
                 selectedWallId = wallId,
                 selectedOpeningId = null,
+                selectedFurnitureId = null,
                 openingDragPreview = null,
                 errorMessage = null
             )
@@ -368,6 +444,20 @@ class RoomBlueprintViewModel(
             it.copy(
                 selectedOpeningId = openingId,
                 selectedWallId = null,
+                selectedFurnitureId = null,
+                openingDragPreview = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun selectFurniture(furnitureId: String?) {
+        activeOpeningDrag = null
+        _uiState.update {
+            it.copy(
+                selectedFurnitureId = furnitureId,
+                selectedWallId = null,
+                selectedOpeningId = null,
                 openingDragPreview = null,
                 errorMessage = null
             )
@@ -408,7 +498,8 @@ class RoomBlueprintViewModel(
                 end = currentPoint,
                 thicknessInches = BlueprintCoordinateConvention.DEFAULT_WALL_THICKNESS_INCHES,
                 dimensions = bp.dimensions,
-                existingWalls = bp.walls
+                existingWalls = bp.walls,
+                existingFurniture = bp.furniture
             )
         }
         _uiState.update {
@@ -551,6 +642,213 @@ class RoomBlueprintViewModel(
         _uiState.update { it.copy(openingDragPreview = null) }
     }
 
+    fun onFurniturePaintStart(worldX: Double, worldY: Double) {
+        val state = _uiState.value
+        if (state.isSaving) return
+        val bp = state.blueprint ?: return
+        val existingDraft = state.furnitureDraft
+        val category = existingDraft?.category ?: state.selectedFurnitureCategory
+        val editingId = existingDraft?.editingFurnitureId
+        val initialCells = existingDraft?.initialCells ?: emptyList()
+
+        if (category.isSingleTileFixed) {
+            val cell = rawWorldTilePoint(worldX, worldY) ?: return
+            val cells = listOf(cell)
+            val validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+                category = category,
+                cells = cells,
+                dimensions = bp.dimensions,
+                existingWalls = bp.walls,
+                existingFurniture = bp.furniture,
+                ignoreFurnitureId = editingId
+            )
+            activeFurniturePaintStroke = ActiveFurniturePaintStroke(
+                hadDraftBeforeStroke = existingDraft != null,
+                preStrokeCells = existingDraft?.cells ?: emptyList(),
+                editingFurnitureId = editingId,
+                category = category,
+                initialCells = initialCells,
+                isAdding = true
+            )
+            _uiState.update {
+                it.copy(
+                    furnitureDraft = FurnitureDraftState(
+                        editingFurnitureId = editingId,
+                        category = category,
+                        cells = cells,
+                        initialCells = initialCells,
+                        validation = validation,
+                        isLiveDragPreview = true
+                    ),
+                    errorMessage = null,
+                    statusMessage = null
+                )
+            }
+            return
+        }
+
+        val preStrokeCells = existingDraft?.cells ?: emptyList()
+        val hitCell = MemoryPalaceBlueprintGeometry.worldToRoomTileCell(worldX, worldY, bp.dimensions)
+        val isAdding = hitCell == null || hitCell !in preStrokeCells
+        val stroke = ActiveFurniturePaintStroke(
+            hadDraftBeforeStroke = existingDraft != null,
+            preStrokeCells = preStrokeCells,
+            editingFurnitureId = editingId,
+            category = category,
+            initialCells = initialCells,
+            isAdding = isAdding
+        )
+        activeFurniturePaintStroke = stroke
+
+        val nextCells = if (hitCell != null) {
+            stroke.visitedCells.add(hitCell)
+            if (isAdding) {
+                MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(preStrokeCells + hitCell)
+            } else {
+                MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(preStrokeCells - hitCell)
+            }
+        } else {
+            preStrokeCells
+        }
+        val validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+            category = category,
+            cells = nextCells,
+            dimensions = bp.dimensions,
+            existingWalls = bp.walls,
+            existingFurniture = bp.furniture,
+            ignoreFurnitureId = editingId
+        )
+        _uiState.update {
+            it.copy(
+                furnitureDraft = FurnitureDraftState(
+                    editingFurnitureId = editingId,
+                    category = category,
+                    cells = nextCells,
+                    initialCells = initialCells,
+                    validation = validation,
+                    isLiveDragPreview = false
+                ),
+                errorMessage = if (hitCell == null) {
+                    "${category.displayLabel} must remain inside the room boundary (0..${bp.dimensions.widthGridUnits - 1} × 0..${bp.dimensions.heightGridUnits - 1})."
+                } else {
+                    null
+                },
+                statusMessage = null
+            )
+        }
+    }
+
+    fun onFurniturePaintMove(worldX: Double, worldY: Double) {
+        val stroke = activeFurniturePaintStroke ?: return
+        val bp = _uiState.value.blueprint ?: return
+
+        if (stroke.category.isSingleTileFixed) {
+            val cell = rawWorldTilePoint(worldX, worldY) ?: return
+            val cells = listOf(cell)
+            val validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+                category = stroke.category,
+                cells = cells,
+                dimensions = bp.dimensions,
+                existingWalls = bp.walls,
+                existingFurniture = bp.furniture,
+                ignoreFurnitureId = stroke.editingFurnitureId
+            )
+            _uiState.update {
+                it.copy(
+                    furnitureDraft = FurnitureDraftState(
+                        editingFurnitureId = stroke.editingFurnitureId,
+                        category = stroke.category,
+                        cells = cells,
+                        initialCells = stroke.initialCells,
+                        validation = validation,
+                        isLiveDragPreview = true
+                    )
+                )
+            }
+            return
+        }
+
+        val hitCell = MemoryPalaceBlueprintGeometry.worldToRoomTileCell(worldX, worldY, bp.dimensions)
+            ?: return
+        if (!stroke.visitedCells.add(hitCell)) return
+
+        val currentCells = _uiState.value.furnitureDraft?.cells ?: stroke.preStrokeCells
+        val nextCells = if (stroke.isAdding) {
+            MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(currentCells + hitCell)
+        } else {
+            MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(currentCells - hitCell)
+        }
+        val validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+            category = stroke.category,
+            cells = nextCells,
+            dimensions = bp.dimensions,
+            existingWalls = bp.walls,
+            existingFurniture = bp.furniture,
+            ignoreFurnitureId = stroke.editingFurnitureId
+        )
+        _uiState.update {
+            it.copy(
+                furnitureDraft = FurnitureDraftState(
+                    editingFurnitureId = stroke.editingFurnitureId,
+                    category = stroke.category,
+                    cells = nextCells,
+                    initialCells = stroke.initialCells,
+                    validation = validation,
+                    isLiveDragPreview = false
+                ),
+                errorMessage = null
+            )
+        }
+    }
+
+    fun onFurniturePaintEnd(finalWorldX: Double, finalWorldY: Double) {
+        val stroke = activeFurniturePaintStroke ?: return
+        activeFurniturePaintStroke = null
+        val bp = _uiState.value.blueprint ?: return
+
+        if (stroke.category.isSingleTileFixed) {
+            val cell = MemoryPalaceBlueprintGeometry.worldToRoomTileCell(finalWorldX, finalWorldY, bp.dimensions)
+            if (cell == null) {
+                val msg = "${stroke.category.displayLabel} must remain inside the room boundary " +
+                    "(0..${bp.dimensions.widthGridUnits - 1} × 0..${bp.dimensions.heightGridUnits - 1})."
+                restorePreStrokeDraftOnFailure(stroke, bp, msg)
+                return
+            }
+            commitSingleTileFurniture(
+                category = stroke.category,
+                cell = cell,
+                editingFurnitureId = stroke.editingFurnitureId,
+                fallbackStroke = stroke
+            )
+        }
+    }
+
+    fun onFurniturePaintCancel() {
+        val stroke = activeFurniturePaintStroke ?: return
+        activeFurniturePaintStroke = null
+        val bp = _uiState.value.blueprint
+        val restoredDraft = if (stroke.hadDraftBeforeStroke && bp != null) {
+            FurnitureDraftState(
+                editingFurnitureId = stroke.editingFurnitureId,
+                category = stroke.category,
+                cells = stroke.preStrokeCells,
+                initialCells = stroke.initialCells,
+                validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+                    category = stroke.category,
+                    cells = stroke.preStrokeCells,
+                    dimensions = bp.dimensions,
+                    existingWalls = bp.walls,
+                    existingFurniture = bp.furniture,
+                    ignoreFurnitureId = stroke.editingFurnitureId
+                ),
+                isLiveDragPreview = false
+            )
+        } else {
+            null
+        }
+        _uiState.update { it.copy(furnitureDraft = restoredDraft) }
+    }
+
     fun onCanvasTap(
         worldX: Double,
         worldY: Double,
@@ -562,11 +860,22 @@ class RoomBlueprintViewModel(
 
         when (state.activeTool) {
             BlueprintEditorTool.SELECT -> {
+                val hitFurniture = MemoryPalaceBlueprintGeometry.findFurnitureAtWorldPoint(
+                    worldX = worldX,
+                    worldY = worldY,
+                    dimensions = bp.dimensions,
+                    furniture = bp.furniture
+                )
+                val boundaryPriorityThreshold = if (hitFurniture != null) {
+                    minOf(hitThresholdGridUnits, 0.28)
+                } else {
+                    hitThresholdGridUnits
+                }
                 val hitOpening = MemoryPalaceBlueprintGeometry.findNearestOpeningAtWorldPoint(
                     worldX = worldX,
                     worldY = worldY,
                     blueprint = bp,
-                    maxDistanceGridUnits = hitThresholdGridUnits
+                    maxDistanceGridUnits = boundaryPriorityThreshold
                 )
                 if (hitOpening != null) {
                     selectOpening(hitOpening.id)
@@ -576,10 +885,14 @@ class RoomBlueprintViewModel(
                     worldX = worldX,
                     worldY = worldY,
                     walls = bp.walls,
-                    maxDistanceGridUnits = hitThresholdGridUnits
+                    maxDistanceGridUnits = boundaryPriorityThreshold
                 )
                 if (hitWall != null) {
                     selectWall(hitWall.id)
+                    return
+                }
+                if (hitFurniture != null) {
+                    selectFurniture(hitFurniture.id)
                 } else {
                     clearSelection()
                 }
@@ -671,6 +984,60 @@ class RoomBlueprintViewModel(
                     offsetInches = bestOffset,
                     widthInches = defaultWidth
                 )
+            }
+
+            BlueprintEditorTool.FURNITURE -> {
+                val existingDraft = state.furnitureDraft
+                val category = existingDraft?.category ?: state.selectedFurnitureCategory
+                val editingId = existingDraft?.editingFurnitureId
+                val cell = MemoryPalaceBlueprintGeometry.worldToRoomTileCell(worldX, worldY, bp.dimensions)
+                if (cell == null) {
+                    val msg = "${category.displayLabel} must remain inside the room boundary " +
+                        "(0..${bp.dimensions.widthGridUnits - 1} × 0..${bp.dimensions.heightGridUnits - 1})."
+                    DiagnosticRepository.log(
+                        severity = LogSeverity.WARNING,
+                        source = "BlueprintEditor",
+                        description = "Furniture tap rejected (roomId=${bp.roomId}, category=${category.storageKey}, outOfBounds): $msg",
+                        stage = "BLUEPRINT_SAVE_FAILED"
+                    )
+                    _uiState.update { it.copy(errorMessage = msg, statusMessage = null) }
+                    return
+                }
+
+                if (category.isSingleTileFixed) {
+                    commitSingleTileFurniture(
+                        category = category,
+                        cell = cell,
+                        editingFurnitureId = editingId,
+                        fallbackStroke = null
+                    )
+                } else {
+                    val currentCells = existingDraft?.cells ?: emptyList()
+                    val toggled = if (cell in currentCells) currentCells - cell else currentCells + cell
+                    val normalized = MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(toggled)
+                    val validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+                        category = category,
+                        cells = normalized,
+                        dimensions = bp.dimensions,
+                        existingWalls = bp.walls,
+                        existingFurniture = bp.furniture,
+                        ignoreFurnitureId = editingId
+                    )
+                    _uiState.update {
+                        it.copy(
+                            furnitureDraft = FurnitureDraftState(
+                                editingFurnitureId = editingId,
+                                category = category,
+                                cells = normalized,
+                                initialCells = existingDraft?.initialCells ?: emptyList(),
+                                validation = validation,
+                                isLiveDragPreview = false
+                            ),
+                            errorMessage = null,
+                            statusMessage = null
+                        )
+                    }
+                }
             }
         }
     }
@@ -1076,6 +1443,308 @@ class RoomBlueprintViewModel(
         )
     }
 
+    fun startEditingSelectedFurniture() {
+        val furnitureId = _uiState.value.selectedFurnitureId ?: return
+        startEditingFurniture(furnitureId)
+    }
+
+    fun startEditingFurniture(furnitureId: String) {
+        val bp = _uiState.value.blueprint ?: return
+        val item = bp.furnitureById(furnitureId) ?: return
+        activeOpeningDrag = null
+        activeFurniturePaintStroke = null
+        val validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+            category = item.category,
+            cells = item.cells,
+            dimensions = bp.dimensions,
+            existingWalls = bp.walls,
+            existingFurniture = bp.furniture,
+            ignoreFurnitureId = item.id
+        )
+        _uiState.update {
+            it.copy(
+                activeTool = BlueprintEditorTool.FURNITURE,
+                selectedFurnitureCategory = item.category,
+                selectedFurnitureId = item.id,
+                selectedWallId = null,
+                selectedOpeningId = null,
+                furnitureDraft = FurnitureDraftState(
+                    editingFurnitureId = item.id,
+                    category = item.category,
+                    cells = item.cells,
+                    initialCells = item.cells,
+                    validation = validation,
+                    isLiveDragPreview = false
+                ),
+                errorMessage = null,
+                statusMessage = if (item.category.isSingleTileFixed) {
+                    "Tap or drag to move ${item.category.displayLabel}."
+                } else {
+                    "Tap or drag tiles to reshape ${item.category.displayLabel}, then Save."
+                }
+            )
+        }
+    }
+
+    fun cancelFurnitureDraft() {
+        activeFurniturePaintStroke = null
+        _uiState.update {
+            it.copy(
+                furnitureDraft = null,
+                errorMessage = null,
+                statusMessage = null
+            )
+        }
+    }
+
+    fun saveFurnitureDraft() {
+        val state = _uiState.value
+        val bp = state.blueprint ?: return
+        val draft = state.furnitureDraft ?: return
+        val normalized = MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(draft.cells)
+        val validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+            category = draft.category,
+            cells = normalized,
+            dimensions = bp.dimensions,
+            existingWalls = bp.walls,
+            existingFurniture = bp.furniture,
+            ignoreFurnitureId = draft.editingFurnitureId
+        )
+        if (validation is BlueprintValidationResult.Invalid) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "BlueprintEditor",
+                description = "Furniture draft save rejected (roomId=${bp.roomId}, category=${draft.category.storageKey}, code=${validation.code}): ${validation.message}",
+                stage = "BLUEPRINT_SAVE_FAILED"
+            )
+            _uiState.update {
+                it.copy(
+                    furnitureDraft = draft.copy(validation = validation),
+                    errorMessage = validation.message
+                )
+            }
+            return
+        }
+
+        val editingId = draft.editingFurnitureId
+        if (editingId == null) {
+            runPersistedMutation(
+                operationName = "FURNITURE_PLACE",
+                successStage = "FURNITURE_PLACED",
+                successLogDetail = { item ->
+                    "roomId=${bp.roomId}, furnitureId=${item.id}, category=${item.category.storageKey}, tiles=${item.tileCount}"
+                },
+                statusOnSuccess = { item ->
+                    "${item.category.displayLabel} placed (${item.tileCount} tile${if (item.tileCount == 1) "" else "s"})."
+                },
+                action = {
+                    repository.addFurniture(
+                        roomId = bp.roomId,
+                        category = draft.category,
+                        cells = normalized
+                    )
+                },
+                onSuccessState = { s, item ->
+                    s.copy(
+                        selectedFurnitureId = item.id,
+                        selectedFurnitureCategory = item.category,
+                        selectedWallId = null,
+                        selectedOpeningId = null,
+                        furnitureDraft = null
+                    )
+                }
+            )
+        } else {
+            val existing = bp.furnitureById(editingId)
+            if (existing != null && existing.cells == normalized) {
+                _uiState.update { it.copy(furnitureDraft = null, errorMessage = null) }
+                return
+            }
+            runPersistedMutation(
+                operationName = "FURNITURE_EDIT",
+                successStage = "FURNITURE_EDITED",
+                successLogDetail = { item ->
+                    "roomId=${bp.roomId}, furnitureId=${item.id}, category=${item.category.storageKey}, tiles=${item.tileCount}"
+                },
+                statusOnSuccess = { item ->
+                    "${item.category.displayLabel} updated (${item.tileCount} tile${if (item.tileCount == 1) "" else "s"})."
+                },
+                action = {
+                    repository.updateFurnitureFootprint(
+                        furnitureId = editingId,
+                        cells = normalized
+                    )
+                },
+                onSuccessState = { s, item ->
+                    s.copy(
+                        selectedFurnitureId = item.id,
+                        selectedFurnitureCategory = item.category,
+                        selectedWallId = null,
+                        selectedOpeningId = null,
+                        furnitureDraft = null
+                    )
+                }
+            )
+        }
+    }
+
+    fun deleteFurniture(furnitureId: String) {
+        val bp = _uiState.value.blueprint
+        val existing = bp?.furnitureById(furnitureId)
+        val roomId = bp?.roomId ?: "unknown"
+        runPersistedMutation(
+            operationName = "FURNITURE_DELETE",
+            successStage = "FURNITURE_DELETED",
+            successLogDetail = {
+                "roomId=$roomId, furnitureId=$furnitureId, category=${existing?.category?.storageKey ?: "UNKNOWN"}"
+            },
+            statusOnSuccess = {
+                "${existing?.category?.displayLabel ?: "Furniture"} deleted."
+            },
+            action = { repository.deleteFurniture(furnitureId) },
+            onSuccessState = { state, _ ->
+                state.copy(
+                    selectedFurnitureId = if (state.selectedFurnitureId == furnitureId) null else state.selectedFurnitureId,
+                    furnitureDraft = if (state.furnitureDraft?.editingFurnitureId == furnitureId) null else state.furnitureDraft
+                )
+            }
+        )
+    }
+
+    private fun commitSingleTileFurniture(
+        category: BlueprintFurnitureCategory,
+        cell: BlueprintGridPoint,
+        editingFurnitureId: String?,
+        fallbackStroke: ActiveFurniturePaintStroke?
+    ) {
+        val bp = _uiState.value.blueprint ?: return
+        val candidateCells = listOf(cell)
+        val validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+            category = category,
+            cells = candidateCells,
+            dimensions = bp.dimensions,
+            existingWalls = bp.walls,
+            existingFurniture = bp.furniture,
+            ignoreFurnitureId = editingFurnitureId
+        )
+        if (validation is BlueprintValidationResult.Invalid) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "BlueprintEditor",
+                description = "Single-tile furniture placement rejected (roomId=${bp.roomId}, category=${category.storageKey}, code=${validation.code}): ${validation.message}",
+                stage = "BLUEPRINT_SAVE_FAILED"
+            )
+            if (fallbackStroke != null) {
+                restorePreStrokeDraftOnFailure(fallbackStroke, bp, validation.message)
+            } else {
+                _uiState.update { it.copy(errorMessage = validation.message, statusMessage = null) }
+            }
+            return
+        }
+
+        if (editingFurnitureId == null) {
+            runPersistedMutation(
+                operationName = "FURNITURE_PLACE",
+                successStage = "FURNITURE_PLACED",
+                successLogDetail = { item ->
+                    "roomId=${bp.roomId}, furnitureId=${item.id}, category=${item.category.storageKey}, cell=(${cell.x},${cell.y})"
+                },
+                statusOnSuccess = { item ->
+                    "${item.category.displayLabel} placed at (${cell.x}, ${cell.y})."
+                },
+                action = {
+                    repository.addFurniture(
+                        roomId = bp.roomId,
+                        category = category,
+                        cells = candidateCells
+                    )
+                },
+                onSuccessState = { state, item ->
+                    state.copy(
+                        selectedFurnitureId = item.id,
+                        selectedWallId = null,
+                        selectedOpeningId = null,
+                        furnitureDraft = null
+                    )
+                },
+                onFailureState = { state, message ->
+                    state.copy(furnitureDraft = null, errorMessage = message)
+                }
+            )
+        } else {
+            val existing = bp.furnitureById(editingFurnitureId)
+            if (existing != null && existing.cells == candidateCells) {
+                _uiState.update { it.copy(furnitureDraft = null, errorMessage = null) }
+                return
+            }
+            runPersistedMutation(
+                operationName = "FURNITURE_EDIT",
+                successStage = "FURNITURE_EDITED",
+                successLogDetail = { item ->
+                    "roomId=${bp.roomId}, furnitureId=${item.id}, category=${item.category.storageKey}, cell=(${cell.x},${cell.y})"
+                },
+                statusOnSuccess = { item ->
+                    "${item.category.displayLabel} moved to (${cell.x}, ${cell.y})."
+                },
+                action = {
+                    repository.updateFurnitureFootprint(
+                        furnitureId = editingFurnitureId,
+                        cells = candidateCells
+                    )
+                },
+                onSuccessState = { state, item ->
+                    state.copy(
+                        selectedFurnitureId = item.id,
+                        selectedWallId = null,
+                        selectedOpeningId = null,
+                        furnitureDraft = null
+                    )
+                },
+                onFailureState = { state, message ->
+                    state.copy(furnitureDraft = null, errorMessage = message)
+                }
+            )
+        }
+    }
+
+    private fun restorePreStrokeDraftOnFailure(
+        stroke: ActiveFurniturePaintStroke,
+        bp: RoomBlueprint,
+        errorMessage: String
+    ) {
+        val restoredDraft = if (stroke.hadDraftBeforeStroke) {
+            FurnitureDraftState(
+                editingFurnitureId = stroke.editingFurnitureId,
+                category = stroke.category,
+                cells = stroke.preStrokeCells,
+                initialCells = stroke.initialCells,
+                validation = MemoryPalaceBlueprintGeometry.validateFurniture(
+                    category = stroke.category,
+                    cells = stroke.preStrokeCells,
+                    dimensions = bp.dimensions,
+                    existingWalls = bp.walls,
+                    existingFurniture = bp.furniture,
+                    ignoreFurnitureId = stroke.editingFurnitureId
+                ),
+                isLiveDragPreview = false
+            )
+        } else {
+            null
+        }
+        _uiState.update {
+            it.copy(
+                furnitureDraft = restoredDraft,
+                errorMessage = errorMessage,
+                statusMessage = null
+            )
+        }
+    }
+
+    private fun rawWorldTilePoint(worldX: Double, worldY: Double): BlueprintGridPoint? {
+        if (!worldX.isFinite() || !worldY.isFinite()) return null
+        return BlueprintGridPoint(floor(worldX).toInt(), floor(worldY).toInt())
+    }
+
     fun updateDimensions(widthGridUnits: Int, heightGridUnits: Int) {
         val bp = _uiState.value.blueprint ?: return
         runPersistedMutation(
@@ -1216,9 +1885,17 @@ class RoomBlueprintViewModel(
         viewModelScope.launch {
             operationMutex.withLock {
                 activeOpeningDrag = null
+                activeFurniturePaintStroke = null
                 val current = _uiState.value.blueprint ?: return@withLock
                 val target = undoStack.removeLastOrNull() ?: return@withLock
-                _uiState.update { it.copy(isSaving = true, errorMessage = null, openingDragPreview = null) }
+                _uiState.update {
+                    it.copy(
+                        isSaving = true,
+                        errorMessage = null,
+                        openingDragPreview = null,
+                        furnitureDraft = null
+                    )
+                }
 
                 val result = withContext(ioDispatcher) {
                     repository.restoreBlueprintSnapshot(target)
@@ -1229,7 +1906,7 @@ class RoomBlueprintViewModel(
                         DiagnosticRepository.log(
                             severity = LogSeverity.INFO,
                             source = "BlueprintEditor",
-                            description = "Undo applied (roomId=${current.roomId}, walls=${restored.walls.size}, openings=${restored.openings.size})",
+                            description = "Undo applied (roomId=${current.roomId}, walls=${restored.walls.size}, openings=${restored.openings.size}, furniture=${restored.furniture.size})",
                             stage = "BLUEPRINT_UNDO"
                         )
                         _uiState.update { state ->
@@ -1242,8 +1919,10 @@ class RoomBlueprintViewModel(
                                 previewWallEnd = null,
                                 previewWallValidation = null,
                                 openingDragPreview = null,
+                                furnitureDraft = null,
                                 selectedWallId = state.selectedWallId?.takeIf { restored.wallById(it) != null },
                                 selectedOpeningId = state.selectedOpeningId?.takeIf { restored.openingById(it) != null },
+                                selectedFurnitureId = state.selectedFurnitureId?.takeIf { restored.furnitureById(it) != null },
                                 statusMessage = "Undid last blueprint change."
                             )
                         }
@@ -1276,9 +1955,17 @@ class RoomBlueprintViewModel(
         viewModelScope.launch {
             operationMutex.withLock {
                 activeOpeningDrag = null
+                activeFurniturePaintStroke = null
                 val current = _uiState.value.blueprint ?: return@withLock
                 val target = redoStack.removeLastOrNull() ?: return@withLock
-                _uiState.update { it.copy(isSaving = true, errorMessage = null, openingDragPreview = null) }
+                _uiState.update {
+                    it.copy(
+                        isSaving = true,
+                        errorMessage = null,
+                        openingDragPreview = null,
+                        furnitureDraft = null
+                    )
+                }
 
                 val result = withContext(ioDispatcher) {
                     repository.restoreBlueprintSnapshot(target)
@@ -1289,7 +1976,7 @@ class RoomBlueprintViewModel(
                         DiagnosticRepository.log(
                             severity = LogSeverity.INFO,
                             source = "BlueprintEditor",
-                            description = "Redo applied (roomId=${current.roomId}, walls=${restored.walls.size}, openings=${restored.openings.size})",
+                            description = "Redo applied (roomId=${current.roomId}, walls=${restored.walls.size}, openings=${restored.openings.size}, furniture=${restored.furniture.size})",
                             stage = "BLUEPRINT_REDO"
                         )
                         _uiState.update { state ->
@@ -1302,8 +1989,10 @@ class RoomBlueprintViewModel(
                                 previewWallEnd = null,
                                 previewWallValidation = null,
                                 openingDragPreview = null,
+                                furnitureDraft = null,
                                 selectedWallId = state.selectedWallId?.takeIf { restored.wallById(it) != null },
                                 selectedOpeningId = state.selectedOpeningId?.takeIf { restored.openingById(it) != null },
+                                selectedFurnitureId = state.selectedFurnitureId?.takeIf { restored.furnitureById(it) != null },
                                 statusMessage = "Redid blueprint change."
                             )
                         }

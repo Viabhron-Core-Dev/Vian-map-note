@@ -10,9 +10,9 @@ package com.example.data.db
  */
 object AppDatabaseContract {
     const val DATABASE_NAME = "map_app_master.db"
-    const val CURRENT_VERSION = 9
+    const val CURRENT_VERSION = 10
 
-    // Active shared tables (v9):
+    // Active shared tables (v10):
     // - retained_tiles
     // - osm_pois, osm_buildings, osm_regions, osm_roads
     // - routing_graph_tiles
@@ -36,4 +36,6 @@ object AppDatabaseContract {
     // - mp_room_blueprints (Memory Palace Phase 2 Room Blueprint dimensions in 1 ft = 12 in grid units)
     // - mp_room_walls (Memory Palace Phase 2 Room Blueprint integer grid walls linked to mp_room_blueprints)
     // - mp_wall_openings (Memory Palace Phase 2 Door & Window openings linked to mp_room_walls via ON DELETE RESTRICT)
+    // - mp_room_furniture (Memory Palace Stage 3C placed furniture metadata linked to mp_room_blueprints)
+    // - mp_furniture_cells (Memory Palace Stage 3C normalized furniture tile cells with composite FK + unique room cell constraint)
 }

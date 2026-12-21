@@ -238,3 +238,42 @@
 * **How it was verified**: Process, environment, directory, and security inspection confirming zero `.keystore*`, `.jks`, `.p12`, `.env`, `local.properties`, `.gradle`, or `.apk`/`.aab` files in the workspace. No Gradle tasks executed because JDK/Android SDK are absent in `nodejs22`.
 * **Deviations from request**: None — no web dev server exists in a native Android project.
 * **Known issues / follow-up**: Unpushed Stage 3B.1 Run `#31` repair (`RoomBlueprintEditorScreen.kt`, `MemoryPalacePhase3BOpeningMovementTest.kt`, `receipts/RECEIPTS_006.md`) remains ready to export/push to `Viabhron-Core-Dev/Vian-map-note` `main` for GitHub Actions CI verification.
+
+---
+
+### Entry — 2026-12-21T12:40:00-08:00 (Memory Palace — Stage 3C Furniture Placement Implementation; Pending CI & On-Device QA)
+* **Timestamp**: 2026-12-21T12:40:00-08:00
+* **Requested**: Implement **Memory Palace — Stage 3C (2D Room Blueprint Furniture Placement)** on `Viabhron-Core-Dev/Vian-map-note` `main` from verified commit `f5ebe30e93670b36dc7201eb9d6d97e8535d7f29` covering 5 furniture categories (`Chair / Stool` & `Vase` 1×1 fixed; `Sofa`, `Bed`, `Table` >= 2 4-neighbor edge-connected tiles, arbitrary shapes, no rotation/3D/GPS), symmetric Option A wall/furniture interior crossing rules, live 1×1 tap/drag + staged multi-tile tap/drag-paint `Save`/`Cancel` + `Move`/`Edit Shape`, Room v9->v10 migration, two-finger pinch/pan arbitration, Undo/Redo, Log Keeper events, `BLUEPRINT.md`, and Receipts.
+* **Exact files touched**:
+  - `app/src/main/java/com/example/data/db/AppDatabaseContract.kt`
+  - `app/src/main/java/com/example/data/db/AppDatabase.kt`
+  - `app/src/main/java/com/example/data/db/MemoryPalaceBlueprintEntities.kt`
+  - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintModels.kt`
+  - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintGeometry.kt`
+  - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintRepository.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintViewModel.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt`
+  - `app/src/test/java/com/example/MemoryPalacePhase3CFurnitureTest.kt` (new)
+  - `app/src/test/java/com/example/MemoryPalacePhase1Test.kt`
+  - `app/src/test/java/com/example/MemoryPalacePhase2RepositoryAndMigrationTest.kt`
+  - `app/src/test/java/com/example/MapActivationSeamTest.kt`
+  - `app/src/test/java/com/example/HabitsFunctionalTest.kt`
+  - `app/src/test/java/com/example/NotesStage1Test.kt`
+  - `app/src/test/java/com/example/ExpenseFunctionalTest.kt`
+  - `app/src/test/java/com/example/ExampleUnitTest.kt`
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_006.md`
+* **What was actually done**:
+  - Upgraded `AppDatabaseContract.CURRENT_VERSION` from `9` to `10` with `MIGRATION_9_10` adding `mp_room_furniture` and `mp_furniture_cells` (composite FK `(furnitureId, roomId) -> mp_room_furniture(id, roomId) ON DELETE CASCADE`, unique `(roomId, cellX, cellY)` index); kept `4.json`..`9.json` untouched without hand-authoring `10.json` (KSP generates `10.json` during CI `:app:compileDebugKotlin`).
+  - Added `BlueprintFurnitureCategory`, `BlueprintFurnitureItem`, furniture counts on `ActiveRoomBlueprintRow`/`RoomBlueprintSummary`, and `RoomBlueprint.furniture` + mappers in `MemoryPalaceBlueprintModels.kt`.
+  - Added pure 2D furniture geometry/validation in `MemoryPalaceBlueprintGeometry.kt` (strict floor `worldToRoomTileCell`, bounds check, 4-neighbor BFS `areFurnitureCellsEdgeConnected`, exact 64-bit `Long` Liang–Barsky `wallSegmentCrossesCellInterior`, `findFurnitureAtWorldPoint`, `validateFurniture`) and symmetric Option A wall/dimension guards (`WALL_CROSSES_FURNITURE`, `DIMENSION_REDUCTION_BLOCKED`) allowing flush wall contacts while rejecting diagonal interior crossings.
+  - Added `writeMutex`-serialized `addFurniture`, `updateFurnitureFootprint`, `deleteFurniture`, `replaceFurnitureCellsTransaction` (deleting old cells before re-insert), and snapshot Undo/Redo furniture persistence in `MemoryPalaceBlueprintRepository.kt`, plus symmetric wall/dimension validation.
+  - Updated `RoomBlueprintViewModel.kt` and `RoomBlueprintEditorScreen.kt` with `BlueprintEditorTool.FURNITURE`, compact 5-category selector strip (`blueprint_furniture_bar`), pinned `Save`/`Cancel` on staged multi-tile/move drafts, live 1×1 tap/drag placement & `id`-preserving `Move`, `Edit Shape`, `FURNITURE_PAINT` pointer mode with scale-aware touch slop & `MULTI_TOUCH` cancellation (`onFurniturePaintCancel`), flush-wall-safe `SELECT` tap priority (`minOf(hitThresholdGridUnits, 0.28)` on furniture hit), pre-wall canvas furniture rendering with centroid label, inspector controls, footer count, and privacy-safe Log Keeper stages (`FURNITURE_PLACED`, `FURNITURE_EDITED`, `FURNITURE_DELETED`).
+  - Added `MemoryPalacePhase3CFurnitureTest.kt` (`furn01`–`furn05`) and updated existing Room DB v10 migration/version assertions across the 7 existing test suites. Stage 3A Home UI, Notes, Habits, Expense, Calendar, and Map remain untouched.
+* **How it was verified**:
+  - **Not compiled / not unit tested / not linted / APK not assembled locally** (`not tested (static check only)`): this `nodejs22` container lacks JDK, Android SDK, `.git`, and push credentials. Ran cross-file static audit (matching `MIGRATION_9_10` DDL to `@Entity`/`@Index` annotations, `RoomBlueprint` constructors, `testTag` parity between UI and `MemoryPalacePhase3CFurnitureTest`, `AppDatabase` version `10`, and zero GPS/3D/rotation/TODOs) and workspace security scan (zero `.keystore`, `.jks`, `.p12`, `.pem`, `.apk`, `.aab`, `.env`, `local.properties`, or literal secrets; only CI `System.getenv(...)` in `app/build.gradle.kts`).
+* **Deviations from request**:
+  - `app/schemas/com.example.data.db.AppDatabase/10.json` could not be exported locally because KSP cannot run without JDK/Android SDK; it will be generated during `:app:compileDebugKotlin` in GitHub Actions CI. Note: export/commit `10.json` after CI/KSP generates it if keeping schema artifacts synced in repo.
+* **Known issues / follow-up**:
+  - Export/push workspace to `Viabhron-Core-Dev/Vian-map-note` `main` to run GitHub Actions (`:app:compileDebugKotlin`, `:app:prepareRobolectricDependencies`, `:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug`). Physical-device QA for Stage 3B and Stage 3C remains pending after CI passes.
+

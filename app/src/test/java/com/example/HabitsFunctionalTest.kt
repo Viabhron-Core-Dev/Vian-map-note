@@ -111,7 +111,7 @@ class HabitsFunctionalTest {
 
     @Test
     fun functional_01_migrationV4ToV5PreservesMapAndNotesDataAndEnforcesRestrictForeignKeys() = runBlocking {
-        assertEquals(9, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(10, AppDatabaseContract.CURRENT_VERSION)
         val (dbName, dbFile) = createTempDbName("test_migration_v4_v5")
 
         val sqliteV4 = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
@@ -162,7 +162,8 @@ class HabitsFunctionalTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .fallbackToDestructiveMigration(false)
             .allowMainThreadQueries()
@@ -219,7 +220,7 @@ class HabitsFunctionalTest {
         var nowMs = isoToNoonEpochMillis("2026-11-20", utc)
 
         val db1 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
         val repo1 = HabitsRepository(db1.habitsDao(), clock = { nowMs }, timeZoneProvider = { utc })
@@ -261,7 +262,7 @@ class HabitsFunctionalTest {
 
         // Reopen database from disk (simulated app restart)
         val db2 = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
             .also { openDbs.add(it) }
@@ -755,7 +756,7 @@ class HabitsFunctionalTest {
 
     @Test
     fun functional_10_migrationV5ToV6PreservesAllDataAndAddsDefaultEmptyNoteColumn() = runBlocking {
-        assertEquals(9, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(10, AppDatabaseContract.CURRENT_VERSION)
         val (dbName, dbFile) = createTempDbName("test_migration_v5_v6")
 
         val sqliteV5 = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
@@ -808,7 +809,8 @@ class HabitsFunctionalTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .fallbackToDestructiveMigration(false)
             .allowMainThreadQueries()

@@ -103,6 +103,54 @@ data class MemoryPalaceOpeningEntity(
     val modifiedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "mp_room_furniture",
+    foreignKeys = [
+        ForeignKey(
+            entity = MemoryPalaceBlueprintEntity::class,
+            parentColumns = ["roomId"],
+            childColumns = ["roomId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["roomId"]),
+        Index(value = ["roomId", "sortOrder"]),
+        Index(value = ["id", "roomId"], unique = true)
+    ]
+)
+data class MemoryPalaceFurnitureEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    val category: String,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "mp_furniture_cells",
+    primaryKeys = ["furnitureId", "cellX", "cellY"],
+    foreignKeys = [
+        ForeignKey(
+            entity = MemoryPalaceFurnitureEntity::class,
+            parentColumns = ["id", "roomId"],
+            childColumns = ["furnitureId", "roomId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["furnitureId", "roomId"]),
+        Index(value = ["roomId", "cellX", "cellY"], unique = true)
+    ]
+)
+data class MemoryPalaceFurnitureCellEntity(
+    val furnitureId: String,
+    val roomId: String,
+    val cellX: Int,
+    val cellY: Int
+)
+
 data class ActiveRoomBlueprintRow(
     val roomId: String,
     val roomName: String,
@@ -111,7 +159,8 @@ data class ActiveRoomBlueprintRow(
     val heightGridUnits: Int?,
     val blueprintModifiedAt: Long?,
     val wallCount: Int,
-    val openingCount: Int
+    val openingCount: Int,
+    val furnitureCount: Int = 0
 )
 
 @Dao
@@ -135,7 +184,8 @@ interface MemoryPalaceBlueprintDao {
                 SELECT COUNT(*) FROM mp_wall_openings o
                 INNER JOIN mp_room_walls w2 ON o.wallId = w2.id
                 WHERE w2.roomId = r.id
-            ) AS openingCount
+            ) AS openingCount,
+            (SELECT COUNT(*) FROM mp_room_furniture fn WHERE fn.roomId = r.id) AS furnitureCount
         FROM mp_rooms r
         LEFT JOIN mp_floors f ON r.floorId = f.id
         LEFT JOIN mp_buildings b ON f.buildingId = b.id
@@ -176,7 +226,8 @@ interface MemoryPalaceBlueprintDao {
                 SELECT COUNT(*) FROM mp_wall_openings o
                 INNER JOIN mp_room_walls w2 ON o.wallId = w2.id
                 WHERE w2.roomId = r.id
-            ) AS openingCount
+            ) AS openingCount,
+            (SELECT COUNT(*) FROM mp_room_furniture fn WHERE fn.roomId = r.id) AS furnitureCount
         FROM mp_rooms r
         LEFT JOIN mp_floors f ON r.floorId = f.id
         LEFT JOIN mp_buildings b ON f.buildingId = b.id
@@ -466,20 +517,122 @@ interface MemoryPalaceBlueprintDao {
         return deleted
     }
 
+    // -------------------------------------------------------------------------
+    // FURNITURE & OCCUPIED CELLS (STAGE 3C)
+    // -------------------------------------------------------------------------
+
+    @Upsert
+    suspend fun upsertFurniture(item: MemoryPalaceFurnitureEntity)
+
+    @Upsert
+    suspend fun upsertFurnitureList(items: List<MemoryPalaceFurnitureEntity>)
+
+    @Upsert
+    suspend fun upsertFurnitureCells(cells: List<MemoryPalaceFurnitureCellEntity>)
+
+    @Query("SELECT * FROM mp_room_furniture WHERE roomId = :roomId ORDER BY sortOrder ASC, createdAt ASC, id ASC")
+    fun observeFurnitureForRoom(roomId: String): Flow<List<MemoryPalaceFurnitureEntity>>
+
+    @Query("SELECT * FROM mp_room_furniture WHERE roomId = :roomId ORDER BY sortOrder ASC, createdAt ASC, id ASC")
+    suspend fun getFurnitureForRoomOnce(roomId: String): List<MemoryPalaceFurnitureEntity>
+
+    @Query("SELECT * FROM mp_room_furniture WHERE id = :furnitureId LIMIT 1")
+    suspend fun getFurnitureById(furnitureId: String): MemoryPalaceFurnitureEntity?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM mp_room_furniture WHERE roomId = :roomId")
+    suspend fun getMaxFurnitureSortOrder(roomId: String): Int
+
+    @Query("SELECT * FROM mp_furniture_cells WHERE roomId = :roomId ORDER BY furnitureId ASC, cellY ASC, cellX ASC")
+    fun observeFurnitureCellsForRoom(roomId: String): Flow<List<MemoryPalaceFurnitureCellEntity>>
+
+    @Query("SELECT * FROM mp_furniture_cells WHERE roomId = :roomId ORDER BY furnitureId ASC, cellY ASC, cellX ASC")
+    suspend fun getFurnitureCellsForRoomOnce(roomId: String): List<MemoryPalaceFurnitureCellEntity>
+
+    @Query("SELECT * FROM mp_furniture_cells WHERE furnitureId = :furnitureId ORDER BY cellY ASC, cellX ASC")
+    suspend fun getFurnitureCellsForItemOnce(furnitureId: String): List<MemoryPalaceFurnitureCellEntity>
+
+    @Query("UPDATE mp_room_furniture SET modifiedAt = :modifiedAt WHERE id = :furnitureId")
+    suspend fun touchFurnitureModifiedAt(furnitureId: String, modifiedAt: Long): Int
+
+    @Query("DELETE FROM mp_furniture_cells WHERE furnitureId = :furnitureId")
+    suspend fun deleteFurnitureCellsByItemId(furnitureId: String): Int
+
+    @Query("DELETE FROM mp_furniture_cells WHERE roomId = :roomId")
+    suspend fun deleteFurnitureCellsForRoom(roomId: String): Int
+
+    @Query("DELETE FROM mp_room_furniture WHERE id = :furnitureId")
+    suspend fun deleteFurnitureById(furnitureId: String): Int
+
+    @Query("DELETE FROM mp_room_furniture WHERE roomId = :roomId")
+    suspend fun deleteFurnitureForRoom(roomId: String): Int
+
+    @Transaction
+    suspend fun insertFurnitureWithCellsTransaction(
+        item: MemoryPalaceFurnitureEntity,
+        cells: List<MemoryPalaceFurnitureCellEntity>,
+        modifiedAt: Long
+    ) {
+        upsertFurniture(item)
+        if (cells.isNotEmpty()) {
+            upsertFurnitureCells(cells)
+        }
+        touchBlueprintModifiedAt(item.roomId, modifiedAt)
+    }
+
+    @Transaction
+    suspend fun replaceFurnitureCellsTransaction(
+        furnitureId: String,
+        roomId: String,
+        newCells: List<MemoryPalaceFurnitureCellEntity>,
+        modifiedAt: Long
+    ) {
+        // Delete previous cells first so overlapping/reused room cells never hit transient UNIQUE collisions
+        deleteFurnitureCellsByItemId(furnitureId)
+        if (newCells.isNotEmpty()) {
+            upsertFurnitureCells(newCells)
+        }
+        touchFurnitureModifiedAt(furnitureId, modifiedAt)
+        touchBlueprintModifiedAt(roomId, modifiedAt)
+    }
+
+    @Transaction
+    suspend fun deleteFurnitureAndTouchBlueprintTransaction(
+        furnitureId: String,
+        roomId: String,
+        modifiedAt: Long
+    ): Int {
+        deleteFurnitureCellsByItemId(furnitureId)
+        val deleted = deleteFurnitureById(furnitureId)
+        if (deleted > 0) {
+            touchBlueprintModifiedAt(roomId, modifiedAt)
+        }
+        return deleted
+    }
+
     @Transaction
     suspend fun replaceBlueprintStateTransaction(
         blueprint: MemoryPalaceBlueprintEntity,
         walls: List<MemoryPalaceWallEntity>,
-        openings: List<MemoryPalaceOpeningEntity>
+        openings: List<MemoryPalaceOpeningEntity>,
+        furniture: List<MemoryPalaceFurnitureEntity> = emptyList(),
+        furnitureCells: List<MemoryPalaceFurnitureCellEntity> = emptyList()
     ) {
         deleteOpeningsForRoom(blueprint.roomId)
         deleteWallsForRoom(blueprint.roomId)
+        deleteFurnitureCellsForRoom(blueprint.roomId)
+        deleteFurnitureForRoom(blueprint.roomId)
         upsertBlueprint(blueprint)
         if (walls.isNotEmpty()) {
             upsertWalls(walls)
         }
         if (openings.isNotEmpty()) {
             upsertOpenings(openings)
+        }
+        if (furniture.isNotEmpty()) {
+            upsertFurnitureList(furniture)
+        }
+        if (furnitureCells.isNotEmpty()) {
+            upsertFurnitureCells(furnitureCells)
         }
     }
 }

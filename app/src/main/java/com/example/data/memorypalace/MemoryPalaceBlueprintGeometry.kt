@@ -157,6 +157,25 @@ object MemoryPalaceBlueprintGeometry {
         return BlueprintGridPoint(snappedX, snappedY)
     }
 
+    /**
+     * Converts a continuous world coordinate into its 1×1 ft grid tile cell `(cx, cy)` covering
+     * `[cx, cx + 1) × [cy, cy + 1)` using exact `floor` semantics, returning `null` if the
+     * point lies outside `[0, widthGridUnits) × [0, heightGridUnits)` without clamping.
+     */
+    fun worldToRoomTileCell(
+        worldX: Double,
+        worldY: Double,
+        dimensions: BlueprintRoomDimensions
+    ): BlueprintGridPoint? {
+        if (!worldX.isFinite() || !worldY.isFinite()) return null
+        val cellX = floor(worldX).toInt()
+        val cellY = floor(worldY).toInt()
+        if (cellX !in 0 until dimensions.widthGridUnits || cellY !in 0 until dimensions.heightGridUnits) {
+            return null
+        }
+        return BlueprintGridPoint(cellX, cellY)
+    }
+
     fun computeViewportTransform(
         canvasWidthPx: Float,
         canvasHeightPx: Float,
@@ -406,6 +425,16 @@ object MemoryPalaceBlueprintGeometry {
         return best
     }
 
+    fun findFurnitureAtWorldPoint(
+        worldX: Double,
+        worldY: Double,
+        dimensions: BlueprintRoomDimensions,
+        furniture: List<BlueprintFurnitureItem>
+    ): BlueprintFurnitureItem? {
+        val cell = worldToRoomTileCell(worldX, worldY, dimensions) ?: return null
+        return furniture.firstOrNull { it.occupiesCell(cell.x, cell.y) }
+    }
+
     private fun distancePointToDoubleSegment(
         px: Double,
         py: Double,
@@ -428,6 +457,134 @@ object MemoryPalaceBlueprintGeometry {
 
     fun isPointWithinBounds(point: BlueprintGridPoint, dimensions: BlueprintRoomDimensions): Boolean =
         point.x in 0..dimensions.widthGridUnits && point.y in 0..dimensions.heightGridUnits
+
+    fun isCellWithinBounds(cell: BlueprintGridPoint, dimensions: BlueprintRoomDimensions): Boolean =
+        cell.x in 0 until dimensions.widthGridUnits && cell.y in 0 until dimensions.heightGridUnits
+
+    fun normalizeFurnitureCells(cells: Collection<BlueprintGridPoint>): List<BlueprintGridPoint> =
+        cells.distinct().sortedWith(compareBy({ it.y }, { it.x }))
+
+    /**
+     * Returns true iff [cells] is non-empty and every distinct tile cell forms a single
+     * 4-neighbor (shared-edge) connected component. Corner-only diagonal adjacency is NOT connected.
+     */
+    fun areFurnitureCellsEdgeConnected(cells: Collection<BlueprintGridPoint>): Boolean {
+        val cellSet = cells.toSet()
+        if (cellSet.isEmpty()) return false
+        if (cellSet.size == 1) return true
+
+        val visited = HashSet<BlueprintGridPoint>(cellSet.size)
+        val queue = ArrayDeque<BlueprintGridPoint>()
+        val start = cellSet.first()
+        visited.add(start)
+        queue.add(start)
+
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            val neighbors = arrayOf(
+                BlueprintGridPoint(current.x + 1, current.y),
+                BlueprintGridPoint(current.x - 1, current.y),
+                BlueprintGridPoint(current.x, current.y + 1),
+                BlueprintGridPoint(current.x, current.y - 1)
+            )
+            for (next in neighbors) {
+                if (next in cellSet && visited.add(next)) {
+                    queue.add(next)
+                }
+            }
+        }
+        return visited.size == cellSet.size
+    }
+
+    /**
+     * Exact 64-bit integer rational Liang-Barsky check returning true iff the wall segment
+     * intersects the OPEN interior `(cellX, cellX + 1) × (cellY, cellY + 1)` of tile `(cellX, cellY)`.
+     *
+     * Flush contact along tile edges or corners (including all axis-aligned horizontal/vertical walls)
+     * returns false.
+     */
+    fun wallSegmentCrossesCellInterior(
+        start: BlueprintGridPoint,
+        end: BlueprintGridPoint,
+        cellX: Int,
+        cellY: Int
+    ): Boolean {
+        val dx = (end.x - start.x).toLong()
+        val dy = (end.y - start.y).toLong()
+        // Integer horizontal or vertical walls lie strictly on integer grid lines x = k or y = m
+        // and therefore can never intersect the open tile interior (cellX, cellX + 1) x (cellY, cellY + 1).
+        if (dx == 0L || dy == 0L) return false
+
+        val (txMinNum, txMinDen, txMaxNum, txMaxDen) = orderedOpenSlabInterval(
+            startCoord = start.x.toLong(),
+            delta = dx,
+            boxMin = cellX.toLong(),
+            boxMax = cellX.toLong() + 1L
+        )
+        val (tyMinNum, tyMinDen, tyMaxNum, tyMaxDen) = orderedOpenSlabInterval(
+            startCoord = start.y.toLong(),
+            delta = dy,
+            boxMin = cellY.toLong(),
+            boxMax = cellY.toLong() + 1L
+        )
+
+        var lowerNum = 0L
+        var lowerDen = 1L
+        if (compareRationals(txMinNum, txMinDen, lowerNum, lowerDen) > 0) {
+            lowerNum = txMinNum
+            lowerDen = txMinDen
+        }
+        if (compareRationals(tyMinNum, tyMinDen, lowerNum, lowerDen) > 0) {
+            lowerNum = tyMinNum
+            lowerDen = tyMinDen
+        }
+
+        var upperNum = 1L
+        var upperDen = 1L
+        if (compareRationals(txMaxNum, txMaxDen, upperNum, upperDen) < 0) {
+            upperNum = txMaxNum
+            upperDen = txMaxDen
+        }
+        if (compareRationals(tyMaxNum, tyMaxDen, upperNum, upperDen) < 0) {
+            upperNum = tyMaxNum
+            upperDen = tyMaxDen
+        }
+
+        // Strict inequality guarantees edge/corner grazing (lower == upper) returns false
+        return compareRationals(lowerNum, lowerDen, upperNum, upperDen) < 0
+    }
+
+    fun wallCrossesCellInterior(wall: BlueprintWall, cellX: Int, cellY: Int): Boolean =
+        wallSegmentCrossesCellInterior(wall.start, wall.end, cellX, cellY)
+
+    private data class RationalInterval(
+        val minNum: Long,
+        val minDen: Long,
+        val maxNum: Long,
+        val maxDen: Long
+    )
+
+    private fun orderedOpenSlabInterval(
+        startCoord: Long,
+        delta: Long,
+        boxMin: Long,
+        boxMax: Long
+    ): RationalInterval {
+        val lo = boxMin - startCoord
+        val hi = boxMax - startCoord
+        return if (delta > 0L) {
+            RationalInterval(minNum = lo, minDen = delta, maxNum = hi, maxDen = delta)
+        } else {
+            val posDen = -delta
+            RationalInterval(minNum = -hi, minDen = posDen, maxNum = -lo, maxDen = posDen)
+        }
+    }
+
+    private fun compareRationals(n1: Long, d1: Long, n2: Long, d2: Long): Int {
+        // Denominators d1, d2 are strictly positive and bounded by room dimensions (<= 200),
+        // so cross-products fit cleanly inside signed 64-bit Long without overflow.
+        return (n1 * d2).compareTo(n2 * d1)
+    }
 
     fun isSameUndirectedSegment(
         a1: BlueprintGridPoint,
@@ -541,7 +698,8 @@ object MemoryPalaceBlueprintGeometry {
         newWidthGridUnits: Int,
         newHeightGridUnits: Int,
         existingWalls: List<BlueprintWall>,
-        existingOpenings: List<BlueprintWallOpening>
+        existingOpenings: List<BlueprintWallOpening>,
+        existingFurniture: List<BlueprintFurnitureItem> = emptyList()
     ): BlueprintValidationResult {
         val basic = validateDimensions(newWidthGridUnits, newHeightGridUnits)
         if (!basic.isValid) return basic
@@ -567,6 +725,20 @@ object MemoryPalaceBlueprintGeometry {
                     "(minimum required: ${minRequiredWidth}×${minRequiredHeight} ft). Edit or remove them first."
             )
         }
+
+        val blockedFurniture = existingFurniture.filter { item ->
+            item.cells.any { !isCellWithinBounds(it, candidateDims) }
+        }
+        if (blockedFurniture.isNotEmpty()) {
+            val minRequiredWidth = existingFurniture.flatMap { it.cells }.maxOf { it.x + 1 }
+            val minRequiredHeight = existingFurniture.flatMap { it.cells }.maxOf { it.y + 1 }
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.DIMENSION_REDUCTION_BLOCKED,
+                message = "Cannot resize room to ${newWidthGridUnits}×${newHeightGridUnits} ft: " +
+                    "${blockedFurniture.size} placed furniture item(s) would fall outside the boundary " +
+                    "(minimum required: ${minRequiredWidth}×${minRequiredHeight} ft). Move or remove them first."
+            )
+        }
         return BlueprintValidationResult.Valid
     }
 
@@ -577,7 +749,8 @@ object MemoryPalaceBlueprintGeometry {
         dimensions: BlueprintRoomDimensions,
         existingWalls: List<BlueprintWall>,
         ignoreWallId: String? = null,
-        existingOpeningsOnWall: List<BlueprintWallOpening> = emptyList()
+        existingOpeningsOnWall: List<BlueprintWallOpening> = emptyList(),
+        existingFurniture: List<BlueprintFurnitureItem> = emptyList()
     ): BlueprintValidationResult {
         if (!thicknessInches.isFinite() ||
             thicknessInches < BlueprintCoordinateConvention.MIN_WALL_THICKNESS_INCHES ||
@@ -642,6 +815,102 @@ object MemoryPalaceBlueprintGeometry {
                     message = "Cannot resize wall to ${formatInchesReadable(newMaxLengthInches)}: " +
                         "${first.type.displayLabel} (offset ${first.offsetInches} in, width ${first.widthInches} in) " +
                         "no longer fits. Move, resize, or delete the opening first."
+                )
+            }
+        }
+
+        for (item in existingFurniture) {
+            for (cell in item.cells) {
+                if (wallSegmentCrossesCellInterior(start, end, cell.x, cell.y)) {
+                    return BlueprintValidationResult.Invalid(
+                        code = BlueprintValidationErrorCode.WALL_CROSSES_FURNITURE,
+                        message = "Wall cannot cross through existing ${item.category.displayLabel.lowercase()} at tile (${cell.x}, ${cell.y}). Move or edit the furniture first."
+                    )
+                }
+            }
+        }
+
+        return BlueprintValidationResult.Valid
+    }
+
+    fun validateFurniture(
+        category: BlueprintFurnitureCategory,
+        cells: List<BlueprintGridPoint>,
+        dimensions: BlueprintRoomDimensions,
+        existingWalls: List<BlueprintWall>,
+        existingFurniture: List<BlueprintFurnitureItem>,
+        ignoreFurnitureId: String? = null
+    ): BlueprintValidationResult {
+        if (cells.isEmpty()) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_FURNITURE_FOOTPRINT,
+                message = "Select at least ${category.minTileCount} tile(s) for ${category.displayLabel}."
+            )
+        }
+
+        val uniqueCells = cells.distinct()
+        if (uniqueCells.size != cells.size) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_FURNITURE_FOOTPRINT,
+                message = "${category.displayLabel} footprint contains duplicate tiles."
+            )
+        }
+
+        val outOfBoundsCell = uniqueCells.firstOrNull { !isCellWithinBounds(it, dimensions) }
+        if (outOfBoundsCell != null) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.OUT_OF_BOUNDS,
+                message = "${category.displayLabel} tile (${outOfBoundsCell.x}, ${outOfBoundsCell.y}) is outside room bounds (0..${dimensions.widthGridUnits - 1} × 0..${dimensions.heightGridUnits - 1})."
+            )
+        }
+
+        if (category.isSingleTileFixed && uniqueCells.size != 1) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_FURNITURE_FOOTPRINT,
+                message = "${category.displayLabel} has a fixed 1×1 tile footprint."
+            )
+        }
+
+        if (uniqueCells.size < category.minTileCount) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_FURNITURE_FOOTPRINT,
+                message = "${category.displayLabel} requires at least ${category.minTileCount} connected tiles."
+            )
+        }
+
+        val maxTiles = category.maxTileCount
+        if (maxTiles != null && uniqueCells.size > maxTiles) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.INVALID_FURNITURE_FOOTPRINT,
+                message = "${category.displayLabel} cannot exceed $maxTiles tile(s)."
+            )
+        }
+
+        if (!areFurnitureCellsEdgeConnected(uniqueCells)) {
+            return BlueprintValidationResult.Invalid(
+                code = BlueprintValidationErrorCode.DISCONNECTED_FURNITURE,
+                message = "${category.displayLabel} tiles must be connected edge-to-edge (diagonal corner contact is not connected)."
+            )
+        }
+
+        val cellSet = uniqueCells.toSet()
+        for (other in existingFurniture) {
+            if (other.id == ignoreFurnitureId) continue
+            val conflictCell = other.cells.firstOrNull { it in cellSet }
+            if (conflictCell != null) {
+                return BlueprintValidationResult.Invalid(
+                    code = BlueprintValidationErrorCode.OVERLAPPING_FURNITURE,
+                    message = "${category.displayLabel} overlaps existing ${other.category.displayLabel.lowercase()} at tile (${conflictCell.x}, ${conflictCell.y})."
+                )
+            }
+        }
+
+        for (wall in existingWalls) {
+            val crossingCell = uniqueCells.firstOrNull { wallCrossesCellInterior(wall, it.x, it.y) }
+            if (crossingCell != null) {
+                return BlueprintValidationResult.Invalid(
+                    code = BlueprintValidationErrorCode.FURNITURE_CROSSES_WALL,
+                    message = "${category.displayLabel} cannot cross wall interior at tile (${crossingCell.x}, ${crossingCell.y})."
                 )
             }
         }

@@ -3,6 +3,8 @@ package com.example.data.memorypalace
 import com.example.data.db.MemoryPalaceBlueprintDao
 import com.example.data.db.MemoryPalaceBlueprintEntity
 import com.example.data.db.MemoryPalaceDao
+import com.example.data.db.MemoryPalaceFurnitureCellEntity
+import com.example.data.db.MemoryPalaceFurnitureEntity
 import com.example.data.db.MemoryPalaceOpeningEntity
 import com.example.data.db.MemoryPalaceRoomEntity
 import com.example.data.db.MemoryPalaceWallEntity
@@ -44,26 +46,36 @@ class MemoryPalaceBlueprintRepository(
     suspend fun getRoomBlueprintSummariesOnce(): List<RoomBlueprintSummary> =
         blueprintDao.getActiveRoomBlueprintSummariesOnce().map { it.toSummary() }
 
-    fun observeBlueprint(roomId: String): Flow<RoomBlueprint?> = combine(
-        memoryPalaceDao.observeActiveRooms(),
-        blueprintDao.observeBlueprintByRoomId(roomId),
-        blueprintDao.observeWallsForRoom(roomId),
-        blueprintDao.observeOpeningsForRoom(roomId)
-    ) { activeRooms, bpEntity, wallEntities, openingEntities ->
-        val room = activeRooms.firstOrNull { it.id == roomId } ?: return@combine null
-        val blueprint = bpEntity ?: return@combine null
-        RoomBlueprint(
-            roomId = room.id,
-            roomName = room.name,
-            dimensions = BlueprintRoomDimensions(
-                widthGridUnits = blueprint.widthGridUnits,
-                heightGridUnits = blueprint.heightGridUnits
-            ),
-            walls = wallEntities.map { it.toDomain() },
-            openings = openingEntities.map { it.toDomain() },
-            createdAt = blueprint.createdAt,
-            modifiedAt = blueprint.modifiedAt
-        )
+    fun observeBlueprint(roomId: String): Flow<RoomBlueprint?> {
+        val furnitureFlow = combine(
+            blueprintDao.observeFurnitureForRoom(roomId),
+            blueprintDao.observeFurnitureCellsForRoom(roomId)
+        ) { items, cells ->
+            buildDomainFurniture(items, cells)
+        }
+        return combine(
+            memoryPalaceDao.observeActiveRooms(),
+            blueprintDao.observeBlueprintByRoomId(roomId),
+            blueprintDao.observeWallsForRoom(roomId),
+            blueprintDao.observeOpeningsForRoom(roomId),
+            furnitureFlow
+        ) { activeRooms, bpEntity, wallEntities, openingEntities, furnitureItems ->
+            val room = activeRooms.firstOrNull { it.id == roomId } ?: return@combine null
+            val blueprint = bpEntity ?: return@combine null
+            RoomBlueprint(
+                roomId = room.id,
+                roomName = room.name,
+                dimensions = BlueprintRoomDimensions(
+                    widthGridUnits = blueprint.widthGridUnits,
+                    heightGridUnits = blueprint.heightGridUnits
+                ),
+                walls = wallEntities.map { it.toDomain() },
+                openings = openingEntities.map { it.toDomain() },
+                createdAt = blueprint.createdAt,
+                modifiedAt = blueprint.modifiedAt,
+                furniture = furnitureItems
+            )
+        }
     }
 
     suspend fun loadBlueprint(roomId: String): Result<RoomBlueprint> = runCatching {
@@ -80,6 +92,7 @@ class MemoryPalaceBlueprintRepository(
             )
         val walls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
         val openings = blueprintDao.getOpeningsForRoomOnce(validRoomId).map { it.toDomain() }
+        val furniture = loadFurnitureOnce(validRoomId)
         RoomBlueprint(
             roomId = room.id,
             roomName = room.name,
@@ -87,7 +100,8 @@ class MemoryPalaceBlueprintRepository(
             walls = walls,
             openings = openings,
             createdAt = bp.createdAt,
-            modifiedAt = bp.modifiedAt
+            modifiedAt = bp.modifiedAt,
+            furniture = furniture
         )
     }
 
@@ -194,6 +208,7 @@ class MemoryPalaceBlueprintRepository(
 
             val walls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
             val openings = blueprintDao.getOpeningsForRoomOnce(validRoomId).map { it.toDomain() }
+            val furniture = loadFurnitureOnce(validRoomId)
             RoomBlueprint(
                 roomId = room.id,
                 roomName = room.name,
@@ -201,7 +216,8 @@ class MemoryPalaceBlueprintRepository(
                 walls = walls,
                 openings = openings,
                 createdAt = bp.createdAt,
-                modifiedAt = bp.modifiedAt
+                modifiedAt = bp.modifiedAt,
+                furniture = furniture
             )
         }
     }
@@ -225,13 +241,15 @@ class MemoryPalaceBlueprintRepository(
                 )
             val walls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
             val openings = blueprintDao.getOpeningsForRoomOnce(validRoomId).map { it.toDomain() }
+            val furniture = loadFurnitureOnce(validRoomId)
 
             requireValidResult(
                 MemoryPalaceBlueprintGeometry.validateDimensionChange(
                     newWidthGridUnits = widthGridUnits,
                     newHeightGridUnits = heightGridUnits,
                     existingWalls = walls,
-                    existingOpenings = openings
+                    existingOpenings = openings,
+                    existingFurniture = furniture
                 )
             )
 
@@ -251,7 +269,8 @@ class MemoryPalaceBlueprintRepository(
                 walls = walls,
                 openings = openings,
                 createdAt = bp.createdAt,
-                modifiedAt = now
+                modifiedAt = now,
+                furniture = furniture
             )
         }
     }
@@ -280,6 +299,7 @@ class MemoryPalaceBlueprintRepository(
                 )
             val dimensions = BlueprintRoomDimensions(bp.widthGridUnits, bp.heightGridUnits)
             val existingWalls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
+            val existingFurniture = loadFurnitureOnce(validRoomId)
 
             requireValidResult(
                 MemoryPalaceBlueprintGeometry.validateWall(
@@ -287,7 +307,8 @@ class MemoryPalaceBlueprintRepository(
                     end = end,
                     thicknessInches = thicknessInches,
                     dimensions = dimensions,
-                    existingWalls = existingWalls
+                    existingWalls = existingWalls,
+                    existingFurniture = existingFurniture
                 )
             )
 
@@ -337,6 +358,7 @@ class MemoryPalaceBlueprintRepository(
             val dimensions = BlueprintRoomDimensions(bp.widthGridUnits, bp.heightGridUnits)
             val roomWalls = blueprintDao.getWallsForRoomOnce(existingEntity.roomId).map { it.toDomain() }
             val attachedOpenings = blueprintDao.getOpeningsForWallOnce(validWallId).map { it.toDomain() }
+            val existingFurniture = loadFurnitureOnce(existingEntity.roomId)
             val nextThickness = thicknessInches ?: existingEntity.thicknessInches
 
             requireValidResult(
@@ -347,7 +369,8 @@ class MemoryPalaceBlueprintRepository(
                     dimensions = dimensions,
                     existingWalls = roomWalls,
                     ignoreWallId = validWallId,
-                    existingOpeningsOnWall = attachedOpenings
+                    existingOpeningsOnWall = attachedOpenings,
+                    existingFurniture = existingFurniture
                 )
             )
 
@@ -553,6 +576,136 @@ class MemoryPalaceBlueprintRepository(
     }
 
     // -------------------------------------------------------------------------
+    // FURNITURE CRUD (STAGE 3C)
+    // -------------------------------------------------------------------------
+
+    suspend fun addFurniture(
+        roomId: String,
+        category: BlueprintFurnitureCategory,
+        cells: List<BlueprintGridPoint>
+    ): Result<BlueprintFurnitureItem> = writeMutex.withLock {
+        runCatching {
+            val validRoomId = requireValidId(roomId, "Room ID")
+            memoryPalaceDao.getActiveRoomById(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            val bp = blueprintDao.getBlueprintByRoomId(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Blueprint not found for this Room."
+                )
+            val dimensions = BlueprintRoomDimensions(bp.widthGridUnits, bp.heightGridUnits)
+            val existingWalls = blueprintDao.getWallsForRoomOnce(validRoomId).map { it.toDomain() }
+            val existingFurniture = loadFurnitureOnce(validRoomId)
+
+            requireValidResult(
+                MemoryPalaceBlueprintGeometry.validateFurniture(
+                    category = category,
+                    cells = cells,
+                    dimensions = dimensions,
+                    existingWalls = existingWalls,
+                    existingFurniture = existingFurniture
+                )
+            )
+
+            val now = clock()
+            val furnitureId = requireValidId(idGenerator(), "Furniture ID")
+            val sortOrder = blueprintDao.getMaxFurnitureSortOrder(validRoomId) + 1
+            val item = BlueprintFurnitureItem(
+                id = furnitureId,
+                roomId = validRoomId,
+                category = category,
+                cells = MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(cells),
+                sortOrder = sortOrder,
+                createdAt = now,
+                modifiedAt = now
+            )
+            blueprintDao.insertFurnitureWithCellsTransaction(
+                item = item.toFurnitureEntity(),
+                cells = item.toCellEntities(),
+                modifiedAt = now
+            )
+            item
+        }
+    }
+
+    suspend fun updateFurnitureFootprint(
+        furnitureId: String,
+        cells: List<BlueprintGridPoint>
+    ): Result<BlueprintFurnitureItem> = writeMutex.withLock {
+        runCatching {
+            val validFurnitureId = requireValidId(furnitureId, "Furniture ID")
+            val existingEntity = blueprintDao.getFurnitureById(validFurnitureId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.FURNITURE_NOT_FOUND,
+                    "Furniture item not found."
+                )
+            memoryPalaceDao.getActiveRoomById(existingEntity.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            val bp = blueprintDao.getBlueprintByRoomId(existingEntity.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Blueprint not found for this Room."
+                )
+            val category = BlueprintFurnitureCategory.fromStorageKey(existingEntity.category)
+            val dimensions = BlueprintRoomDimensions(bp.widthGridUnits, bp.heightGridUnits)
+            val existingWalls = blueprintDao.getWallsForRoomOnce(existingEntity.roomId).map { it.toDomain() }
+            val existingFurniture = loadFurnitureOnce(existingEntity.roomId)
+
+            requireValidResult(
+                MemoryPalaceBlueprintGeometry.validateFurniture(
+                    category = category,
+                    cells = cells,
+                    dimensions = dimensions,
+                    existingWalls = existingWalls,
+                    existingFurniture = existingFurniture,
+                    ignoreFurnitureId = validFurnitureId
+                )
+            )
+
+            val now = clock()
+            val updatedItem = BlueprintFurnitureItem(
+                id = existingEntity.id,
+                roomId = existingEntity.roomId,
+                category = category,
+                cells = MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(cells),
+                sortOrder = existingEntity.sortOrder,
+                createdAt = existingEntity.createdAt,
+                modifiedAt = now
+            )
+            blueprintDao.replaceFurnitureCellsTransaction(
+                furnitureId = existingEntity.id,
+                roomId = existingEntity.roomId,
+                newCells = updatedItem.toCellEntities(),
+                modifiedAt = now
+            )
+            updatedItem
+        }
+    }
+
+    suspend fun deleteFurniture(furnitureId: String): Result<Boolean> = writeMutex.withLock {
+        runCatching {
+            val validFurnitureId = requireValidId(furnitureId, "Furniture ID")
+            val existingEntity = blueprintDao.getFurnitureById(validFurnitureId) ?: return@runCatching false
+            memoryPalaceDao.getActiveRoomById(existingEntity.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            blueprintDao.deleteFurnitureAndTouchBlueprintTransaction(
+                furnitureId = validFurnitureId,
+                roomId = existingEntity.roomId,
+                modifiedAt = clock()
+            ) > 0
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // ATOMIC SNAPSHOT RESTORATION (SAFE UNDO / REDO)
     // -------------------------------------------------------------------------
 
@@ -611,15 +764,35 @@ class MemoryPalaceBlueprintRepository(
                 existingForWall.add(opening)
             }
 
+            val validatedFurniture = mutableListOf<BlueprintFurnitureItem>()
+            for (item in snapshot.furniture) {
+                require(item.roomId == validRoomId) { "Furniture ${item.id} does not belong to room $validRoomId." }
+                requireValidResult(
+                    MemoryPalaceBlueprintGeometry.validateFurniture(
+                        category = item.category,
+                        cells = item.cells,
+                        dimensions = snapshot.dimensions,
+                        existingWalls = validatedWalls,
+                        existingFurniture = validatedFurniture
+                    )
+                )
+                validatedFurniture.add(
+                    item.copy(cells = MemoryPalaceBlueprintGeometry.normalizeFurnitureCells(item.cells))
+                )
+            }
+
             val now = clock()
             val updatedSnapshot = snapshot.copy(
                 roomName = activeRoom.name,
-                modifiedAt = now
+                modifiedAt = now,
+                furniture = validatedFurniture
             )
             blueprintDao.replaceBlueprintStateTransaction(
                 blueprint = updatedSnapshot.toBlueprintEntity(),
                 walls = updatedSnapshot.walls.map { it.toEntity() },
-                openings = updatedSnapshot.openings.map { it.toEntity() }
+                openings = updatedSnapshot.openings.map { it.toEntity() },
+                furniture = validatedFurniture.map { it.toFurnitureEntity() },
+                furnitureCells = validatedFurniture.flatMap { it.toCellEntities() }
             )
             updatedSnapshot
         }
@@ -628,6 +801,22 @@ class MemoryPalaceBlueprintRepository(
     // -------------------------------------------------------------------------
     // INTERNAL HELPERS
     // -------------------------------------------------------------------------
+
+    private suspend fun loadFurnitureOnce(roomId: String): List<BlueprintFurnitureItem> {
+        val items = blueprintDao.getFurnitureForRoomOnce(roomId)
+        val cells = blueprintDao.getFurnitureCellsForRoomOnce(roomId)
+        return buildDomainFurniture(items, cells)
+    }
+
+    private fun buildDomainFurniture(
+        items: List<MemoryPalaceFurnitureEntity>,
+        cells: List<MemoryPalaceFurnitureCellEntity>
+    ): List<BlueprintFurnitureItem> {
+        val cellsByFurniture = cells.groupBy { it.furnitureId }
+        return items.map { item ->
+            item.toDomain(cellsByFurniture[item.id].orEmpty())
+        }
+    }
 
     private fun requireValidId(id: String, label: String): String {
         val trimmed = id.trim()

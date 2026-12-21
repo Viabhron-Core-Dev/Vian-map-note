@@ -633,7 +633,9 @@ interface SavedAreaDao {
         MemoryPalaceRoomEntity::class,
         MemoryPalaceBlueprintEntity::class,
         MemoryPalaceWallEntity::class,
-        MemoryPalaceOpeningEntity::class
+        MemoryPalaceOpeningEntity::class,
+        MemoryPalaceFurnitureEntity::class,
+        MemoryPalaceFurnitureCellEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
     exportSchema = true
@@ -1236,6 +1238,53 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_room_furniture` (
+                        `id` TEXT NOT NULL,
+                        `roomId` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`roomId`) REFERENCES `mp_room_blueprints`(`roomId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_room_furniture_roomId` ON `mp_room_furniture` (`roomId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_room_furniture_roomId_sortOrder` ON `mp_room_furniture` (`roomId`, `sortOrder`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_mp_room_furniture_id_roomId` ON `mp_room_furniture` (`id`, `roomId`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_furniture_cells` (
+                        `furnitureId` TEXT NOT NULL,
+                        `roomId` TEXT NOT NULL,
+                        `cellX` INTEGER NOT NULL,
+                        `cellY` INTEGER NOT NULL,
+                        PRIMARY KEY(`furnitureId`, `cellX`, `cellY`),
+                        FOREIGN KEY(`furnitureId`, `roomId`) REFERENCES `mp_room_furniture`(`id`, `roomId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_furniture_cells_furnitureId_roomId` ON `mp_furniture_cells` (`furnitureId`, `roomId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_mp_furniture_cells_roomId_cellX_cellY` ON `mp_furniture_cells` (`roomId`, `cellX`, `cellY`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -1251,7 +1300,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .fallbackToDestructiveMigration(false)
                     .build().also { instance = it }

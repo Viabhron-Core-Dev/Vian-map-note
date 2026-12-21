@@ -2,6 +2,8 @@ package com.example.data.memorypalace
 
 import com.example.data.db.ActiveRoomBlueprintRow
 import com.example.data.db.MemoryPalaceBlueprintEntity
+import com.example.data.db.MemoryPalaceFurnitureCellEntity
+import com.example.data.db.MemoryPalaceFurnitureEntity
 import com.example.data.db.MemoryPalaceOpeningEntity
 import com.example.data.db.MemoryPalaceWallEntity
 import kotlin.math.hypot
@@ -148,6 +150,69 @@ data class BlueprintWall(
         get() = lengthGridUnits * BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT
 }
 
+enum class BlueprintFurnitureCategory(
+    val storageKey: String,
+    val displayLabel: String,
+    val minTileCount: Int,
+    val maxTileCount: Int?
+) {
+    CHAIR_STOOL(
+        storageKey = "CHAIR_STOOL",
+        displayLabel = "Chair / Stool",
+        minTileCount = 1,
+        maxTileCount = 1
+    ),
+    VASE(
+        storageKey = "VASE",
+        displayLabel = "Vase",
+        minTileCount = 1,
+        maxTileCount = 1
+    ),
+    SOFA(
+        storageKey = "SOFA",
+        displayLabel = "Sofa",
+        minTileCount = 2,
+        maxTileCount = null
+    ),
+    BED(
+        storageKey = "BED",
+        displayLabel = "Bed",
+        minTileCount = 2,
+        maxTileCount = null
+    ),
+    TABLE(
+        storageKey = "TABLE",
+        displayLabel = "Table",
+        minTileCount = 2,
+        maxTileCount = null
+    );
+
+    val isSingleTileFixed: Boolean
+        get() = maxTileCount == 1 && minTileCount == 1
+
+    companion object {
+        fun fromStorageKey(key: String): BlueprintFurnitureCategory =
+            entries.firstOrNull { it.storageKey.equals(key.trim(), ignoreCase = true) }
+                ?: throw IllegalArgumentException("Unsupported furniture category: $key")
+    }
+}
+
+data class BlueprintFurnitureItem(
+    val id: String,
+    val roomId: String,
+    val category: BlueprintFurnitureCategory,
+    val cells: List<BlueprintGridPoint>,
+    val sortOrder: Int = 0,
+    val createdAt: Long,
+    val modifiedAt: Long
+) {
+    val tileCount: Int
+        get() = cells.size
+
+    fun occupiesCell(cellX: Int, cellY: Int): Boolean =
+        cells.any { it.x == cellX && it.y == cellY }
+}
+
 data class RoomBlueprint(
     val roomId: String,
     val roomName: String,
@@ -155,7 +220,8 @@ data class RoomBlueprint(
     val walls: List<BlueprintWall>,
     val openings: List<BlueprintWallOpening>,
     val createdAt: Long,
-    val modifiedAt: Long
+    val modifiedAt: Long,
+    val furniture: List<BlueprintFurnitureItem> = emptyList()
 ) {
     fun openingsForWall(wallId: String): List<BlueprintWallOpening> =
         openings.filter { it.wallId == wallId }.sortedWith(compareBy({ it.offsetInches }, { it.sortOrder }, { it.id }))
@@ -163,6 +229,8 @@ data class RoomBlueprint(
     fun wallById(wallId: String): BlueprintWall? = walls.firstOrNull { it.id == wallId }
 
     fun openingById(openingId: String): BlueprintWallOpening? = openings.firstOrNull { it.id == openingId }
+
+    fun furnitureById(furnitureId: String): BlueprintFurnitureItem? = furniture.firstOrNull { it.id == furnitureId }
 }
 
 data class RoomBlueprintSummary(
@@ -172,7 +240,8 @@ data class RoomBlueprintSummary(
     val dimensions: BlueprintRoomDimensions?,
     val wallCount: Int,
     val openingCount: Int,
-    val modifiedAt: Long
+    val modifiedAt: Long,
+    val furnitureCount: Int = 0
 )
 
 enum class BlueprintValidationErrorCode {
@@ -188,6 +257,12 @@ enum class BlueprintValidationErrorCode {
     OVERLAPPING_OPENING,
     WALL_EDIT_INVALIDATES_OPENINGS,
     WALL_HAS_OPENINGS_CONFIRM_REQUIRED,
+    INVALID_FURNITURE_FOOTPRINT,
+    DISCONNECTED_FURNITURE,
+    OVERLAPPING_FURNITURE,
+    FURNITURE_CROSSES_WALL,
+    WALL_CROSSES_FURNITURE,
+    FURNITURE_NOT_FOUND,
     ROOM_NOT_FOUND,
     WALL_NOT_FOUND,
     OPENING_NOT_FOUND
@@ -278,6 +353,40 @@ internal fun BlueprintWallOpening.toEntity(): MemoryPalaceOpeningEntity = Memory
     modifiedAt = modifiedAt
 )
 
+internal fun MemoryPalaceFurnitureEntity.toDomain(
+    cellEntities: List<MemoryPalaceFurnitureCellEntity>
+): BlueprintFurnitureItem = BlueprintFurnitureItem(
+    id = id,
+    roomId = roomId,
+    category = BlueprintFurnitureCategory.fromStorageKey(category),
+    cells = cellEntities
+        .sortedWith(compareBy({ it.cellY }, { it.cellX }))
+        .map { BlueprintGridPoint(it.cellX, it.cellY) },
+    sortOrder = sortOrder,
+    createdAt = createdAt,
+    modifiedAt = modifiedAt
+)
+
+internal fun BlueprintFurnitureItem.toFurnitureEntity(): MemoryPalaceFurnitureEntity =
+    MemoryPalaceFurnitureEntity(
+        id = id,
+        roomId = roomId,
+        category = category.storageKey,
+        sortOrder = sortOrder,
+        createdAt = createdAt,
+        modifiedAt = modifiedAt
+    )
+
+internal fun BlueprintFurnitureItem.toCellEntities(): List<MemoryPalaceFurnitureCellEntity> =
+    cells.map { cell ->
+        MemoryPalaceFurnitureCellEntity(
+            furnitureId = id,
+            roomId = roomId,
+            cellX = cell.x,
+            cellY = cell.y
+        )
+    }
+
 internal fun RoomBlueprint.toBlueprintEntity(): MemoryPalaceBlueprintEntity = MemoryPalaceBlueprintEntity(
     roomId = roomId,
     widthGridUnits = dimensions.widthGridUnits,
@@ -297,5 +406,6 @@ internal fun ActiveRoomBlueprintRow.toSummary(): RoomBlueprintSummary = RoomBlue
     },
     wallCount = wallCount,
     openingCount = openingCount,
-    modifiedAt = blueprintModifiedAt ?: roomModifiedAt
+    modifiedAt = blueprintModifiedAt ?: roomModifiedAt,
+    furnitureCount = furnitureCount
 )

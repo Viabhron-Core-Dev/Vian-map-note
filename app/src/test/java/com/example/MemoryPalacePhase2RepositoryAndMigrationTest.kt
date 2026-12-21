@@ -85,7 +85,7 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
 
     @Test
     fun repo_01_authenticMigrationV8ToV9PreservesAllExistingRecordsAndMatchesExportedV9Schema() = runBlocking {
-        assertEquals(9, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(10, AppDatabaseContract.CURRENT_VERSION)
         val (dbName, dbFile) = createTempDbName("test_migration_v8_v9")
 
         val v8SchemaFile = File("schemas/com.example.data.db.AppDatabase/8.json").takeIf { it.exists() }
@@ -150,7 +150,8 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .fallbackToDestructiveMigration(false)
             .allowMainThreadQueries()
@@ -289,7 +290,8 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -323,7 +325,8 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -452,15 +455,18 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
         assertEquals(listOf(w1.id), restored.walls.map { it.id })
         assertEquals(listOf(d1.id), restored.openings.map { it.id })
 
-        // Verify zero GPS latitude/longitude or 3D engine fields on Phase 2 entities/models
+        // Verify zero GPS latitude/longitude or 3D engine fields on Phase 2 & Stage 3C entities/models
         val classes = listOf(
             MemoryPalaceBlueprintEntity::class.java,
             MemoryPalaceWallEntity::class.java,
             MemoryPalaceOpeningEntity::class.java,
+            MemoryPalaceFurnitureEntity::class.java,
+            MemoryPalaceFurnitureCellEntity::class.java,
             RoomBlueprint::class.java,
             BlueprintWall::class.java,
             BlueprintDoorOpening::class.java,
-            BlueprintWindowOpening::class.java
+            BlueprintWindowOpening::class.java,
+            BlueprintFurnitureItem::class.java
         )
         for (clazz in classes) {
             val fields = clazz.declaredFields.map { it.name.lowercase() }
@@ -488,7 +494,8 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -545,7 +552,8 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -603,7 +611,8 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()
@@ -662,7 +671,8 @@ class MemoryPalacePhase2RepositoryAndMigrationTest {
                 AppDatabase.MIGRATION_5_6,
                 AppDatabase.MIGRATION_6_7,
                 AppDatabase.MIGRATION_7_8,
-                AppDatabase.MIGRATION_8_9
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()

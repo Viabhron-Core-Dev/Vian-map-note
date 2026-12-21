@@ -41,14 +41,20 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Bed
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Chair
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoorFront
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HorizontalRule
+import androidx.compose.material.icons.filled.LocalFlorist
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.TableRestaurant
+import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material.icons.filled.Window
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -87,6 +93,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -106,6 +113,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import com.example.R
 import com.example.data.memorypalace.BlueprintCoordinateConvention
 import com.example.data.memorypalace.BlueprintDoorOpening
+import com.example.data.memorypalace.BlueprintFurnitureCategory
+import com.example.data.memorypalace.BlueprintFurnitureItem
 import com.example.data.memorypalace.BlueprintGridPoint
 import com.example.data.memorypalace.BlueprintOpeningType
 import com.example.data.memorypalace.BlueprintValidationResult
@@ -126,6 +135,7 @@ import com.example.ui.theme.SurfaceWhite
 import com.example.ui.theme.TextDarkMuted
 import com.example.ui.theme.TextDarkPrimary
 import com.example.ui.theme.TextDarkSecondary
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -138,6 +148,43 @@ private val BlueprintWindowTint = Color(0x260284C7)
 private val BlueprintGridMinorColor = Color(0xFFE2E8F0)
 private val BlueprintGridMajorColor = Color(0xFFCBD5E1)
 private val BlueprintGridDotColor = Color(0xFF94A3B8)
+private val BlueprintFurnitureChairColor = Color(0xFFD97706)
+private val BlueprintFurnitureVaseColor = Color(0xFF0D9488)
+private val BlueprintFurnitureSofaColor = Color(0xFF4F46E5)
+private val BlueprintFurnitureBedColor = Color(0xFF7C3AED)
+private val BlueprintFurnitureTableColor = Color(0xFF0369A1)
+
+private fun furnitureCategoryColor(category: BlueprintFurnitureCategory): Color = when (category) {
+    BlueprintFurnitureCategory.CHAIR_STOOL -> BlueprintFurnitureChairColor
+    BlueprintFurnitureCategory.VASE -> BlueprintFurnitureVaseColor
+    BlueprintFurnitureCategory.SOFA -> BlueprintFurnitureSofaColor
+    BlueprintFurnitureCategory.BED -> BlueprintFurnitureBedColor
+    BlueprintFurnitureCategory.TABLE -> BlueprintFurnitureTableColor
+}
+
+private fun furnitureCategoryShortCode(category: BlueprintFurnitureCategory): String = when (category) {
+    BlueprintFurnitureCategory.CHAIR_STOOL -> "CH"
+    BlueprintFurnitureCategory.VASE -> "VS"
+    BlueprintFurnitureCategory.SOFA -> "SF"
+    BlueprintFurnitureCategory.BED -> "BD"
+    BlueprintFurnitureCategory.TABLE -> "TB"
+}
+
+private fun furnitureCategoryShortLabel(category: BlueprintFurnitureCategory): String = when (category) {
+    BlueprintFurnitureCategory.CHAIR_STOOL -> "Chair"
+    BlueprintFurnitureCategory.VASE -> "Vase"
+    BlueprintFurnitureCategory.SOFA -> "Sofa"
+    BlueprintFurnitureCategory.BED -> "Bed"
+    BlueprintFurnitureCategory.TABLE -> "Table"
+}
+
+private fun furnitureCategoryIcon(category: BlueprintFurnitureCategory): ImageVector = when (category) {
+    BlueprintFurnitureCategory.CHAIR_STOOL -> Icons.Filled.Chair
+    BlueprintFurnitureCategory.VASE -> Icons.Filled.LocalFlorist
+    BlueprintFurnitureCategory.SOFA -> Icons.Filled.Weekend
+    BlueprintFurnitureCategory.BED -> Icons.Filled.Bed
+    BlueprintFurnitureCategory.TABLE -> Icons.Filled.TableRestaurant
+}
 
 /**
  * Full-screen 2D Room Blueprint Editor for Memory Palace Phase 2.
@@ -262,6 +309,7 @@ fun RoomBlueprintEditorScreen(
                     blueprint = bp,
                     selectedWall = uiState.selectedWall,
                     selectedOpening = uiState.selectedOpening,
+                    selectedFurniture = uiState.selectedFurniture,
                     openingDragPreview = uiState.openingDragPreview,
                     isSaving = uiState.isSaving,
                     onEditWall = { viewModel.openEditWallDialog(it.id) },
@@ -272,7 +320,9 @@ fun RoomBlueprintEditorScreen(
                         viewModel.resizeOpeningByDelta(opening.id, deltaInches)
                     },
                     onEditOpening = { viewModel.openEditOpeningDialog(it.id) },
-                    onDeleteOpening = { viewModel.deleteOpening(it.id) }
+                    onDeleteOpening = { viewModel.deleteOpening(it.id) },
+                    onEditFurniture = { viewModel.startEditingFurniture(it.id) },
+                    onDeleteFurniture = { viewModel.deleteFurniture(it.id) }
                 )
             }
         }
@@ -340,6 +390,9 @@ fun RoomBlueprintEditorScreen(
                     BlueprintToolbarStrip(
                         activeTool = uiState.activeTool,
                         selectedOpening = uiState.selectedOpening,
+                        selectedFurniture = uiState.selectedFurniture,
+                        selectedFurnitureCategory = uiState.selectedFurnitureCategory,
+                        furnitureDraft = uiState.furnitureDraft,
                         openingDragPreview = uiState.openingDragPreview,
                         pendingWallStart = uiState.pendingWallStart,
                         previewWallEnd = uiState.previewWallEnd,
@@ -348,6 +401,9 @@ fun RoomBlueprintEditorScreen(
                         errorMessage = uiState.errorMessage,
                         statusMessage = uiState.statusMessage,
                         onSelectTool = { viewModel.selectTool(it) },
+                        onSelectFurnitureCategory = { viewModel.selectFurnitureCategory(it) },
+                        onSaveFurnitureDraft = { viewModel.saveFurnitureDraft() },
+                        onCancelFurnitureDraft = { viewModel.cancelFurnitureDraft() },
                         onCancelPendingWall = { viewModel.cancelPendingWall() },
                         onDismissError = { viewModel.dismissError() }
                     )
@@ -372,6 +428,18 @@ fun RoomBlueprintEditorScreen(
                         },
                         onOpeningDragCancel = {
                             viewModel.onOpeningDragCancel()
+                        },
+                        onFurniturePaintStart = { wx, wy ->
+                            viewModel.onFurniturePaintStart(wx, wy)
+                        },
+                        onFurniturePaintMove = { wx, wy ->
+                            viewModel.onFurniturePaintMove(wx, wy)
+                        },
+                        onFurniturePaintEnd = { wx, wy ->
+                            viewModel.onFurniturePaintEnd(wx, wy)
+                        },
+                        onFurniturePaintCancel = {
+                            viewModel.onFurniturePaintCancel()
                         },
                         onViewportChange = { zoom, panX, panY ->
                             viewModel.updateViewport(zoom, panX, panY)
@@ -453,6 +521,9 @@ fun RoomBlueprintEditorScreen(
 private fun BlueprintToolbarStrip(
     activeTool: BlueprintEditorTool,
     selectedOpening: BlueprintWallOpening?,
+    selectedFurniture: BlueprintFurnitureItem?,
+    selectedFurnitureCategory: BlueprintFurnitureCategory,
+    furnitureDraft: FurnitureDraftState?,
     openingDragPreview: OpeningDragPreviewState?,
     pendingWallStart: BlueprintGridPoint?,
     previewWallEnd: BlueprintGridPoint?,
@@ -461,6 +532,9 @@ private fun BlueprintToolbarStrip(
     errorMessage: String?,
     statusMessage: String?,
     onSelectTool: (BlueprintEditorTool) -> Unit,
+    onSelectFurnitureCategory: (BlueprintFurnitureCategory) -> Unit,
+    onSaveFurnitureDraft: () -> Unit,
+    onCancelFurnitureDraft: () -> Unit,
     onCancelPendingWall: () -> Unit,
     onDismissError: () -> Unit
 ) {
@@ -508,6 +582,13 @@ private fun BlueprintToolbarStrip(
                     tag = "blueprint_tool_window",
                     onClick = { onSelectTool(BlueprintEditorTool.WINDOW) }
                 )
+                ToolModeChip(
+                    label = BlueprintEditorTool.FURNITURE.label,
+                    icon = Icons.Filled.Weekend,
+                    selected = activeTool == BlueprintEditorTool.FURNITURE,
+                    tag = "blueprint_tool_furniture",
+                    onClick = { onSelectTool(BlueprintEditorTool.FURNITURE) }
+                )
                 if (pendingWallStart != null) {
                     TextButton(
                         onClick = onCancelPendingWall,
@@ -518,10 +599,131 @@ private fun BlueprintToolbarStrip(
                 }
             }
 
-            // Guidance / Live preview length & opening move feedback strip
+            if (activeTool == BlueprintEditorTool.FURNITURE || furnitureDraft != null) {
+                val activeCategory = furnitureDraft?.category ?: selectedFurnitureCategory
+                val showMultiTileDraftControls = furnitureDraft != null && !furnitureDraft.category.isSingleTileFixed
+                val showSingleTileEditCancel = furnitureDraft != null &&
+                    furnitureDraft.category.isSingleTileFixed &&
+                    furnitureDraft.isEditingExisting &&
+                    !furnitureDraft.isLiveDragPreview
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceWhite)
+                        .padding(horizontal = 12.dp, vertical = 3.dp)
+                        .testTag("blueprint_furniture_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BlueprintFurnitureCategory.entries.forEach { category ->
+                            val isCatSelected = activeCategory == category
+                            val catColor = furnitureCategoryColor(category)
+                            FilterChip(
+                                selected = isCatSelected,
+                                onClick = { onSelectFurnitureCategory(category) },
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .testTag("blueprint_furniture_cat_${category.storageKey.lowercase()}")
+                                    .semantics { this.selected = isCatSelected },
+                                label = {
+                                    Text(
+                                        text = category.displayLabel,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isCatSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = furnitureCategoryIcon(category),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = catColor.copy(alpha = 0.14f),
+                                    selectedLabelColor = TextDarkPrimary,
+                                    selectedLeadingIconColor = catColor,
+                                    containerColor = SurfaceOffWhite,
+                                    labelColor = TextDarkPrimary,
+                                    iconColor = catColor
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isCatSelected,
+                                    borderColor = SurfaceBorderLight,
+                                    selectedBorderColor = catColor
+                                )
+                            )
+                        }
+                    }
+
+                    if (showMultiTileDraftControls || showSingleTileEditCancel) {
+                        OutlinedButton(
+                            onClick = onCancelFurnitureDraft,
+                            enabled = !isSaving,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .testTag("blueprint_furniture_cancel")
+                        ) {
+                            Text("Cancel", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                    if (showMultiTileDraftControls && furnitureDraft != null) {
+                        Button(
+                            onClick = onSaveFurnitureDraft,
+                            enabled = furnitureDraft.validation.isValid && !isSaving,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
+                            modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .testTag("blueprint_furniture_save")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Save", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            // Guidance / Live preview length, opening move, & furniture feedback strip
+            val furnitureInvalid = furnitureDraft?.validation as? BlueprintValidationResult.Invalid
             val isInvalidHint = previewValidation is BlueprintValidationResult.Invalid ||
-                openingDragPreview?.validation is BlueprintValidationResult.Invalid
+                openingDragPreview?.validation is BlueprintValidationResult.Invalid ||
+                furnitureInvalid != null
             val hintText = when {
+                furnitureDraft != null -> {
+                    val cat = furnitureDraft.category
+                    if (cat.isSingleTileFixed) {
+                        when {
+                            furnitureInvalid != null -> "Cannot place ${cat.displayLabel}: ${furnitureInvalid.message}"
+                            furnitureDraft.cells.isNotEmpty() -> {
+                                val cell = furnitureDraft.cells.first()
+                                "${cat.displayLabel} at (${cell.x}, ${cell.y}) — release to place"
+                            }
+                            else -> "Tap or drag a 1×1 tile to place ${cat.displayLabel}."
+                        }
+                    } else {
+                        when {
+                            furnitureInvalid != null -> "${cat.displayLabel} (${furnitureDraft.cells.size} tile(s)) · ${furnitureInvalid.message}"
+                            else -> "${cat.displayLabel}: ${furnitureDraft.cells.size} connected tile(s) ready — tap Save"
+                        }
+                    }
+                }
                 openingDragPreview != null -> {
                     val dragInvalid = openingDragPreview.validation as? BlueprintValidationResult.Invalid
                     if (dragInvalid != null) {
@@ -544,11 +746,19 @@ private fun BlueprintToolbarStrip(
                 activeTool == BlueprintEditorTool.SELECT && selectedOpening != null -> {
                     "Drag selected ${selectedOpening.type.displayLabel.lowercase()} along its wall to move; drag empty canvas to pan; pinch to zoom."
                 }
+                activeTool == BlueprintEditorTool.SELECT && selectedFurniture != null -> {
+                    "Selected ${selectedFurniture.category.displayLabel} (${selectedFurniture.tileCount} tile(s)) · use ${if (selectedFurniture.category.isSingleTileFixed) "Move" else "Edit Shape"} or Delete below."
+                }
                 else -> when (activeTool) {
-                    BlueprintEditorTool.SELECT -> "Tap a wall or opening to inspect/edit; drag canvas to pan; pinch to zoom."
+                    BlueprintEditorTool.SELECT -> "Tap a wall, opening, or furniture to inspect/edit; drag canvas to pan; pinch to zoom."
                     BlueprintEditorTool.WALL -> "Tap two grid intersections or drag between intersections to draw a wall."
                     BlueprintEditorTool.DOOR -> "Tap an existing wall to place a ${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(BlueprintCoordinateConvention.DEFAULT_DOOR_WIDTH_INCHES)} Door."
                     BlueprintEditorTool.WINDOW -> "Tap an existing wall to place a ${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(BlueprintCoordinateConvention.DEFAULT_WINDOW_WIDTH_INCHES)} Window."
+                    BlueprintEditorTool.FURNITURE -> if (selectedFurnitureCategory.isSingleTileFixed) {
+                        "Tap or drag a 1×1 grid tile to place ${selectedFurnitureCategory.displayLabel}; pinch to zoom."
+                    } else {
+                        "Tap or drag tiles to shape ${selectedFurnitureCategory.displayLabel} (≥ 2 connected tiles), then Save."
+                    }
                 }
             }
 
@@ -690,6 +900,7 @@ private enum class BlueprintPointerGestureMode {
     UNDECIDED,
     OPENING_DRAG,
     WALL_DRAG,
+    FURNITURE_PAINT,
     CANVAS_PAN,
     IGNORED_DRAG,
     MULTI_TOUCH
@@ -707,6 +918,10 @@ private fun BlueprintInteractiveCanvas(
     onOpeningDragMove: (worldX: Double, worldY: Double) -> Unit,
     onOpeningDragEnd: (worldX: Double, worldY: Double) -> Unit,
     onOpeningDragCancel: () -> Unit,
+    onFurniturePaintStart: (worldX: Double, worldY: Double) -> Unit,
+    onFurniturePaintMove: (worldX: Double, worldY: Double) -> Unit,
+    onFurniturePaintEnd: (worldX: Double, worldY: Double) -> Unit,
+    onFurniturePaintCancel: () -> Unit,
     onViewportChange: (zoom: Float, panX: Float, panY: Float) -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
@@ -736,6 +951,14 @@ private fun BlueprintInteractiveCanvas(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = SkyBlueDim.toArgb()
             textSize = wallLengthTextSizePx
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+    }
+    val furnitureLabelPaint = remember(labelTextSizePx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = TextDarkPrimary.toArgb()
+            textSize = labelTextSizePx
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
@@ -826,6 +1049,8 @@ private fun BlueprintInteractiveCanvas(
                             if (pressedChanges.size >= 2) {
                                 if (gestureMode == BlueprintPointerGestureMode.OPENING_DRAG) {
                                     onOpeningDragCancel()
+                                } else if (gestureMode == BlueprintPointerGestureMode.FURNITURE_PAINT) {
+                                    onFurniturePaintCancel()
                                 }
                                 if (gestureMode != BlueprintPointerGestureMode.MULTI_TOUCH) {
                                     hasViewportBaseline = false
@@ -883,7 +1108,9 @@ private fun BlueprintInteractiveCanvas(
                                 } else {
                                     null
                                 }
-                                val effectiveTouchSlopPx = if (activeCandidateOpeningId != null) {
+                                val isFurnitureMode = latestUiState.activeTool == BlueprintEditorTool.FURNITURE &&
+                                    !latestUiState.isSaving
+                                val effectiveTouchSlopPx = if (activeCandidateOpeningId != null || isFurnitureMode) {
                                     MemoryPalaceBlueprintGeometry.computeOpeningDragTouchSlopPx(
                                         baseTouchSlopPx = latestBaseTouchSlopPx,
                                         pixelsPerGridUnit = startTransform.pixelsPerGridUnit
@@ -905,6 +1132,10 @@ private fun BlueprintInteractiveCanvas(
                                             onWallDragStart(startSnap)
                                             BlueprintPointerGestureMode.WALL_DRAG
                                         }
+                                        isFurnitureMode -> {
+                                            onFurniturePaintStart(downWorldX, downWorldY)
+                                            BlueprintPointerGestureMode.FURNITURE_PAINT
+                                        }
                                         latestUiState.activeTool == BlueprintEditorTool.SELECT -> {
                                             BlueprintPointerGestureMode.CANVAS_PAN
                                         }
@@ -920,6 +1151,15 @@ private fun BlueprintInteractiveCanvas(
                                             transform = latestTransform
                                         )
                                         onOpeningDragMove(wx, wy)
+                                        change.consume()
+                                    }
+                                    BlueprintPointerGestureMode.FURNITURE_PAINT -> {
+                                        val (wx, wy) = MemoryPalaceBlueprintGeometry.screenToWorld(
+                                            screenX = change.position.x,
+                                            screenY = change.position.y,
+                                            transform = latestTransform
+                                        )
+                                        onFurniturePaintMove(wx, wy)
                                         change.consume()
                                     }
                                     BlueprintPointerGestureMode.CANVAS_PAN -> {
@@ -964,6 +1204,14 @@ private fun BlueprintInteractiveCanvas(
                                 )
                                 onOpeningDragEnd(finalWorldX, finalWorldY)
                             }
+                            BlueprintPointerGestureMode.FURNITURE_PAINT -> {
+                                val (finalWorldX, finalWorldY) = MemoryPalaceBlueprintGeometry.screenToWorld(
+                                    screenX = lastPos.x,
+                                    screenY = lastPos.y,
+                                    transform = currentTransform
+                                )
+                                onFurniturePaintEnd(finalWorldX, finalWorldY)
+                            }
                             BlueprintPointerGestureMode.WALL_DRAG -> {
                                 if (latestUiState.activeTool == BlueprintEditorTool.WALL) {
                                     val endSnap = MemoryPalaceBlueprintGeometry.snapScreenToClampedGridIntersection(
@@ -1005,7 +1253,8 @@ private fun BlueprintInteractiveCanvas(
                 uiState = uiState,
                 transform = transform,
                 labelPaint = labelPaint,
-                wallLengthPaint = wallLengthPaint
+                wallLengthPaint = wallLengthPaint,
+                furnitureLabelPaint = furnitureLabelPaint
             )
         }
 
@@ -1055,7 +1304,8 @@ private fun DrawScope.drawBlueprintScene(
     uiState: RoomBlueprintUiState,
     transform: BlueprintViewportTransform,
     labelPaint: Paint,
-    wallLengthPaint: Paint
+    wallLengthPaint: Paint,
+    furnitureLabelPaint: Paint
 ) {
     val dims = blueprint.dimensions
     val ppu = transform.pixelsPerGridUnit
@@ -1142,6 +1392,34 @@ private fun DrawScope.drawBlueprintScene(
         )
     }
 
+    // 2b. Draw Furniture footprints under walls & openings
+    val editingFurnitureId = uiState.furnitureDraft?.editingFurnitureId
+    for (item in blueprint.furniture) {
+        if (item.id == editingFurnitureId) continue
+        drawFurnitureFootprint(
+            cells = item.cells,
+            category = item.category,
+            isSelected = item.id == uiState.selectedFurnitureId,
+            isDraft = false,
+            isValid = true,
+            transform = transform,
+            furnitureLabelPaint = furnitureLabelPaint
+        )
+    }
+
+    val activeDraft = uiState.furnitureDraft
+    if (activeDraft != null && activeDraft.cells.isNotEmpty()) {
+        drawFurnitureFootprint(
+            cells = activeDraft.cells,
+            category = activeDraft.category,
+            isSelected = false,
+            isDraft = true,
+            isValid = activeDraft.validation.isValid,
+            transform = transform,
+            furnitureLabelPaint = furnitureLabelPaint
+        )
+    }
+
     // 3. Draw Walls (visibly interrupted by Doors & Windows)
     val baseWallStrokePx = (ppu * 0.22f).coerceIn(4f, 12f)
     for (wall in blueprint.walls) {
@@ -1212,6 +1490,107 @@ private fun DrawScope.drawBlueprintScene(
             radius = 6f,
             center = Offset(sx1, sy1)
         )
+    }
+}
+
+private fun DrawScope.drawFurnitureFootprint(
+    cells: List<BlueprintGridPoint>,
+    category: BlueprintFurnitureCategory,
+    isSelected: Boolean,
+    isDraft: Boolean,
+    isValid: Boolean,
+    transform: BlueprintViewportTransform,
+    furnitureLabelPaint: Paint
+) {
+    if (cells.isEmpty()) return
+    val ppu = transform.pixelsPerGridUnit
+    val cellSet = cells.toSet()
+    val baseColor = when {
+        isDraft && !isValid -> IndicatorAlert
+        isDraft -> SkyBluePrimary
+        else -> furnitureCategoryColor(category)
+    }
+    val fillAlpha = when {
+        isDraft -> 0.30f
+        isSelected -> 0.36f
+        else -> 0.22f
+    }
+    val outlineColor = when {
+        isSelected -> SkyBluePrimary
+        isDraft && !isValid -> IndicatorAlert
+        isDraft -> SkyBlueDim
+        else -> baseColor
+    }
+    val outerStrokeWidth = if (isSelected) 3.5f else 2.2f
+    val draftDash = if (isDraft) PathEffect.dashPathEffect(floatArrayOf(8f, 5f), 0f) else null
+
+    for (cell in cellSet) {
+        val left = transform.originScreenX + cell.x * ppu
+        val top = transform.originScreenY + cell.y * ppu
+        val right = left + ppu
+        val bottom = top + ppu
+        drawRect(
+            color = baseColor.copy(alpha = fillAlpha),
+            topLeft = Offset(left, top),
+            size = Size(ppu, ppu)
+        )
+
+        val topExposed = BlueprintGridPoint(cell.x, cell.y - 1) !in cellSet
+        val bottomExposed = BlueprintGridPoint(cell.x, cell.y + 1) !in cellSet
+        val leftExposed = BlueprintGridPoint(cell.x - 1, cell.y) !in cellSet
+        val rightExposed = BlueprintGridPoint(cell.x + 1, cell.y) !in cellSet
+
+        drawLine(
+            color = if (topExposed) outlineColor else baseColor.copy(alpha = 0.25f),
+            start = Offset(left, top),
+            end = Offset(right, top),
+            strokeWidth = if (topExposed) outerStrokeWidth else 1f,
+            pathEffect = if (topExposed) draftDash else null
+        )
+        drawLine(
+            color = if (bottomExposed) outlineColor else baseColor.copy(alpha = 0.25f),
+            start = Offset(left, bottom),
+            end = Offset(right, bottom),
+            strokeWidth = if (bottomExposed) outerStrokeWidth else 1f,
+            pathEffect = if (bottomExposed) draftDash else null
+        )
+        drawLine(
+            color = if (leftExposed) outlineColor else baseColor.copy(alpha = 0.25f),
+            start = Offset(left, top),
+            end = Offset(left, bottom),
+            strokeWidth = if (leftExposed) outerStrokeWidth else 1f,
+            pathEffect = if (leftExposed) draftDash else null
+        )
+        drawLine(
+            color = if (rightExposed) outlineColor else baseColor.copy(alpha = 0.25f),
+            start = Offset(right, top),
+            end = Offset(right, bottom),
+            strokeWidth = if (rightExposed) outerStrokeWidth else 1f,
+            pathEffect = if (rightExposed) draftDash else null
+        )
+    }
+
+    if (ppu >= 9f) {
+        val avgX = cellSet.sumOf { it.x }.toDouble() / cellSet.size
+        val avgY = cellSet.sumOf { it.y }.toDouble() / cellSet.size
+        val anchorCell = cellSet.minWithOrNull(
+            compareBy<BlueprintGridPoint> {
+                val dx = it.x - avgX
+                val dy = it.y - avgY
+                dx * dx + dy * dy
+            }.thenBy { abs(it.y) }.thenBy { abs(it.x) }
+        ) ?: return
+        val label = if (ppu >= 28f) {
+            furnitureCategoryShortLabel(category)
+        } else {
+            furnitureCategoryShortCode(category)
+        }
+        val textSizePx = (ppu * 0.42f).coerceIn(8f, 24f)
+        furnitureLabelPaint.color = if (isDraft && !isValid) IndicatorAlert.toArgb() else TextDarkPrimary.toArgb()
+        furnitureLabelPaint.textSize = textSizePx
+        val centerX = transform.originScreenX + (anchorCell.x + 0.5f) * ppu
+        val centerY = transform.originScreenY + (anchorCell.y + 0.5f) * ppu + textSizePx * 0.35f
+        drawContext.canvas.nativeCanvas.drawText(label, centerX, centerY, furnitureLabelPaint)
     }
 }
 
@@ -1459,6 +1838,7 @@ private fun BlueprintBottomInspectorBar(
     blueprint: RoomBlueprint,
     selectedWall: BlueprintWall?,
     selectedOpening: BlueprintWallOpening?,
+    selectedFurniture: BlueprintFurnitureItem?,
     openingDragPreview: OpeningDragPreviewState?,
     isSaving: Boolean,
     onEditWall: (BlueprintWall) -> Unit,
@@ -1467,7 +1847,9 @@ private fun BlueprintBottomInspectorBar(
     onDeleteWall: (BlueprintWall) -> Unit,
     onResizeOpening: (BlueprintWallOpening, Int) -> Unit,
     onEditOpening: (BlueprintWallOpening) -> Unit,
-    onDeleteOpening: (BlueprintWallOpening) -> Unit
+    onDeleteOpening: (BlueprintWallOpening) -> Unit,
+    onEditFurniture: (BlueprintFurnitureItem) -> Unit,
+    onDeleteFurniture: (BlueprintFurnitureItem) -> Unit
 ) {
     Surface(
         color = SurfaceWhite,
@@ -1658,6 +2040,58 @@ private fun BlueprintBottomInspectorBar(
                     }
                 }
 
+                selectedFurniture != null -> {
+                    val tilesLabel = "${selectedFurniture.tileCount} tile${if (selectedFurniture.tileCount == 1) "" else "s"}"
+                    val actionLabel = if (selectedFurniture.category.isSingleTileFixed) "Move" else "Edit Shape"
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "${selectedFurniture.category.displayLabel} · $tilesLabel",
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            letterSpacing = 0.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextDarkPrimary,
+                            modifier = Modifier.testTag("blueprint_selected_furniture_summary")
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onEditFurniture(selectedFurniture) },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_furniture_edit")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(actionLabel, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onDeleteFurniture(selectedFurniture) },
+                                enabled = !isSaving,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = IndicatorAlert),
+                                border = BorderStroke(1.dp, IndicatorAlert.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("blueprint_selected_furniture_delete")
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Delete", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 else -> {
                     val doorCount = blueprint.openings.count { it.type == BlueprintOpeningType.DOOR }
                     val windowCount = blueprint.openings.count { it.type == BlueprintOpeningType.WINDOW }
@@ -1671,12 +2105,17 @@ private fun BlueprintBottomInspectorBar(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Walls: ${blueprint.walls.size} · Doors: $doorCount · Windows: $windowCount",
+                            text = "Walls: ${blueprint.walls.size} · Doors: $doorCount · Windows: $windowCount · Furniture: ${blueprint.furniture.size}",
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
                             letterSpacing = 0.sp,
                             fontWeight = FontWeight.Medium,
-                            color = TextDarkPrimary
+                            color = TextDarkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
                         Text(
                             text = "1 sq = 1 ft (12 in)",
@@ -1718,7 +2157,7 @@ private fun RoomDimensionsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Set positive whole grid units (1 grid unit = 1 ft = 12 in). Shrinking below existing walls is blocked to prevent data loss.",
+                    text = "Set positive whole grid units (1 grid unit = 1 ft = 12 in). Shrinking below existing walls or furniture is blocked to prevent data loss.",
                     fontSize = 12.sp,
                     color = TextDarkSecondary
                 )
