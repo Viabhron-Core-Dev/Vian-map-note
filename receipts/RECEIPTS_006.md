@@ -277,3 +277,28 @@
 * **Known issues / follow-up**:
   - Export/push workspace to `Viabhron-Core-Dev/Vian-map-note` `main` to run GitHub Actions (`:app:compileDebugKotlin`, `:app:prepareRobolectricDependencies`, `:app:testDebugUnitTest`, `:app:lintDebug`, `:app:assembleDebug`). Physical-device QA for Stage 3B and Stage 3C remains pending after CI passes.
 
+---
+
+### Entry — 2026-12-21T14:30:00-08:00 (Option B: Restore `.env.example`, Fix Run `#34` Unit-Test Compile Errors & Run Full Local Verification)
+* **Timestamp**: 2026-12-21T14:30:00-08:00
+* **Requested**: Execute Option B: restore `/.env.example` to match GitHub `main` (`8609a88b1c`), fix the two `:app:compileDebugUnitTestKotlin` compile errors blocking Run `#34`, run `:app:testDebugUnitTest`, `:app:lintDebug`, and `compile_applet` (`assembleDebug`), keep KSP-generated `app/schemas/com.example.data.db.AppDatabase/10.json`, and log results.
+* **Exact files touched**:
+  - `.env.example`
+  - `app/src/test/java/com/example/MemoryPalacePhase2RepositoryAndMigrationTest.kt`
+  - `app/src/test/java/com/example/MemoryPalacePhase3CFurnitureTest.kt`
+  - `receipts/RECEIPTS_006.md`
+  - *(Generated earlier by KSP during `compile_applet`)* `app/schemas/com.example.data.db.AppDatabase/10.json`
+* **What was actually done**:
+  - Restored `.env.example` to the exact commented 7-line template on `Viabhron-Core-Dev/Vian-map-note` `main` (`# GEMINI_API_KEY=MY_GEMINI_API_KEY`) so no dummy API key is packaged into `BuildConfig`.
+  - Added the 3 missing Stage 3C imports (`MemoryPalaceFurnitureEntity`, `MemoryPalaceFurnitureCellEntity`, `BlueprintFurnitureItem`) in `MemoryPalacePhase2RepositoryAndMigrationTest.kt`.
+  - Replaced `outing?.totalAmountMinor` with `outing?.totalMinorUnits` at `MemoryPalacePhase3CFurnitureTest.kt:559`.
+  - Left `BLUEPRINT.md` Stage 3C status unchecked (`[ ]`) because 1 unit test failed at runtime.
+* **How it was verified**:
+  - Local `./gradlew :app:testDebugUnitTest --console=plain --no-daemon`: `:app:compileDebugKotlin` and `:app:compileDebugUnitTestKotlin` succeeded; **268 tests completed, 267 passed, 1 failed** (`MemoryPalacePhase3CFurnitureTest.furn03_authenticV9ToV10MigrationConstraintsAndReopenPersistence` failed at line 589: `Expected SQLiteConstraintException for duplicate (roomId, cellX, cellY)`).
+  - Local `./gradlew :app:lintDebug --console=plain --no-daemon`: `BUILD SUCCESSFUL`.
+  - Local `compile_applet` (`assembleDebug`): `Build succeeded - the applet is compiled`.
+* **Deviations from request**:
+  - Halted before modifying `app/src/main/java/com/example/data/db/MemoryPalaceBlueprintEntities.kt` (secondary production file not approved in Option B) to fix the `furn03` `@Upsert` failure.
+* **Known issues / follow-up**:
+  - **Root cause of `furn03` failure**: `MemoryPalaceBlueprintDao.upsertFurnitureCells` (`MemoryPalaceBlueprintEntities.kt:530`) is annotated with `@Upsert`. Room 2.7.0's `EntityUpsertAdapter` catches `SQLiteConstraintException` (`2067` `SQLITE_CONSTRAINT_UNIQUE` on `index_mp_furniture_cells_roomId_cellX_cellY`) and silently attempts an `UPDATE WHERE furnitureId=? AND cellX=? AND cellY=?` (affecting 0 rows) without throwing — which both fails `furn03` line 589 and could silently drop conflicting cell inserts in production instead of aborting the transaction. Requires user permission to change `@Upsert` on `upsertFurnitureCells` to `@Insert(onConflict = OnConflictStrategy.ABORT)`.
+

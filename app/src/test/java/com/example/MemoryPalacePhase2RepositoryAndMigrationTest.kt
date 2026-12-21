@@ -9,9 +9,12 @@ import com.example.data.db.AppDatabase
 import com.example.data.db.AppDatabaseContract
 import com.example.data.db.HabitRecordEntity
 import com.example.data.db.MemoryPalaceBlueprintEntity
+import com.example.data.db.MemoryPalaceFurnitureCellEntity
+import com.example.data.db.MemoryPalaceFurnitureEntity
 import com.example.data.db.MemoryPalaceOpeningEntity
 import com.example.data.db.MemoryPalaceWallEntity
 import com.example.data.memorypalace.BlueprintDoorOpening
+import com.example.data.memorypalace.BlueprintFurnitureItem
 import com.example.data.memorypalace.BlueprintGridPoint
 import com.example.data.memorypalace.BlueprintOpeningType
 import com.example.data.memorypalace.BlueprintRoomDimensions

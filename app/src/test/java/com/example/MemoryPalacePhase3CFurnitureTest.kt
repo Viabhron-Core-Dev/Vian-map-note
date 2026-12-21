@@ -556,7 +556,7 @@ class MemoryPalacePhase3CFurnitureTest {
         assertEquals("Observatory Hill", db1.userPlaceDao().getPlaceById("p_v9")?.name)
         assertEquals("Furniture Notes", db1.notesDao().getNoteWithItemsById("n_v9")?.note?.title)
         assertEquals("Done", db1.habitsDao().getRecordsForHabit("h_v9").single().note)
-        assertEquals(4500L, db1.expenseDao().getOutingWithItemsById("out_v9")?.outing?.totalAmountMinor)
+        assertEquals(4500L, db1.expenseDao().getOutingWithItemsById("out_v9")?.outing?.totalMinorUnits)
 
         val mpRepo1 = MemoryPalaceRepository(db1.memoryPalaceDao(), clock = { nowMs + 1000L })
         val repo1 = MemoryPalaceBlueprintRepository(db1.memoryPalaceDao(), db1.memoryPalaceBlueprintDao(), clock = { nowMs + 1000L })
