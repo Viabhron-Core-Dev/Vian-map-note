@@ -587,45 +587,6 @@ fun MemoryPalaceCreateEntityDialog(
 }
 
 @Composable
-fun MemoryPalace3dPlannedDialog(
-    roomName: String,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("mp_3d_planned_dialog"),
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.ViewInAr,
-                contentDescription = null,
-                tint = MpTealAccent
-            )
-        },
-        title = {
-            Text(text = stringResource(id = R.string.mp_3d_planned_title))
-        },
-        text = {
-            Text(
-                text = stringResource(id = R.string.mp_3d_planned_body, roomName),
-                color = TextDarkSecondary,
-                fontSize = 14.sp,
-                lineHeight = 20.sp
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("mp_3d_planned_ok_button")
-            ) {
-                Text(text = stringResource(id = R.string.notes_action_ok))
-            }
-        }
-    )
-}
-
-@Composable
 fun MemoryPalaceExploreContent(
     uiState: MemoryPalaceWorkspaceUiState,
     onToggleArea: (String) -> Unit,
@@ -633,7 +594,7 @@ fun MemoryPalaceExploreContent(
     onToggleFloor: (String) -> Unit,
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
-    onOpenPlanned3dView: (String) -> Unit,
+    onOpen3dView: (roomId: String, roomName: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (uiState.isLoading) {
@@ -761,7 +722,7 @@ fun MemoryPalaceExploreContent(
                 onToggleFloor = onToggleFloor,
                 onFocusScope = onFocusScope,
                 onOpenRoomBlueprint = onOpenRoomBlueprint,
-                onOpenPlanned3dView = onOpenPlanned3dView
+                onOpen3dView = onOpen3dView
             )
         }
 
@@ -782,7 +743,7 @@ fun MemoryPalaceExploreContent(
                     onToggleFloor = onToggleFloor,
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpenPlanned3dView = onOpenPlanned3dView
+                    onOpen3dView = onOpen3dView
                 )
             }
         }
@@ -802,7 +763,7 @@ fun MemoryPalaceExploreContent(
                     onToggleFloor = onToggleFloor,
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpenPlanned3dView = onOpenPlanned3dView
+                    onOpen3dView = onOpen3dView
                 )
             }
         }
@@ -824,7 +785,7 @@ fun MemoryPalaceExploreContent(
                         onFocusScope(MemoryPalaceHierarchyScope.Room(room.id, room.name))
                     },
                     onOpenBlueprint = { onOpenRoomBlueprint(room.id) },
-                    onOpen3dView = { onOpenPlanned3dView(room.name) }
+                    onOpen3dView = { onOpen3dView(room.id, room.name) }
                 )
                 HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
             }
@@ -878,7 +839,7 @@ private fun LazyListScope.exploreAreaItems(
     onToggleFloor: (String) -> Unit,
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
-    onOpenPlanned3dView: (String) -> Unit
+    onOpen3dView: (roomId: String, roomName: String) -> Unit
 ) {
     val area = areaNode.area
     val isExpanded = area.id in expandedAreaIds
@@ -918,7 +879,7 @@ private fun LazyListScope.exploreAreaItems(
                     onToggleFloor = onToggleFloor,
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpenPlanned3dView = onOpenPlanned3dView
+                    onOpen3dView = onOpen3dView
                 )
             }
         }
@@ -937,7 +898,7 @@ private fun LazyListScope.exploreBuildingItems(
     onToggleFloor: (String) -> Unit,
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
-    onOpenPlanned3dView: (String) -> Unit
+    onOpen3dView: (roomId: String, roomName: String) -> Unit
 ) {
     val building = buildingNode.building
     val isExpanded = building.id in expandedBuildingIds
@@ -977,7 +938,7 @@ private fun LazyListScope.exploreBuildingItems(
                     onToggleFloor = onToggleFloor,
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpenPlanned3dView = onOpenPlanned3dView
+                    onOpen3dView = onOpen3dView
                 )
             }
         }
@@ -994,7 +955,7 @@ private fun LazyListScope.exploreFloorItems(
     onToggleFloor: (String) -> Unit,
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
-    onOpenPlanned3dView: (String) -> Unit
+    onOpen3dView: (roomId: String, roomName: String) -> Unit
 ) {
     val floor = floorNode.floor
     val isExpanded = floor.id in expandedFloorIds
@@ -1034,7 +995,7 @@ private fun LazyListScope.exploreFloorItems(
                         onFocusScope(MemoryPalaceHierarchyScope.Room(room.id, room.name))
                     },
                     onOpenBlueprint = { onOpenRoomBlueprint(room.id) },
-                    onOpen3dView = { onOpenPlanned3dView(room.name) }
+                    onOpen3dView = { onOpen3dView(room.id, room.name) }
                 )
                 HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
             }
@@ -1346,7 +1307,7 @@ fun MemoryPalaceSearchContent(
     uiState: MemoryPalaceWorkspaceUiState,
     onQueryChange: (String) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
-    onOpenPlanned3dView: (String) -> Unit,
+    onOpen3dView: (roomId: String, roomName: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val results = remember(uiState.hierarchy, uiState.searchQuery, uiState.blueprintSummariesByRoomId) {
@@ -1482,9 +1443,11 @@ fun MemoryPalaceSearchContent(
                         }
                         if (result.roomId != null) {
                             OutlinedButton(
-                                onClick = { onOpenPlanned3dView(result.name) },
+                                onClick = { onOpen3dView(result.roomId, result.name) },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.heightIn(min = 38.dp)
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .testTag("mp_search_open_3d_${result.roomId}")
                             ) {
                                 Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
                             }

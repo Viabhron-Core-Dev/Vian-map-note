@@ -318,15 +318,20 @@ class MemoryPalacePhase3WorkspaceTest {
         composeRule.onNodeWithText("14 × 10 ft · 0 walls · 0 openings").assertIsDisplayed()
         composeRule.onNodeWithText("Blueprint ready to initialize").assertIsDisplayed()
 
-        // 3D View opens honest Phase 7 planned dialog
+        // 3D View opens the real read-only 3D Room Viewer (no fictional room constructed for empty blueprint)
         composeRule.onNodeWithTag("mp_open_3d_${room.roomId}").performClick()
         waitForUiCondition {
-            composeRule.onAllNodesWithTag("mp_3d_planned_dialog").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("mp_3d_viewer_root").fetchSemanticsNodes().isNotEmpty() &&
+                (composeRule.onAllNodesWithTag("mp_3d_empty_state").fetchSemanticsNodes().isNotEmpty() ||
+                    composeRule.onAllNodesWithTag("mp_3d_gles_unavailable").fetchSemanticsNodes().isNotEmpty())
         }
-        composeRule.onNodeWithTag("mp_3d_planned_ok_button").performClick()
+        assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "ROOM_3D_OPENED" })
+        composeRule.onNodeWithTag("mp_3d_back_button").performClick()
         waitForUiCondition {
-            composeRule.onAllNodesWithTag("mp_3d_planned_dialog").fetchSemanticsNodes().isEmpty()
+            composeRule.onAllNodesWithTag("mp_3d_viewer_root").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithTag("mp_explore_tree").fetchSemanticsNodes().isNotEmpty()
         }
+        assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "ROOM_3D_CLOSED" })
 
         // Blueprint launches directly into RoomBlueprintEditorScreen
         composeRule.onNodeWithTag("mp_open_blueprint_${room.roomId}").performClick()

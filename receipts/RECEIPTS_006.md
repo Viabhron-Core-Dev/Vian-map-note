@@ -325,3 +325,46 @@
 * **Known issues / follow-up**:
   - Export/push workspace to `Viabhron-Core-Dev/Vian-map-note` `main` (including `app/schemas/com.example.data.db.AppDatabase/10.json`) to confirm green GitHub Actions CI run, then perform physical-device QA for Stage 3B and Stage 3C.
 
+---
+
+### Entry — 2026-12-22T11:12:00-08:00 (Memory Palace — First Read-Only GLES 2.0 3D Room Viewer)
+* **Timestamp**: 2026-12-22T11:12:00-08:00
+* **Requested**: Perform source audit against `Viabhron-Core-Dev/Vian-map-note` `main` and implement the first usable, read-only OpenGL ES 2.0 3D Room Viewer for Memory Palace targeting Xiaomi Redmi A5 (3GB RAM), replacing the planned-3D placeholder route without altering DB schema, dependencies, or the 2D editor.
+* **Exact files touched**:
+  - Added:
+    - `app/src/main/java/com/example/data/memorypalace/Room3dSceneModels.kt`
+    - `app/src/main/java/com/example/data/memorypalace/Room3dSceneBuilder.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dCamera.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dGlSupport.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dRenderer.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dGlSurfaceView.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dViewerScreen.kt`
+    - `app/src/test/java/com/example/Room3dSceneBuilderTest.kt`
+  - Modified:
+    - `app/src/main/AndroidManifest.xml`
+    - `app/src/main/res/values/strings.xml`
+    - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceComponents.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceViewModel.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceHostScreen.kt`
+    - `app/src/test/java/com/example/MemoryPalacePhase3WorkspaceTest.kt`
+    - `BLUEPRINT.md`
+    - `receipts/RECEIPTS_006.md`
+* **What was actually done**:
+  - Confirmed 164/164 remote tracked blobs matched local workspace at HEAD `8bf9f251b921659131003e3b41446d43f5ae217d` prior to edits (only gitignored `.env`, `debug.keystore`, `debug.keystore.base64` differed locally).
+  - Implemented immutable pure-Kotlin `Room3dSceneBuilder` preserving blueprint dimensions, wall endpoints/thickness (diagonal & incomplete walls unclosed), genuine door/window opening gaps, exact 1x1 furniture cells, floor slab/grid, and shared `[0..1]^3` unit cube meshes using display-only vertical defaults.
+  - Implemented `Room3dCamera` (clamped pitch `14..82` deg, clamped distance and pan, 1-finger orbit, 2-finger pan, pinch zoom).
+  - Implemented GLES 2.0 `Room3dGlSupport`, `Room3dRenderer` (`onSurfaceCreated` rebuild on context loss, zero per-frame allocations, opaque pass then back-to-front sorted translucent furniture pass with restored depth write/blend, idempotent `releaseGpuResources`/`clearReferences`), `Room3dGlSurfaceView` (`RENDERMODE_WHEN_DIRTY`, `preserveEGLContextOnPause = false`, 8-8-8-8/16-bit EGL config, non-blocking `beginTeardown`), and `Room3dViewerScreen` (`ContextCompat.getMainExecutor` for minSdk 24, `Dispatchers.IO` load via `MemoryPalaceBlueprintRepository.loadBlueprint`, `Dispatchers.Default` scene build, runtime GLES 2.0 gate, loading/empty/error/unavailable states, `DiagnosticRepository` logging).
+  - Replaced `MemoryPalace3dPlannedDialog` and `onOpenPlanned3dView` with `(roomId, roomName)` `onOpen3dView` routing in `MemoryPalaceHostScreen` / `MemoryPalaceWorkspaceComponents` / `MemoryPalaceWorkspaceViewModel`.
+  - Declared `<uses-feature android:glEsVersion="0x00020000" android:required="false" />` in `AndroidManifest.xml` and replaced placeholder 3D strings in `strings.xml`.
+  - Added 5 unit tests in `Room3dSceneBuilderTest.kt` and updated `MemoryPalacePhase3WorkspaceTest.mp3a_04`.
+  - Secret scan found `0` hardcoded API keys or literal signing passwords in source/config files.
+* **How it was verified**:
+  - Local `./gradlew :app:testDebugUnitTest :app:lintDebug --console=plain`: `BUILD SUCCESSFUL`; JUnit XMLs parsed -> **19 suites, 273 tests, 0 failures, 0 errors, 0 skipped**.
+  - Local Lint (`app/build/reports/lint-results-debug.xml`): **0 errors, 73 warnings** (unchanged pre-existing baseline), **0 issues** in any `Room3d*` file.
+  - Local `compile_applet` (`assembleDebug`): `Build succeeded - the applet is compiled` (`app/build/outputs/apk/debug/app-debug.apk`, `77,779,396` bytes).
+  - **Not tested on physical Xiaomi Redmi A5 (3GB RAM) hardware** (actual GLES 2.0 visual output, frame rate, gestures, EGL context-loss recovery, and RAM behavior require on-device QA).
+* **Deviations from request**:
+  - None. Fixed two intermediate issues caught during verification: `loadBlueprint` returns `Result<RoomBlueprint>`, `MpTealAccent` is private (used `MaterialTheme.colorScheme.primary`), `Room3dSceneBuilderTest` zoom-out spike filter expectation, and `viewContext.mainExecutor` replaced with `ContextCompat.getMainExecutor(viewContext)` for `minSdk 24`.
+* **Known issues / follow-up**:
+  - Push/export changes to GitHub (`Viabhron-Core-Dev/Vian-map-note` `main`) to confirm green CI run and execute physical-device QA on Xiaomi Redmi A5 (3GB RAM).
+  - Read-only initial viewer uses display-only vertical heights (no stored wall/door/window/furniture heights) and per-cell unit cuboids for multi-tile furniture (no merged outer shell optimization yet).

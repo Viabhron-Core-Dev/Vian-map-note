@@ -341,6 +341,17 @@
     <string name="mp_search_prompt_subtitle">Find Areas, Buildings, Floors, or Rooms by name or path. Linked Notes &amp; Tasks search is planned for Phase 6.</string>
     <string name="mp_search_empty_title">No matching spaces</string>
     <string name="mp_search_empty_subtitle">Try another name or hierarchy path.</string>
-    <string name="mp_3d_planned_title">3D View — Planned (Phase 7)</string>
-    <string name="mp_3d_planned_body">Interactive 3D visualization for \"%1$s\" is scheduled for Phase 7. No 3D renderer is initialized during Memory Palace browsing or Blueprint editing.</string>
+    <!-- Memory Palace: Read-only 3D Room Viewer (GLES 2.0) -->
+    <string name="mp_3d_back_cd">Back to Memory Palace</string>
+    <string name="mp_3d_back_action">Back to Memory Palace</string>
+    <string name="mp_3d_reset_camera_cd">Reset 3D camera view</string>
+    <string name="mp_3d_loading_label">Preparing 3D room…</string>
+    <string name="mp_3d_empty_title">Room Not Ready for 3D</string>
+    <string name="mp_3d_missing_blueprint">No saved blueprint was found for this room.</string>
+    <string name="mp_3d_error_title">Could Not Open 3D View</string>
+    <string name="mp_3d_load_error_fallback">Unable to load the selected room blueprint for 3D viewing.</string>
+    <string name="mp_3d_render_error_fallback">OpenGL ES 2.0 could not render this room on the current device.</string>
+    <string name="mp_3d_unavailable_title">3D View Unavailable</string>
+    <string name="mp_3d_unavailable_body">This device does not support OpenGL ES 2.0, which is required for the read-only 3D room viewer. You can keep using the 2D Blueprint Editor normally.</string>
+    <string name="mp_3d_controls_hint">1-finger drag: orbit · 2-finger drag: pan · Pinch: zoom</string>
 </resources>

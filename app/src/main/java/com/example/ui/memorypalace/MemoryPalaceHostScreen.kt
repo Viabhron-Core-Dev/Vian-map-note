@@ -87,6 +87,8 @@ fun MemoryPalaceHostScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeBlueprintRoomId by rememberSaveable { mutableStateOf<String?>(null) }
+    var active3dRoomId by rememberSaveable { mutableStateOf<String?>(null) }
+    var active3dRoomName by rememberSaveable { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         DiagnosticRepository.log(
@@ -149,9 +151,23 @@ fun MemoryPalaceHostScreen(
         return
     }
 
+    val selected3dRoomId = active3dRoomId
+    if (selected3dRoomId != null) {
+        Room3dViewerScreen(
+            roomId = selected3dRoomId,
+            initialRoomName = active3dRoomName.orEmpty(),
+            blueprintRepository = blueprintRepository,
+            onNavigateBack = {
+                active3dRoomId = null
+                active3dRoomName = null
+            },
+            modifier = modifier
+        )
+        return
+    }
+
     BackHandler {
         when {
-            uiState.planned3dRoomName != null -> workspaceViewModel.dismissPlanned3dDialog()
             uiState.createDialog != null -> workspaceViewModel.dismissCreateDialog()
             uiState.showPlusMenu -> workspaceViewModel.dismissPlusMenu()
             uiState.activeTab != MemoryPalaceBottomTab.EXPLORE -> {
@@ -224,7 +240,10 @@ fun MemoryPalaceHostScreen(
                         onToggleFloor = { workspaceViewModel.toggleFloorExpanded(it) },
                         onFocusScope = { workspaceViewModel.setFocusedScope(it) },
                         onOpenRoomBlueprint = { activeBlueprintRoomId = it },
-                        onOpenPlanned3dView = { workspaceViewModel.openPlanned3dDialog(it) },
+                        onOpen3dView = { roomId, roomName ->
+                            active3dRoomId = roomId
+                            active3dRoomName = roomName
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -240,7 +259,10 @@ fun MemoryPalaceHostScreen(
                         uiState = uiState,
                         onQueryChange = { workspaceViewModel.updateSearchQuery(it) },
                         onOpenRoomBlueprint = { activeBlueprintRoomId = it },
-                        onOpenPlanned3dView = { workspaceViewModel.openPlanned3dDialog(it) },
+                        onOpen3dView = { roomId, roomName ->
+                            active3dRoomId = roomId
+                            active3dRoomName = roomName
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -282,14 +304,6 @@ fun MemoryPalaceHostScreen(
             onLevelIndexChange = { workspaceViewModel.updateCreateDialogLevelIndex(it) },
             onSubmit = { workspaceViewModel.submitCreateDialog() },
             onDismiss = { workspaceViewModel.dismissCreateDialog() }
-        )
-    }
-
-    val planned3dRoom = uiState.planned3dRoomName
-    if (planned3dRoom != null) {
-        MemoryPalace3dPlannedDialog(
-            roomName = planned3dRoom,
-            onDismiss = { workspaceViewModel.dismissPlanned3dDialog() }
         )
     }
 }

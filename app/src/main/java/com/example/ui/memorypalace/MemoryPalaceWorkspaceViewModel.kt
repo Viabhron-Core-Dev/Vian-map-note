@@ -132,7 +132,6 @@ data class MemoryPalaceWorkspaceUiState(
     val searchQuery: String = "",
     val showPlusMenu: Boolean = false,
     val createDialog: MemoryPalaceCreateDialogState? = null,
-    val planned3dRoomName: String? = null,
     val autoExpandCreatedNodes: Boolean = true,
     val showExploreSummaryStrip: Boolean = true,
     val errorMessage: String? = null,
@@ -1002,14 +1001,6 @@ class MemoryPalaceWorkspaceViewModel(
                 errorMessage = if (dialog == null) message else state.errorMessage
             )
         }
-    }
-
-    fun openPlanned3dDialog(roomName: String) {
-        _uiState.update { it.copy(planned3dRoomName = roomName) }
-    }
-
-    fun dismissPlanned3dDialog() {
-        _uiState.update { it.copy(planned3dRoomName = null) }
     }
 
     fun dismissStatusMessage() {
