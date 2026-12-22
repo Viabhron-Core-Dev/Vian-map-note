@@ -302,3 +302,26 @@
 * **Known issues / follow-up**:
   - **Root cause of `furn03` failure**: `MemoryPalaceBlueprintDao.upsertFurnitureCells` (`MemoryPalaceBlueprintEntities.kt:530`) is annotated with `@Upsert`. Room 2.7.0's `EntityUpsertAdapter` catches `SQLiteConstraintException` (`2067` `SQLITE_CONSTRAINT_UNIQUE` on `index_mp_furniture_cells_roomId_cellX_cellY`) and silently attempts an `UPDATE WHERE furnitureId=? AND cellX=? AND cellY=?` (affecting 0 rows) without throwing — which both fails `furn03` line 589 and could silently drop conflicting cell inserts in production instead of aborting the transaction. Requires user permission to change `@Upsert` on `upsertFurnitureCells` to `@Insert(onConflict = OnConflictStrategy.ABORT)`.
 
+---
+
+### Entry — 2026-12-22T02:27:00-08:00 (Stage 3C — Fix `upsertFurnitureCells` `@Upsert` Conflict-Swallow Defect & Verify Full Suite)
+* **Timestamp**: 2026-12-22T02:27:00-08:00
+* **Requested**: Implement the approved fix in `app/src/main/java/com/example/data/db/MemoryPalaceBlueprintEntities.kt` (`@Upsert` -> `@Insert(onConflict = OnConflictStrategy.ABORT)` on `upsertFurnitureCells`), verify tests, lint, and APK build thoroughly, and update `BLUEPRINT.md` and `receipts/RECEIPTS_006.md`.
+* **Exact files touched**:
+  - `app/src/main/java/com/example/data/db/MemoryPalaceBlueprintEntities.kt`
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_006.md`
+* **What was actually done**:
+  - Audited all 3 production callers (`insertFurnitureWithCellsTransaction`, `replaceFurnitureCellsTransaction`, `replaceBlueprintStateTransaction`) and repository callers (`addFurniture`, `updateFurnitureFootprint`, `restoreBlueprintSnapshot`) confirming every call inserts either fresh UUID cells or post-delete normalized cells inside `@Transaction`.
+  - Added `androidx.room.Insert` and `androidx.room.OnConflictStrategy` imports (retained `androidx.room.Upsert` for other DAO methods), kept method name `upsertFurnitureCells`, replaced `@Upsert` with `@Insert(onConflict = OnConflictStrategy.ABORT)`, and added a concise rationale comment.
+  - Updated `BLUEPRINT.md` Stage 3C status to `[x]` (verified locally; pending GitHub Actions CI re-run and physical-device QA) and appended the 2026-12-22 ledger entry.
+* **How it was verified**:
+  - **Local Gradle unit tests**: `./gradlew :app:testDebugUnitTest --console=plain --no-daemon` hit an RPC stream disconnect after writing all 18 JUnit XML reports (`Dec 22 10:19:20Z`–`10:20:13Z`); parsed every XML report directly -> **268 tests run, 268 passed, 0 failures, 0 errors, 0 skipped** (`MemoryPalacePhase3CFurnitureTest`: 5/5, `MemoryPalacePhase2RepositoryAndMigrationTest`: 8/8).
+  - **Local Android Lint**: `./gradlew :app:lintDebug --console=plain` -> `BUILD SUCCESSFUL` (`lint-results-debug.xml`: `0` errors, `73` pre-existing warnings, `0` issues in touched files).
+  - **Local Debug APK build**: `compile_applet` (`assembleDebug`) -> `Build succeeded - the applet is compiled` (`app/build/outputs/apk/debug/app-debug.apk`, `77,048,863` bytes).
+  - **Not tested on physical device / not pushed to GitHub Actions CI**.
+* **Deviations from request**:
+  - None — surgical single-file production change (`MemoryPalaceBlueprintEntities.kt`) plus blueprint/receipt updates.
+* **Known issues / follow-up**:
+  - Export/push workspace to `Viabhron-Core-Dev/Vian-map-note` `main` (including `app/schemas/com.example.data.db.AppDatabase/10.json`) to confirm green GitHub Actions CI run, then perform physical-device QA for Stage 3B and Stage 3C.
+

@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
@@ -527,7 +529,9 @@ interface MemoryPalaceBlueprintDao {
     @Upsert
     suspend fun upsertFurnitureList(items: List<MemoryPalaceFurnitureEntity>)
 
-    @Upsert
+    // Must use ABORT instead of @Upsert: Room's EntityUpsertAdapter catches SQLITE_CONSTRAINT_UNIQUE
+    // on (roomId, cellX, cellY) and silently attempts an UPDATE affecting 0 rows for another furnitureId.
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun upsertFurnitureCells(cells: List<MemoryPalaceFurnitureCellEntity>)
 
     @Query("SELECT * FROM mp_room_furniture WHERE roomId = :roomId ORDER BY sortOrder ASC, createdAt ASC, id ASC")
