@@ -73,12 +73,22 @@ class Room3dRenderer(
     private var floorGridVbo: Int = 0
     private var floorGridVertexCount: Int = 0
 
+    private var roomBoundaryVbo: Int = 0
+    private var roomBoundaryVertexCount: Int = 0
+
     private var wallVbo: Int = 0
     private var wallIbo: Int = 0
     private var wallIndexCount: Int = 0
 
     private var wallEdgeVbo: Int = 0
     private var wallEdgeVertexCount: Int = 0
+
+    private var windowFrameVbo: Int = 0
+    private var windowFrameIbo: Int = 0
+    private var windowFrameIndexCount: Int = 0
+
+    private var windowFrameEdgeVbo: Int = 0
+    private var windowFrameEdgeVertexCount: Int = 0
 
     private var unitCubeFillVbo: Int = 0
     private var unitCubeFillIbo: Int = 0
@@ -175,10 +185,13 @@ class Room3dRenderer(
         try {
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-            val eye = camera.computeEyePosition()
+            camera.updateResolvedEyePosition()
+            val eyeX = camera.resolvedEyeX
+            val eyeY = camera.resolvedEyeY
+            val eyeZ = camera.resolvedEyeZ
             Matrix.setLookAtM(
                 viewMatrix, 0,
-                eye.x, eye.y, eye.z,
+                eyeX, eyeY, eyeZ,
                 camera.targetX, camera.targetY, camera.targetZ,
                 0f, 1f, 0f
             )
@@ -190,9 +203,9 @@ class Room3dRenderer(
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             GLES20.glEnable(GLES20.GL_CULL_FACE)
 
-            // Slight polygon offset pushes filled faces behind coplanar grid/edge lines.
+            // Slight polygon offset pushes filled faces behind coplanar grid/boundary/edge lines.
             GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL)
-            GLES20.glPolygonOffset(1.0f, 1.0f)
+            GLES20.glPolygonOffset(1.0f, 2.0f)
 
             if (floorIndexCount > 0) {
                 drawLitMesh(
@@ -212,6 +225,15 @@ class Room3dRenderer(
                     color = Room3dDisplayDefaults.WALL_COLOR
                 )
             }
+            if (windowFrameIndexCount > 0) {
+                drawLitMesh(
+                    vbo = windowFrameVbo,
+                    ibo = windowFrameIbo,
+                    indexCount = windowFrameIndexCount,
+                    mvp = vpMatrix,
+                    color = Room3dDisplayDefaults.WINDOW_FRAME_COLOR
+                )
+            }
             GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL)
 
             if (floorGridVertexCount > 0) {
@@ -223,6 +245,15 @@ class Room3dRenderer(
                     width = 1.0f
                 )
             }
+            if (roomBoundaryVertexCount > 0) {
+                drawLines(
+                    vbo = roomBoundaryVbo,
+                    vertexCount = roomBoundaryVertexCount,
+                    mvp = vpMatrix,
+                    color = Room3dDisplayDefaults.ROOM_BOUNDARY_COLOR,
+                    width = 2.6f
+                )
+            }
             if (wallEdgeVertexCount > 0) {
                 drawLines(
                     vbo = wallEdgeVbo,
@@ -232,11 +263,20 @@ class Room3dRenderer(
                     width = 1.5f
                 )
             }
+            if (windowFrameEdgeVertexCount > 0) {
+                drawLines(
+                    vbo = windowFrameEdgeVbo,
+                    vertexCount = windowFrameEdgeVertexCount,
+                    mvp = vpMatrix,
+                    color = Room3dDisplayDefaults.WINDOW_FRAME_EDGE_COLOR,
+                    width = 1.4f
+                )
+            }
 
             // --- PASS 2: Translucent furniture volumes (back-to-front, depth write OFF) ---
             val boxes = scene.furnitureBoxes
             if (boxes.isNotEmpty() && unitCubeFillIndexCount > 0) {
-                sortFurnitureBackToFront(boxes, eye.x, eye.y, eye.z)
+                sortFurnitureBackToFront(boxes, eyeX, eyeY, eyeZ)
 
                 GLES20.glEnable(GLES20.GL_BLEND)
                 GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -310,8 +350,11 @@ class Room3dRenderer(
         val buffers = intArrayOf(
             floorVbo, floorIbo,
             floorGridVbo,
+            roomBoundaryVbo,
             wallVbo, wallIbo,
             wallEdgeVbo,
+            windowFrameVbo, windowFrameIbo,
+            windowFrameEdgeVbo,
             unitCubeFillVbo, unitCubeFillIbo,
             unitCubeEdgeVbo
         ).filter { it != 0 }.toIntArray()
@@ -347,11 +390,18 @@ class Room3dRenderer(
         floorIndexCount = 0
         floorGridVbo = 0
         floorGridVertexCount = 0
+        roomBoundaryVbo = 0
+        roomBoundaryVertexCount = 0
         wallVbo = 0
         wallIbo = 0
         wallIndexCount = 0
         wallEdgeVbo = 0
         wallEdgeVertexCount = 0
+        windowFrameVbo = 0
+        windowFrameIbo = 0
+        windowFrameIndexCount = 0
+        windowFrameEdgeVbo = 0
+        windowFrameEdgeVertexCount = 0
         unitCubeFillVbo = 0
         unitCubeFillIbo = 0
         unitCubeFillIndexCount = 0
@@ -380,6 +430,10 @@ class Room3dRenderer(
         floorGridVbo = gridHandles.first
         floorGridVertexCount = gridHandles.second
 
+        val boundaryHandles = uploadLines(scene.roomBoundaryLines)
+        roomBoundaryVbo = boundaryHandles.first
+        roomBoundaryVertexCount = boundaryHandles.second
+
         val wallHandles = uploadMesh(scene.wallMesh)
         wallVbo = wallHandles.first
         wallIbo = wallHandles.second
@@ -388,6 +442,15 @@ class Room3dRenderer(
         val edgeHandles = uploadLines(scene.wallEdgeLines)
         wallEdgeVbo = edgeHandles.first
         wallEdgeVertexCount = edgeHandles.second
+
+        val windowFrameHandles = uploadMesh(scene.windowFrameMesh)
+        windowFrameVbo = windowFrameHandles.first
+        windowFrameIbo = windowFrameHandles.second
+        windowFrameIndexCount = windowFrameHandles.third
+
+        val windowFrameEdgeHandles = uploadLines(scene.windowFrameEdgeLines)
+        windowFrameEdgeVbo = windowFrameEdgeHandles.first
+        windowFrameEdgeVertexCount = windowFrameEdgeHandles.second
 
         val cubeFillHandles = uploadMesh(scene.sharedUnitCubeFill)
         unitCubeFillVbo = cubeFillHandles.first

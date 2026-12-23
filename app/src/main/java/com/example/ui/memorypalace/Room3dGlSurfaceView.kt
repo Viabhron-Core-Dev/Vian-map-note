@@ -24,7 +24,7 @@ class Room3dGlSurfaceView(
     onRenderError: (Throwable) -> Unit
 ) : GLSurfaceView(context) {
 
-    private val camera = Room3dCamera(scene.bounds)
+    private val camera = Room3dCamera(scene.bounds, scene.collisionGeometry)
     private var rendererRef: Room3dRenderer? = null
 
     @Volatile

@@ -11,9 +11,12 @@ import kotlin.math.min
  * Guarantees:
  * - Zero writes back to the Room Blueprint database.
  * - Never auto-closes missing walls or invents fictional geometry.
- * - Carves door and window openings as genuine geometric gaps in their owning wall segments.
- * - Preserves actual wall endpoints (including diagonal and irregular walls) and thickness.
- * - Uses exact furniture cell footprints and shared unit-cube fill/edge buffers.
+ * - Stage 1 visual cutaway renders walls at exactly 50% of normal height (`4.0 ft` of `8.0 ft`).
+ * - Doorways remain visually open; windows remain at their original vertical bounds (`3.0..6.5 ft`)
+ *   with separate lightweight frame geometry rising above the shortened cutaway wall.
+ * - Camera collision geometry uses full `8.0 ft` logical walls, solid door/window opening barriers,
+ *   and furniture bounding boxes — completely independent of the half-height cutaway visuals.
+ * - Extended visual floor is a single quad; exact actual room footprint is drawn as a distinct outline.
  */
 object Room3dSceneBuilder {
 
@@ -51,10 +54,11 @@ object Room3dSceneBuilder {
             )
         }
 
-        val wallHeight = Room3dDisplayDefaults.WALL_HEIGHT_FEET
-        val doorHeight = min(Room3dDisplayDefaults.DOOR_HEIGHT_FEET, wallHeight)
-        val windowSillHeight = Room3dDisplayDefaults.WINDOW_SILL_HEIGHT_FEET.coerceIn(0f, wallHeight)
-        val windowHeadHeight = Room3dDisplayDefaults.WINDOW_HEAD_HEIGHT_FEET.coerceIn(windowSillHeight, wallHeight)
+        val fullWallHeight = Room3dDisplayDefaults.WALL_HEIGHT_FEET
+        val displayWallHeight = fullWallHeight * Room3dDisplayDefaults.WALL_CUTAWAY_HEIGHT_RATIO
+        val doorHeight = min(Room3dDisplayDefaults.DOOR_HEIGHT_FEET, fullWallHeight)
+        val windowSillHeight = Room3dDisplayDefaults.WINDOW_SILL_HEIGHT_FEET.coerceIn(0f, fullWallHeight)
+        val windowHeadHeight = Room3dDisplayDefaults.WINDOW_HEAD_HEIGHT_FEET.coerceIn(windowSillHeight, fullWallHeight)
 
         val wallsById = validWalls.associateBy { it.id }
         val openingsByWall = blueprint.openings
@@ -63,6 +67,9 @@ object Room3dSceneBuilder {
 
         val wallPieces = mutableListOf<Room3dWallPiece>()
         val openingGaps = mutableListOf<Room3dOpeningGap>()
+        val windowFramePieces = mutableListOf<Room3dWallPiece>()
+        val wallColliders = mutableListOf<Room3dWallCollider>()
+        val openingBarriers = mutableListOf<Room3dOpeningBarrier>()
 
         for (wall in validWalls) {
             val sx = wall.start.x.toFloat()
@@ -79,6 +86,21 @@ object Room3dSceneBuilder {
             val thicknessFeet = (wall.thicknessInches / BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT.toDouble())
                 .toFloat()
                 .coerceAtLeast(0.05f)
+            val halfThicknessFeet = thicknessFeet * 0.5f
+
+            // Full-height logical wall collider (independent of 50% visual cutaway height).
+            wallColliders.add(
+                Room3dWallCollider(
+                    wallId = wall.id,
+                    startX = sx,
+                    startZ = sz,
+                    endX = ex,
+                    endZ = ez,
+                    halfThicknessFeet = halfThicknessFeet,
+                    bottomY = 0f,
+                    topY = fullWallHeight
+                )
+            )
 
             val wallOpenings = openingsByWall[wall.id]
                 .orEmpty()
@@ -108,7 +130,7 @@ object Room3dSceneBuilder {
                             toDist = clampedStart,
                             thicknessFeet = thicknessFeet,
                             bottomY = 0f,
-                            topY = wallHeight,
+                            topY = displayWallHeight,
                             role = Room3dWallPieceRole.FULL_HEIGHT_SEGMENT
                         )
                     )
@@ -119,10 +141,27 @@ object Room3dSceneBuilder {
                 val gapEndX = sx + dirX * clampedEnd
                 val gapEndZ = sz + dirZ * clampedEnd
 
+                // Camera-only solid barrier spanning the entire opening height up to logical wall top.
+                openingBarriers.add(
+                    Room3dOpeningBarrier(
+                        openingId = opening.id,
+                        wallId = wall.id,
+                        type = opening.type,
+                        startX = gapStartX,
+                        startZ = gapStartZ,
+                        endX = gapEndX,
+                        endZ = gapEndZ,
+                        halfThicknessFeet = halfThicknessFeet,
+                        bottomY = 0f,
+                        topY = fullWallHeight
+                    )
+                )
+
                 when (opening.type) {
                     BlueprintOpeningType.DOOR -> {
-                        // Doorway stays completely open from floor (0) to doorHeight.
-                        if (wallHeight - doorHeight > EPS) {
+                        // Doorway stays completely open visually from 0 up to min(doorHeight, displayWallHeight).
+                        // Only emit a header if the logical door top actually sits below the cutaway top.
+                        if (displayWallHeight - doorHeight > EPS) {
                             wallPieces.add(
                                 createWallPiece(
                                     wallId = wall.id,
@@ -131,7 +170,7 @@ object Room3dSceneBuilder {
                                     toDist = clampedEnd,
                                     thicknessFeet = thicknessFeet,
                                     bottomY = doorHeight,
-                                    topY = wallHeight,
+                                    topY = displayWallHeight,
                                     role = Room3dWallPieceRole.DOOR_HEADER
                                 )
                             )
@@ -154,7 +193,9 @@ object Room3dSceneBuilder {
                         )
                     }
                     BlueprintOpeningType.WINDOW -> {
-                        if (windowSillHeight > EPS) {
+                        // Sill stays in the shortened cutaway wall up to min(sillHeight, displayWallHeight).
+                        val visualSillTop = min(windowSillHeight, displayWallHeight)
+                        if (visualSillTop > EPS) {
                             wallPieces.add(
                                 createWallPiece(
                                     wallId = wall.id,
@@ -163,13 +204,13 @@ object Room3dSceneBuilder {
                                     toDist = clampedEnd,
                                     thicknessFeet = thicknessFeet,
                                     bottomY = 0f,
-                                    topY = windowSillHeight,
+                                    topY = visualSillTop,
                                     role = Room3dWallPieceRole.WINDOW_SILL
                                 )
                             )
                         }
-                        // Window aperture stays completely open between windowSillHeight and windowHeadHeight.
-                        if (wallHeight - windowHeadHeight > EPS) {
+                        // Only emit header wall block if logical window head sits below cutaway wall top.
+                        if (displayWallHeight - windowHeadHeight > EPS) {
                             wallPieces.add(
                                 createWallPiece(
                                     wallId = wall.id,
@@ -178,11 +219,22 @@ object Room3dSceneBuilder {
                                     toDist = clampedEnd,
                                     thicknessFeet = thicknessFeet,
                                     bottomY = windowHeadHeight,
-                                    topY = wallHeight,
+                                    topY = displayWallHeight,
                                     role = Room3dWallPieceRole.WINDOW_HEADER
                                 )
                             )
                         }
+                        // Separate lightweight 4-rail window frame at exact ORIGINAL vertical position (never lowered).
+                        addWindowFramePieces(
+                            out = windowFramePieces,
+                            wallId = wall.id,
+                            sx = sx, sz = sz, dirX = dirX, dirZ = dirZ,
+                            fromDist = clampedStart,
+                            toDist = clampedEnd,
+                            frameThicknessFeet = thicknessFeet + Room3dDisplayDefaults.WINDOW_FRAME_OUTSET_FEET * 2f,
+                            sillY = windowSillHeight,
+                            headY = windowHeadHeight
+                        )
                         openingGaps.add(
                             Room3dOpeningGap(
                                 openingId = opening.id,
@@ -214,7 +266,7 @@ object Room3dSceneBuilder {
                         toDist = lengthFeet,
                         thicknessFeet = thicknessFeet,
                         bottomY = 0f,
-                        topY = wallHeight,
+                        topY = displayWallHeight,
                         role = Room3dWallPieceRole.FULL_HEIGHT_SEGMENT
                     )
                 )
@@ -223,7 +275,11 @@ object Room3dSceneBuilder {
 
         val furnitureGroups = mutableListOf<Room3dFurnitureGroup>()
         val allFurnitureBoxes = mutableListOf<Room3dFurnitureBox>()
-        var maxContentHeight = if (wallPieces.isNotEmpty()) wallHeight else 0f
+        val furnitureColliders = mutableListOf<Room3dBoxCollider>()
+        var maxContentHeight = if (wallPieces.isNotEmpty() || openingGaps.isNotEmpty()) fullWallHeight else 0f
+        if (windowFramePieces.isNotEmpty()) {
+            maxContentHeight = max(maxContentHeight, windowHeadHeight)
+        }
 
         for (item in validFurnitureItems) {
             val heightFeet = Room3dDisplayDefaults.furnitureHeightFeet(item.category)
@@ -232,17 +288,32 @@ object Room3dSceneBuilder {
             val edgeColor = Room3dDisplayDefaults.furnitureEdgeColor(item.category)
             val sortedCells = item.cells.distinct().sortedWith(compareBy({ it.y }, { it.x }))
             val boxes = sortedCells.map { cell ->
+                val minX = cell.x.toFloat()
+                val minZ = cell.y.toFloat()
+                val maxX = (cell.x + 1).toFloat()
+                val maxZ = (cell.y + 1).toFloat()
+                furnitureColliders.add(
+                    Room3dBoxCollider(
+                        furnitureId = item.id,
+                        minX = minX,
+                        minY = 0f,
+                        minZ = minZ,
+                        maxX = maxX,
+                        maxY = heightFeet,
+                        maxZ = maxZ
+                    )
+                )
                 Room3dFurnitureBox(
                     furnitureId = item.id,
                     category = item.category,
                     cellX = cell.x,
                     cellY = cell.y,
-                    minX = cell.x.toFloat(),
+                    minX = minX,
                     minY = 0f,
-                    minZ = cell.y.toFloat(),
-                    maxX = (cell.x + 1).toFloat(),
+                    minZ = minZ,
+                    maxX = maxX,
                     maxY = heightFeet,
-                    maxZ = (cell.y + 1).toFloat(),
+                    maxZ = maxZ,
                     fillColor = fillColor,
                     edgeColor = edgeColor
                 )
@@ -270,9 +341,19 @@ object Room3dSceneBuilder {
             maxZ = roomDepth
         )
 
-        val floorMesh = buildFloorSlabMesh(roomWidth, roomDepth, Room3dDisplayDefaults.FLOOR_THICKNESS_FEET)
+        val floorMesh = buildExtendedFloorQuad(roomWidth, roomDepth)
         val floorGridLines = buildFloorGridLines(dims.widthGridUnits, dims.heightGridUnits)
-        val (wallMesh, wallEdgeLines) = buildWallGeometry(wallPieces)
+        val roomBoundaryLines = buildRoomBoundaryLines(roomWidth, roomDepth)
+        val (wallMesh, wallEdgeLines) = buildPrismGeometry(wallPieces)
+        val (windowFrameMesh, windowFrameEdgeLines) = buildPrismGeometry(windowFramePieces)
+
+        val collisionGeometry = Room3dCollisionGeometry(
+            roomBounds = bounds,
+            logicalWallHeightFeet = fullWallHeight,
+            wallColliders = wallColliders,
+            openingBarriers = openingBarriers,
+            furnitureColliders = furnitureColliders
+        )
 
         return Room3dSceneResult.Ready(
             Room3dScene(
@@ -280,19 +361,89 @@ object Room3dSceneBuilder {
                 roomName = blueprint.roomName,
                 dimensions = dims,
                 bounds = bounds,
-                wallHeightFeet = wallHeight,
+                fullWallHeightFeet = fullWallHeight,
+                wallHeightFeet = displayWallHeight,
                 floorMesh = floorMesh,
                 floorGridLines = floorGridLines,
+                roomBoundaryLines = roomBoundaryLines,
                 wallMesh = wallMesh,
                 wallEdgeLines = wallEdgeLines,
+                windowFrameMesh = windowFrameMesh,
+                windowFrameEdgeLines = windowFrameEdgeLines,
                 wallPieces = wallPieces,
                 openingGaps = openingGaps,
                 furnitureGroups = furnitureGroups,
                 furnitureBoxes = allFurnitureBoxes,
                 sharedUnitCubeFill = buildSharedUnitCubeFill(),
-                sharedUnitCubeEdges = buildSharedUnitCubeEdges()
+                sharedUnitCubeEdges = buildSharedUnitCubeEdges(),
+                collisionGeometry = collisionGeometry
             )
         )
+    }
+
+    private fun addWindowFramePieces(
+        out: MutableList<Room3dWallPiece>,
+        wallId: String,
+        sx: Float,
+        sz: Float,
+        dirX: Float,
+        dirZ: Float,
+        fromDist: Float,
+        toDist: Float,
+        frameThicknessFeet: Float,
+        sillY: Float,
+        headY: Float
+    ) {
+        val width = toDist - fromDist
+        val height = headY - sillY
+        if (width <= EPS || height <= EPS) return
+        val barW = min(Room3dDisplayDefaults.WINDOW_FRAME_BAR_THICKNESS_FEET, width * 0.28f)
+        val barH = min(Room3dDisplayDefaults.WINDOW_FRAME_BAR_THICKNESS_FEET, height * 0.28f)
+
+        // Bottom sill rail
+        out.add(
+            createWallPiece(
+                wallId = wallId, sx = sx, sz = sz, dirX = dirX, dirZ = dirZ,
+                fromDist = fromDist, toDist = toDist,
+                thicknessFeet = frameThicknessFeet,
+                bottomY = sillY, topY = sillY + barH,
+                role = Room3dWallPieceRole.WINDOW_SILL
+            )
+        )
+        // Top head rail
+        out.add(
+            createWallPiece(
+                wallId = wallId, sx = sx, sz = sz, dirX = dirX, dirZ = dirZ,
+                fromDist = fromDist, toDist = toDist,
+                thicknessFeet = frameThicknessFeet,
+                bottomY = headY - barH, topY = headY,
+                role = Room3dWallPieceRole.WINDOW_HEADER
+            )
+        )
+        val innerBottom = sillY + barH
+        val innerTop = headY - barH
+        if (innerTop - innerBottom > EPS) {
+            // Left jamb
+            out.add(
+                createWallPiece(
+                    wallId = wallId, sx = sx, sz = sz, dirX = dirX, dirZ = dirZ,
+                    fromDist = fromDist, toDist = fromDist + barW,
+                    thicknessFeet = frameThicknessFeet,
+                    bottomY = innerBottom, topY = innerTop,
+                    role = Room3dWallPieceRole.FULL_HEIGHT_SEGMENT
+                )
+            )
+            // Right jamb
+            out.add(
+                createWallPiece(
+                    wallId = wallId, sx = sx, sz = sz, dirX = dirX, dirZ = dirZ,
+                    fromDist = toDist - barW, toDist = toDist,
+                    thicknessFeet = frameThicknessFeet,
+                    bottomY = innerBottom, topY = innerTop,
+                    role = Room3dWallPieceRole.FULL_HEIGHT_SEGMENT
+                )
+            )
+        }
     }
 
     private fun createWallPiece(
@@ -319,53 +470,85 @@ object Room3dSceneBuilder {
         role = role
     )
 
-    internal fun buildFloorSlabMesh(width: Float, depth: Float, thickness: Float): Room3dMeshBuffer {
-        val builder = MeshBuilder(initialBoxes = 1)
-        val p0 = 0f to 0f
-        val p1 = width to 0f
-        val p2 = width to depth
-        val p3 = 0f to depth
-        builder.addPrism(p0, p1, p2, p3, bottomY = -thickness, topY = 0f)
-        return builder.build()
+    /**
+     * Single flat quad (4 vertices, 2 triangles = 6 indices) extending visually beyond the finite
+     * room footprint so the floor does not terminate abruptly at the walls.
+     */
+    internal fun buildExtendedFloorQuad(width: Float, depth: Float): Room3dMeshBuffer {
+        val margin = (max(width, depth) * 2.5f)
+            .coerceIn(
+                Room3dDisplayDefaults.EXTENDED_FLOOR_MIN_MARGIN_FEET,
+                Room3dDisplayDefaults.EXTENDED_FLOOR_MAX_MARGIN_FEET
+            )
+        val x0 = -margin
+        val z0 = -margin
+        val x1 = width + margin
+        val z1 = depth + margin
+        val y = Room3dDisplayDefaults.EXTENDED_FLOOR_Y_FEET
+        val vertices = floatArrayOf(
+            x0, y, z0, 0f, 1f, 0f,
+            x0, y, z1, 0f, 1f, 0f,
+            x1, y, z1, 0f, 1f, 0f,
+            x1, y, z0, 0f, 1f, 0f
+        )
+        // CCW when viewed from +Y.
+        val indices = shortArrayOf(0, 1, 2, 0, 2, 3)
+        return Room3dMeshBuffer(
+            vertices = vertices,
+            indices = indices,
+            vertexCount = 4,
+            indexCount = 6
+        )
     }
 
     internal fun buildFloorGridLines(widthGridUnits: Int, heightGridUnits: Int): Room3dLineBuffer {
-        val y = 0.002f
+        val y = Room3dDisplayDefaults.FLOOR_GRID_LINE_Y_FEET
         val w = widthGridUnits.toFloat()
         val d = heightGridUnits.toFloat()
         val includeInterior = (widthGridUnits + heightGridUnits) <= Room3dDisplayDefaults.MAX_GRID_LINE_SPAN
-        val segmentCount = if (includeInterior) {
-            (widthGridUnits + 1) + (heightGridUnits + 1)
-        } else {
-            4
+        if (!includeInterior) {
+            return Room3dLineBuffer(positions = FloatArray(0), vertexCount = 0)
         }
+        val segmentCount = (widthGridUnits + 1) + (heightGridUnits + 1)
         val out = FloatArray(segmentCount * 2 * 3)
         var i = 0
         fun addSeg(x0: Float, z0: Float, x1: Float, z1: Float) {
             out[i++] = x0; out[i++] = y; out[i++] = z0
             out[i++] = x1; out[i++] = y; out[i++] = z1
         }
-        if (includeInterior) {
-            for (x in 0..widthGridUnits) {
-                addSeg(x.toFloat(), 0f, x.toFloat(), d)
-            }
-            for (z in 0..heightGridUnits) {
-                addSeg(0f, z.toFloat(), w, z.toFloat())
-            }
-        } else {
-            addSeg(0f, 0f, w, 0f)
-            addSeg(w, 0f, w, d)
-            addSeg(w, d, 0f, d)
-            addSeg(0f, d, 0f, 0f)
+        for (x in 0..widthGridUnits) {
+            addSeg(x.toFloat(), 0f, x.toFloat(), d)
+        }
+        for (z in 0..heightGridUnits) {
+            addSeg(0f, z.toFloat(), w, z.toFloat())
         }
         return Room3dLineBuffer(positions = out, vertexCount = segmentCount * 2)
     }
 
-    private fun buildWallGeometry(wallPieces: List<Room3dWallPiece>): Pair<Room3dMeshBuffer, Room3dLineBuffer> {
-        val cappedPieces = if (wallPieces.size * 24 > MAX_SHORT_INDICES_VERTICES) {
-            wallPieces.take(MAX_SHORT_INDICES_VERTICES / 24)
+    /**
+     * Exact finite room footprint outline (`[0..width] × [0..depth]`), visually distinct from
+     * the extended floor quad and interior grid.
+     */
+    internal fun buildRoomBoundaryLines(width: Float, depth: Float): Room3dLineBuffer {
+        val y = Room3dDisplayDefaults.ROOM_BOUNDARY_LINE_Y_FEET
+        val out = floatArrayOf(
+            0f, y, 0f, width, y, 0f,
+            width, y, 0f, width, y, depth,
+            width, y, depth, 0f, y, depth,
+            0f, y, depth, 0f, y, 0f
+        )
+        return Room3dLineBuffer(positions = out, vertexCount = 8)
+    }
+
+    private fun buildPrismGeometry(pieces: List<Room3dWallPiece>): Pair<Room3dMeshBuffer, Room3dLineBuffer> {
+        if (pieces.isEmpty()) {
+            return Room3dMeshBuffer(FloatArray(0), ShortArray(0), 0, 0) to
+                Room3dLineBuffer(FloatArray(0), 0)
+        }
+        val cappedPieces = if (pieces.size * 24 > MAX_SHORT_INDICES_VERTICES) {
+            pieces.take(MAX_SHORT_INDICES_VERTICES / 24)
         } else {
-            wallPieces
+            pieces
         }
         val meshBuilder = MeshBuilder(initialBoxes = max(cappedPieces.size, 1))
         val edgeFloats = FloatArray(cappedPieces.size * 12 * 2 * 3)
@@ -382,11 +565,9 @@ object Room3dSceneBuilder {
             val len = hypot(dx.toDouble(), dz.toDouble()).toFloat()
             if (len <= EPS) continue
             val halfT = piece.thicknessFeet * 0.5f
-            // Perpendicular unit normal in XZ plane.
             val nx = (-dz / len) * halfT
             val nz = (dx / len) * halfT
 
-            // Counter-clockwise bottom/top corners when viewed from +Y.
             val c0 = (piece.startX - nx) to (piece.startZ - nz)
             val c1 = (piece.endX - nx) to (piece.endZ - nz)
             val c2 = (piece.endX + nx) to (piece.endZ + nz)
@@ -395,17 +576,16 @@ object Room3dSceneBuilder {
 
             val y0 = piece.bottomY
             val y1 = piece.topY
-            // Bottom ring
             addEdge(c0.first, y0, c0.second, c1.first, y0, c1.second)
             addEdge(c1.first, y0, c1.second, c2.first, y0, c2.second)
             addEdge(c2.first, y0, c2.second, c3.first, y0, c3.second)
             addEdge(c3.first, y0, c3.second, c0.first, y0, c0.second)
-            // Top ring
+
             addEdge(c0.first, y1, c0.second, c1.first, y1, c1.second)
             addEdge(c1.first, y1, c1.second, c2.first, y1, c2.second)
             addEdge(c2.first, y1, c2.second, c3.first, y1, c3.second)
             addEdge(c3.first, y1, c3.second, c0.first, y1, c0.second)
-            // Vertical corners
+
             addEdge(c0.first, y0, c0.second, c0.first, y1, c0.second)
             addEdge(c1.first, y0, c1.second, c1.first, y1, c1.second)
             addEdge(c2.first, y0, c2.second, c2.first, y1, c2.second)
@@ -473,7 +653,6 @@ object Room3dSceneBuilder {
             bottomY: Float,
             topY: Float
         ) {
-            // Compute centroid in XZ to guarantee outward face normals regardless of wall orientation.
             val cx = (c0.first + c1.first + c2.first + c3.first) * 0.25f
             val cz = (c0.second + c1.second + c2.second + c3.second) * 0.25f
             val cy = (bottomY + topY) * 0.5f
@@ -516,7 +695,6 @@ object Room3dSceneBuilder {
             val ez = b.second - a.second
             val len = hypot(ex.toDouble(), ez.toDouble()).toFloat()
             if (len <= EPS) return
-            // Outward normal candidate perpendicular to edge in XZ plane.
             var nx = -ez / len
             var nz = ex / len
             val midX = (a.first + b.first) * 0.5f
@@ -545,14 +723,12 @@ object Room3dSceneBuilder {
         ) {
             ensureCapacity(4, 6)
             val base = vCount
-            // Ensure counter-clockwise winding relative to outward normal.
             val ux = x1 - x0; val uy = y1 - y0; val uz = z1 - z0
             val vx = x2 - x0; val vy = y2 - y0; val vz = z2 - z0
             val crossX = uy * vz - uz * vy
             val crossY = uz * vx - ux * vz
             val crossZ = ux * vy - uy * vx
             val dot = crossX * nx + crossY * ny + crossZ * nz
-            // Unused parameters kept only for symmetry with addSide.
             if (dot >= 0f || cx.isNaN() || cy.isNaN() || cz.isNaN()) {
                 putVert(x0, y0, z0, nx, ny, nz)
                 putVert(x1, y1, z1, nx, ny, nz)

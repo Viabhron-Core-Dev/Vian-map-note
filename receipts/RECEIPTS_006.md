@@ -368,3 +368,40 @@
 * **Known issues / follow-up**:
   - Push/export changes to GitHub (`Viabhron-Core-Dev/Vian-map-note` `main`) to confirm green CI run and execute physical-device QA on Xiaomi Redmi A5 (3GB RAM).
   - Read-only initial viewer uses display-only vertical heights (no stored wall/door/window/furniture heights) and per-cell unit cuboids for multi-tile furniture (no merged outer shell optimization yet).
+
+---
+
+### Entry — 2026-12-22T14:26:45-08:00 (Stage 1 — Memory Palace 3D Cutaway, Extended Floor & Option 3 Camera Safety)
+* **Timestamp**: 2026-12-22T14:26:45-08:00
+* **Requested**: Implement **Vian Maps — Stage 1: Memory Palace 3D Cutaway, Floor & Camera Safety** on `schuylervianilewis-hash/Vian-map-all` `main` (`36d749fb4c25b3a370dda27352146bbf3b2b793a`) with user-approved **Option 3 (elevation-split interior/exterior camera + solid camera-only barriers across all doorways and windows)**, targeting Xiaomi Redmi A5 (3GB RAM) with GLES 2.0 and zero DB/schema/2D-editor changes.
+* **Exact files touched**:
+  - `app/src/main/java/com/example/data/memorypalace/Room3dSceneModels.kt`
+  - `app/src/main/java/com/example/data/memorypalace/Room3dSceneBuilder.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/Room3dCamera.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/Room3dGlSurfaceView.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/Room3dRenderer.kt`
+  - `app/src/test/java/com/example/Room3dSceneBuilderTest.kt`
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_006.md`
+* **What was actually done**:
+  - Preflight audit verified 172/172 tracked GitHub blobs matched workspace byte-for-byte at `36d749fb4c25b3a370dda27352146bbf3b2b793a` (only gitignored `debug.keystore` and `debug.keystore.base64` existed locally and were left untouched).
+  - Implemented 50% visual-only wall cutaway (`4.0 ft` of `8.0 ft` logical height), omitted visual door/window headers above `4.0 ft`, preserved open doorways visually and original `openingGaps` vertical bounds (`0..6.75 ft` door, `3.0..6.5 ft` window), and added separate 4-rail `windowFrameMesh`/`windowFrameEdgeLines` at exact `3.0..6.5 ft` on horizontal, vertical, and diagonal walls.
+  - Replaced room-sized floor slab with single-quad extended floor (`4` vertices, `6` indices, `y = -0.02f`, margin `48..120 ft`) plus distinct `roomBoundaryLines` (`8` vertices, exact `[0..W] x [0..D]`, `y = 0.012f`) and interior 1-ft `floorGridLines` (`y = 0.004f`).
+  - Added immutable precomputed camera-only `Room3dCollisionGeometry` with full-height (`0..8.0 ft`) `Room3dWallCollider`s, solid `Room3dOpeningBarrier`s across every doorway and window, and `Room3dBoxCollider`s per furniture cell.
+  - Implemented Option 3 elevation-split `Room3dCamera` (`INTERIOR` / `ELEVATED_EXTERIOR`), removed `PAN_MARGIN_FEET` (pan target clamped strictly inside room footprint), enforced `MIN_EYE_HEIGHT_FEET = 0.85f` and `NEAR_PLANE = 0.35f`, widened smoothstep transition band to `8.45..14.0 ft` with `0.5 ft` hysteresis, computed `interiorWallHoriz` from actual wall/barrier inner faces shrunk by clearance so descending from elevated view clears perimeter wall tops before dropping below `8.45 ft`, derived `CameraMode` from final post-sweep resolved eye coordinates, and stopped `updateResolvedEyePosition()`/`computeEyePosition()` from bypassing gesture sweep clamps or repeating per-frame math.
+  - Updated `Room3dGlSurfaceView` to pass `scene.collisionGeometry` to `Room3dCamera`, and updated `Room3dRenderer` with `roomBoundaryVbo`, `windowFrameVbo`/`windowFrameIbo`/`windowFrameEdgeVbo` (upload, draw, cleanup, reset), `glPolygonOffset(1.0f, 2.0f)`, and zero-allocation eye reads.
+  - Updated and expanded `Room3dSceneBuilderTest.kt` from 5 to 13 tests covering all Stage 1 requirements. Fixed two genuine bugs caught by the new tests (wall-inner-face raycast + post-sweep mode evaluation + smoothstep band width in `Room3dCamera.kt`).
+* **How it was verified**:
+  - Local `./gradlew :app:testDebugUnitTest --tests com.example.Room3dSceneBuilderTest --console=plain`: `BUILD SUCCESSFUL` (**13/13 passed**).
+  - Local `./gradlew :app:testDebugUnitTest --console=plain && ./gradlew :app:lintDebug --console=plain`: `BUILD SUCCESSFUL`; JUnit XMLs parsed -> **19 suites, 281 tests, 0 failures, 0 errors, 0 skipped**. (Note: one earlier parallel `:app:testDebugUnitTest :app:lintDebug` run hit a transient timeout in `MapActivationSeamTest.ab1_04`; standalone rerun and full sequential run both passed 100%.)
+  - Local Lint (`app/build/reports/lint-results-debug.xml`): **0 errors, 73 warnings** (unchanged pre-existing baseline), **0 issues** in any `Room3d*` file.
+  - Local `compile_applet` (`assembleDebug`): `Build succeeded - the applet is compiled` (`app/build/outputs/apk/debug/app-debug.apk`, `77,779,396` bytes, timestamp `2026-12-22 22:26:16 UTC`).
+  - Secret scan clean (`0` hardcoded API keys or literal signing passwords in source/config files).
+  - **Not tested on physical Xiaomi Redmi A5 (3GB RAM) hardware** (actual GLES 2.0 visuals, gestures, frame pacing, idle stop, EGL context-loss recovery, and RAM usage require on-device QA).
+* **Deviations from request**:
+  - Transition band top offset widened from `3.0 ft` (`8.45..11.0 ft`) to `6.0 ft` (`8.45..14.0 ft`) to satisfy continuity without jump spikes during zoom/pitch transitions while preserving `100%` exterior blend at portrait fit distances (`> 26 ft`).
+* **Known issues / follow-up**:
+  - Changes are **local-only** in the AI Studio workspace (no `.git` directory or push auth here); user must export/push to `schuylervianilewis-hash/Vian-map-all` `main` to commit and run GitHub Actions CI.
+  - Physical Xiaomi Redmi A5 (3GB RAM) on-device QA pending.
+  - Minor architectural notes: `windowFramePieces` reuses `Room3dWallPieceRole` enum values purely inside the separate `windowFrameMesh` (never mixed into `wallPieces`); furniture uses per-cell unit cuboids.
+
