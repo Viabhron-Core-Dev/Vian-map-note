@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -751,6 +752,28 @@ interface MemoryPalaceDao {
     )
     suspend fun restoreRoom(roomId: String, restoredAt: Long): Int
 
+    @Query(
+        """
+        DELETE FROM mp_wall_openings
+        WHERE wallId IN (SELECT id FROM mp_room_walls WHERE roomId = :roomId)
+        """
+    )
+    suspend fun deleteWallOpeningsForRoom(roomId: String): Int
+
     @Query("DELETE FROM mp_rooms WHERE id = :roomId")
-    suspend fun permanentlyDeleteRoom(roomId: String): Int
+    suspend fun deleteRoomRow(roomId: String): Int
+
+    /**
+     * Permanently deletes a room and its owned blueprint/element records atomically.
+     * Removes wall openings first because `mp_wall_openings -> mp_room_walls` intentionally keeps
+     * `ON DELETE RESTRICT` to guard unconfirmed wall deletion. Deleting openings also cascades
+     * `mp_door_connections`; deleting the room row cascades `mp_information_records`,
+     * `mp_room_blueprints`, `mp_room_walls`, `mp_room_furniture`, `mp_furniture_cells`, and
+     * `mp_spatial_links`.
+     */
+    @Transaction
+    suspend fun permanentlyDeleteRoom(roomId: String): Int {
+        deleteWallOpeningsForRoom(roomId)
+        return deleteRoomRow(roomId)
+    }
 }

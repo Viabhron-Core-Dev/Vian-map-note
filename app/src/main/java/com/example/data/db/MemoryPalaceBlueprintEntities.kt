@@ -481,6 +481,8 @@ interface MemoryPalaceBlueprintDao {
         roomId: String,
         modifiedAt: Long
     ): Int {
+        deleteInformationRecordsForOpeningsOnWall(wallId)
+        deleteInformationRecordsForElement(roomId, "WALL", wallId)
         deleteOpeningsForWall(wallId)
         val deletedWalls = deleteWallById(wallId)
         if (deletedWalls > 0) {
@@ -562,6 +564,7 @@ interface MemoryPalaceBlueprintDao {
         roomId: String,
         modifiedAt: Long
     ): Int {
+        deleteInformationRecordsForElement(roomId, "OPENING", openingId)
         val deleted = deleteOpeningById(openingId)
         if (deleted > 0) {
             touchBlueprintModifiedAt(roomId, modifiedAt)
@@ -655,6 +658,7 @@ interface MemoryPalaceBlueprintDao {
         roomId: String,
         modifiedAt: Long
     ): Int {
+        deleteInformationRecordsForElement(roomId, "FURNITURE", furnitureId)
         deleteFurnitureCellsByItemId(furnitureId)
         val deleted = deleteFurnitureById(furnitureId)
         if (deleted > 0) {
@@ -671,6 +675,7 @@ interface MemoryPalaceBlueprintDao {
         furniture: List<MemoryPalaceFurnitureEntity> = emptyList(),
         furnitureCells: List<MemoryPalaceFurnitureCellEntity> = emptyList()
     ) {
+        val savedConnections = getDoorConnectionsForRoomEntities(blueprint.roomId)
         deleteOpeningsForRoom(blueprint.roomId)
         deleteWallsForRoom(blueprint.roomId)
         deleteFurnitureCellsForRoom(blueprint.roomId)
@@ -687,6 +692,11 @@ interface MemoryPalaceBlueprintDao {
         }
         if (furnitureCells.isNotEmpty()) {
             upsertFurnitureCells(furnitureCells)
+        }
+        for (conn in savedConnections) {
+            if (isValidCrossRoomDoorPair(conn.openingAId, conn.openingBId)) {
+                insertDoorConnectionInternal(conn)
+            }
         }
     }
 
@@ -833,4 +843,73 @@ interface MemoryPalaceBlueprintDao {
 
     @Query("DELETE FROM mp_spatial_links WHERE roomId = :roomId AND elementType = :elementType AND elementId = :elementId")
     suspend fun deleteSpatialLinksForElement(roomId: String, elementType: String, elementId: String): Int
+
+    // -------------------------------------------------------------------------
+    // v12: ATOMIC CLEANUP & DOOR-CONNECTION INTEGRITY HELPERS
+    // -------------------------------------------------------------------------
+
+    @Query(
+        """
+        DELETE FROM mp_information_records
+        WHERE roomId = :roomId
+          AND ownerType = :ownerType
+          AND elementId = :elementId
+        """
+    )
+    suspend fun deleteInformationRecordsForElement(
+        roomId: String,
+        ownerType: String,
+        elementId: String
+    ): Int
+
+    @Query(
+        """
+        DELETE FROM mp_information_records
+        WHERE ownerType = 'OPENING'
+          AND elementId IN (SELECT id FROM mp_wall_openings WHERE wallId = :wallId)
+        """
+    )
+    suspend fun deleteInformationRecordsForOpeningsOnWall(wallId: String): Int
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM mp_door_connections
+        WHERE openingAId = :openingId OR openingBId = :openingId
+        """
+    )
+    suspend fun countDoorConnectionsForOpening(openingId: String): Int
+
+    @Query(
+        """
+        SELECT c.* FROM mp_door_connections c
+        WHERE c.openingAId IN (
+            SELECT o.id FROM mp_wall_openings o
+            INNER JOIN mp_room_walls w ON o.wallId = w.id
+            WHERE w.roomId = :roomId
+        )
+           OR c.openingBId IN (
+            SELECT o.id FROM mp_wall_openings o
+            INNER JOIN mp_room_walls w ON o.wallId = w.id
+            WHERE w.roomId = :roomId
+        )
+        """
+    )
+    suspend fun getDoorConnectionsForRoomEntities(roomId: String): List<MemoryPalaceDoorConnectionEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) > 0 FROM mp_wall_openings oA
+        INNER JOIN mp_room_walls wA ON oA.wallId = wA.id
+        INNER JOIN mp_wall_openings oB ON oB.id = :openingBId
+        INNER JOIN mp_room_walls wB ON oB.wallId = wB.id
+        WHERE oA.id = :openingAId
+          AND oA.openingType = 'DOOR'
+          AND oB.openingType = 'DOOR'
+          AND wA.roomId != wB.roomId
+        """
+    )
+    suspend fun isValidCrossRoomDoorPair(openingAId: String, openingBId: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertDoorConnectionInternal(connection: MemoryPalaceDoorConnectionEntity)
 }

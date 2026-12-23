@@ -530,6 +530,14 @@ class MemoryPalaceBlueprintRepository(
                     "Active Room not found."
                 )
             val nextType = type ?: BlueprintOpeningType.fromStorageKey(existingEntity.openingType)
+            if (BlueprintOpeningType.fromStorageKey(existingEntity.openingType) == BlueprintOpeningType.DOOR &&
+                nextType != BlueprintOpeningType.DOOR &&
+                blueprintDao.countDoorConnectionsForOpening(validOpeningId) > 0
+            ) {
+                throw IllegalStateException(
+                    "Disconnect this door before changing it to a window."
+                )
+            }
             val siblingOpenings = blueprintDao.getOpeningsForWallOnce(wall.id).map { it.toDomain() }
 
             requireValidResult(

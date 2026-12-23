@@ -70,3 +70,62 @@
   - Physical-device QA on Xiaomi Redmi A5 (3GB RAM) still required (EGL context-loss recovery, frame pacing, touch/long-press feel, 2D placard alignment under motion, Note open/return snapshot preservation, first-person doorway passage & wall sliding).
   - Pre-existing deprecation warnings noted during compile (`Icons.Filled.AltRoute`, `Icons.Filled.DirectionsWalk` in `Room3dViewerScreen.kt:403`) — untouched/non-blocking.
   - User must export/push via AI Studio settings to trigger GitHub Actions CI on the v11 changes.
+
+## Entry 007-002
+- **Timestamp**: `2026-12-23T21:38:00Z`
+- **Summary of Request**: Implement Memory Palace v12 Data Foundation ONLY (persistent Information records distinct from Notes/Tasks/Info Card fields + explicit cross-room door connections + additive DB migration v11->v12 + repository/DAO support + tests, lint, build, blueprint & receipts updates).
+- **Exact Files Touched**:
+  - Created (production):
+    - `app/src/main/java/com/example/data/db/MemoryPalaceV12Entities.kt`
+    - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceV12Models.kt`
+    - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceInformationRepository.kt`
+    - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceDoorConnectionRepository.kt`
+  - Modified (production):
+    - `app/src/main/java/com/example/data/db/AppDatabaseContract.kt`
+    - `app/src/main/java/com/example/data/db/AppDatabase.kt`
+    - `app/src/main/java/com/example/data/db/MemoryPalaceEntities.kt`
+    - `app/src/main/java/com/example/data/db/MemoryPalaceBlueprintEntities.kt`
+    - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintRepository.kt`
+  - Auto-exported schema (KSP):
+    - `app/schemas/com.example.data.db.AppDatabase/12.json` (`31` entities, version `12`; `4.json`..`11.json` untouched)
+  - Created (tests):
+    - `app/src/test/java/com/example/MemoryPalaceV12FoundationTest.kt`
+  - Modified (tests):
+    - `app/src/test/java/com/example/HabitsFunctionalTest.kt`
+    - `app/src/test/java/com/example/MemoryPalacePhase3CFurnitureTest.kt`
+    - `app/src/test/java/com/example/ExpenseFunctionalTest.kt`
+    - `app/src/test/java/com/example/NotesStage1Test.kt`
+    - `app/src/test/java/com/example/ExampleUnitTest.kt`
+    - `app/src/test/java/com/example/MapActivationSeamTest.kt`
+    - `app/src/test/java/com/example/MemoryPalaceSingleRoom3dCompletionTest.kt`
+    - `app/src/test/java/com/example/MemoryPalacePhase1Test.kt`
+    - `app/src/test/java/com/example/MemoryPalacePhase2RepositoryAndMigrationTest.kt`
+  - Docs:
+    - `BLUEPRINT.md`
+    - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Source audit matched 178/178 tracked blobs against GitHub `schuylervianilewis-hash/Vian-map-all` `main` `5d64922f3ff986d1d1cbde755e8aff3d463de46f` (only gitignored `.env`, `debug.keystore`, `debug.keystore.base64` extra locally).
+  - Upgraded Room DB `v11 -> v12` (`MIGRATION_11_12`, 31 entities, `.fallbackToDestructiveMigration(false)`) adding `mp_information_records` (`roomId -> mp_rooms(id) ON DELETE CASCADE`, 3 indexes) and `mp_door_connections` (`openingAId`/`openingBId -> mp_wall_openings(id) ON DELETE CASCADE`, unique indexes on `openingAId`, `openingBId`, and `(openingAId, openingBId)`).
+  - Added `MemoryPalaceInformationRepository` (strict room/element ownership validation, multi-record CRUD, ordering, soft-delete preservation) and `MemoryPalaceDoorConnectionRepository` (canonicalized `openingAId < openingBId`, explicit door-only cross-room checks, duplicate/conflict/self/window/same-room/soft-deleted rejection, bidirectional neighbor queries with ancestor-aware active checks).
+  - Preserved `ON DELETE RESTRICT` on `mp_wall_openings -> mp_room_walls` and `WALL_HAS_OPENINGS_CONFIRM_REQUIRED` wall-deletion confirmation safety; added atomic `mp_information_records` cleanup inside wall/opening/furniture deletion transactions; preserved valid cross-room door connections across `replaceBlueprintStateTransaction`; blocked `DOOR -> WINDOW` type changes while connected; updated `MemoryPalaceDao.permanentlyDeleteRoom` to delete room wall openings first inside `@Transaction` so permanent room deletion succeeds and cascades door connections and info records cleanly.
+  - Updated 9 existing migration test files to DB v12 / `MIGRATION_11_12` (+ `test69` 31 tables & historical `11.json` check) and added `MemoryPalaceV12FoundationTest.kt` (5 tests).
+  - Zero UI changes, zero 3D renderer changes, zero List/Search changes, zero unrelated refactoring.
+- **How Verified**:
+  - **Local build & Robolectric JVM tests only (NO emulator, NO physical Redmi A5, NO GitHub Actions CI run)**:
+    1. First targeted run of `MemoryPalaceV12FoundationTest`: production code + KSP `12.json` export succeeded; test had `observeActiveItems()` typo -> fixed to `observeActiveBundles()`.
+    2. Schema parity check on `app/schemas/com.example.data.db.AppDatabase/12.json`: `VERSION: 12 ENTITY_COUNT: 31`, exact match to `MIGRATION_11_12`.
+    3. `MemoryPalaceV12FoundationTest`: `BUILD SUCCESSFUL in 57s` (5/5 passed).
+    4. Full suite across **21/21** test files (**296** `@Test` annotations total, sequential 3 batches):
+       - Batch 1 (`ExampleUnitTest`, `NotesStage1Test`, `HabitsFunctionalTest`, `ExpenseFunctionalTest`, `Room3d*`, `MemoryPalace*`): `BUILD SUCCESSFUL in 42s`.
+       - Batch 2 (`MapActivationSeamTest`): `BUILD SUCCESSFUL in 21s`.
+       - Batch 3 (`CalendarTabTest`, `ExpenseTabUiTest`, `HabitsTabFoundationTest`, `LogKeeperDiagnosticsTest`, `PoiCategoryHighlightTest`, `SystemInsetsUiTest`): `BUILD SUCCESSFUL in 34s`.
+    5. `./gradlew :app:lintDebug --console=plain`: `BUILD SUCCESSFUL in 2m 35s` (**0 Errors**, **73 Warnings** — zero new warnings).
+    6. `compile_applet`: `Build succeeded - the applet is compiled`.
+    7. Secret scan across `app/src`, Gradle scripts, `metadata.json`, `.github`: `NO_LITERAL_SECRETS_FOUND`.
+- **Deviations & Why**:
+  - AI Studio container has **no `.git` directory** and no GitHub push credentials, so branch `feature/memory-palace-v12-foundation` could not be created, committed, or pushed inside this environment.
+  - Full test suite executed in 3 sequential batches to avoid container timeout inside `MapActivationSeamTest`.
+- **Known Issues / Follow-ups**:
+  - User must export/push to branch `feature/memory-palace-v12-foundation` on GitHub via AI Studio settings and run CI / PR review before merging.
+  - Physical-device verification on Xiaomi Redmi A5 (3GB RAM) and Information UI / multi-room 3D remain pending future stages (not started here).
+

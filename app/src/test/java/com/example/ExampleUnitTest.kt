@@ -1684,7 +1684,8 @@ class ExampleUnitTest {
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
-                AppDatabase.MIGRATION_10_11
+                AppDatabase.MIGRATION_10_11,
+                AppDatabase.MIGRATION_11_12
             )
             .allowMainThreadQueries()
             .build()
@@ -2357,7 +2358,8 @@ class ExampleUnitTest {
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
-                AppDatabase.MIGRATION_10_11
+                AppDatabase.MIGRATION_10_11,
+                AppDatabase.MIGRATION_11_12
             )
             .allowMainThreadQueries()
             .build()
@@ -3213,12 +3215,14 @@ class ExampleUnitTest {
             "mp_wall_openings",
             "mp_room_furniture",
             "mp_furniture_cells",
-            "mp_spatial_links"
+            "mp_spatial_links",
+            "mp_information_records",
+            "mp_door_connections"
         )
         assertEquals(expectedTables, tableNames)
 
-        // Verify authentic historical schema exports (v4..v10) remain intact and habit_records contains note column
-        for (historicalVersion in listOf(4, 5, 6, 7, 8, 9, 10)) {
+        // Verify authentic historical schema exports (v4..v11) remain intact and habit_records contains note column
+        for (historicalVersion in listOf(4, 5, 6, 7, 8, 9, 10, 11)) {
             val histPath = "schemas/com.example.data.db.AppDatabase/$historicalVersion.json"
             val histFile = File(histPath).takeIf { it.exists() } ?: File("app/$histPath")
             assertTrue("Historical Room schema v$historicalVersion must remain intact", histFile.exists())

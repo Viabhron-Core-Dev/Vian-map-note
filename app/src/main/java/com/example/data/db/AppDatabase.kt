@@ -636,7 +636,9 @@ interface SavedAreaDao {
         MemoryPalaceOpeningEntity::class,
         MemoryPalaceFurnitureEntity::class,
         MemoryPalaceFurnitureCellEntity::class,
-        MemoryPalaceSpatialLinkEntity::class
+        MemoryPalaceSpatialLinkEntity::class,
+        MemoryPalaceInformationRecordEntity::class,
+        MemoryPalaceDoorConnectionEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
     exportSchema = true
@@ -656,6 +658,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun expenseDao(): ExpenseDao
     abstract fun memoryPalaceDao(): MemoryPalaceDao
     abstract fun memoryPalaceBlueprintDao(): MemoryPalaceBlueprintDao
+    abstract fun memoryPalaceInformationDao(): MemoryPalaceInformationDao
+    abstract fun memoryPalaceDoorConnectionDao(): MemoryPalaceDoorConnectionDao
 
     companion object {
         @Volatile
@@ -1350,6 +1354,61 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_information_records` (
+                        `id` TEXT NOT NULL,
+                        `roomId` TEXT NOT NULL,
+                        `ownerType` TEXT NOT NULL,
+                        `elementId` TEXT,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`roomId`) REFERENCES `mp_rooms`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_information_records_roomId` ON `mp_information_records` (`roomId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_information_records_roomId_sortOrder` ON `mp_information_records` (`roomId`, `sortOrder`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_information_records_roomId_ownerType_elementId_sortOrder` ON `mp_information_records` (`roomId`, `ownerType`, `elementId`, `sortOrder`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_door_connections` (
+                        `id` TEXT NOT NULL,
+                        `openingAId` TEXT NOT NULL,
+                        `openingBId` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`openingAId`) REFERENCES `mp_wall_openings`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`openingBId`) REFERENCES `mp_wall_openings`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_mp_door_connections_openingAId` ON `mp_door_connections` (`openingAId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_mp_door_connections_openingBId` ON `mp_door_connections` (`openingBId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_mp_door_connections_openingAId_openingBId` ON `mp_door_connections` (`openingAId`, `openingBId`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -1367,7 +1426,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .fallbackToDestructiveMigration(false)
                     .build().also { instance = it }

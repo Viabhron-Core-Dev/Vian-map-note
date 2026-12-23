@@ -105,7 +105,8 @@ class MemoryPalaceSingleRoom3dCompletionTest {
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
-                AppDatabase.MIGRATION_10_11
+                AppDatabase.MIGRATION_10_11,
+                AppDatabase.MIGRATION_11_12
             )
             .fallbackToDestructiveMigration(false)
             .allowMainThreadQueries()
@@ -336,7 +337,7 @@ class MemoryPalaceSingleRoom3dCompletionTest {
 
     @Test
     fun sr3d_04_authenticV10ToV11MigrationPreservesAllDataAndMatches11Json() = runBlocking {
-        assertEquals(11, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(12, AppDatabaseContract.CURRENT_VERSION)
         val (dbName, dbFile) = createTempDbName("test_migration_v10_v11")
 
         val v10SchemaFile = File("schemas/com.example.data.db.AppDatabase/10.json").takeIf { it.exists() }
