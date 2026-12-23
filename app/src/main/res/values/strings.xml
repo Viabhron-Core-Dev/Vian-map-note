@@ -353,5 +353,23 @@
     <string name="mp_3d_render_error_fallback">OpenGL ES 2.0 could not render this room on the current device.</string>
     <string name="mp_3d_unavailable_title">3D View Unavailable</string>
     <string name="mp_3d_unavailable_body">This device does not support OpenGL ES 2.0, which is required for the read-only 3D room viewer. You can keep using the 2D Blueprint Editor normally.</string>
-    <string name="mp_3d_controls_hint">1-finger drag: orbit · 2-finger drag: pan · Pinch: zoom</string>
+    <string name="mp_3d_controls_hint">Tap: inspect · Long-press: actions · Drag: orbit · Pinch: zoom</string>
+    <string name="mp_3d_fp_controls_hint">Drag: look around · Arrows: move · Tap: inspect · Long-press: actions</string>
+    <string name="mp_3d_switch_to_fp_cd">Switch to first-person view</string>
+    <string name="mp_3d_switch_to_overview_cd">Switch to overview camera</string>
+    <string name="mp_3d_visibility_cd">Temporary display toggles</string>
+    <string name="mp_3d_room_info_cd">Room information</string>
+    <string name="mp_3d_toggle_ceiling">Show Ceiling / Roof (temp)</string>
+    <string name="mp_3d_toggle_cutaway">50% Wall Cutaway (temp)</string>
+    <string name="mp_3d_edit_cd">Edit element details</string>
+    <string name="mp_3d_close_cd">Close</string>
+    <string name="mp_3d_unlink_cd">Remove link</string>
+    <string name="mp_3d_linked_items_label">Linked Notes &amp; Tasks</string>
+    <string name="mp_3d_action_information">Information</string>
+    <string name="mp_3d_action_note">Note</string>
+    <string name="mp_3d_action_task">Task</string>
+    <string name="mp_3d_move_forward_cd">Move forward</string>
+    <string name="mp_3d_move_back_cd">Move backward</string>
+    <string name="mp_3d_move_left_cd">Move left</string>
+    <string name="mp_3d_move_right_cd">Move right</string>
 </resources>

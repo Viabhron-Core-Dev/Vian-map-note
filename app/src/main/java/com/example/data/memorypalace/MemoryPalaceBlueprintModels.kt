@@ -5,6 +5,7 @@ import com.example.data.db.MemoryPalaceBlueprintEntity
 import com.example.data.db.MemoryPalaceFurnitureCellEntity
 import com.example.data.db.MemoryPalaceFurnitureEntity
 import com.example.data.db.MemoryPalaceOpeningEntity
+import com.example.data.db.MemoryPalaceSpatialLinkEntity
 import com.example.data.db.MemoryPalaceWallEntity
 import kotlin.math.hypot
 
@@ -35,7 +36,92 @@ object BlueprintCoordinateConvention {
     const val DEFAULT_WINDOW_WIDTH_INCHES: Int = 36
     const val MIN_OPENING_WIDTH_INCHES: Int = 12
     const val OPENING_WIDTH_INCREMENT_INCHES: Int = INCHES_PER_GRID_UNIT
+
+    const val MIN_VERTICAL_HEIGHT_INCHES: Double = 1.0
+    const val MAX_VERTICAL_HEIGHT_INCHES: Double = 600.0 // 50 ft cap
+    const val MIN_DOOR_PASSAGE_WIDTH_INCHES: Int = 20
+    const val MAX_DOOR_PASSAGE_SILL_INCHES: Double = 6.0
 }
+
+enum class CeilingRoofType(
+    val storageKey: String,
+    val displayLabel: String
+) {
+    NONE("NONE", "None"),
+    FLAT_CEILING("FLAT_CEILING", "Flat Ceiling"),
+    ROOF_SLOPED("ROOF_SLOPED", "Pitched Roof");
+
+    companion object {
+        fun fromStorageKey(key: String?): CeilingRoofType =
+            entries.firstOrNull { it.storageKey.equals(key?.trim(), ignoreCase = true) } ?: NONE
+    }
+}
+
+enum class SpatialElementType(
+    val storageKey: String,
+    val displayLabel: String
+) {
+    ROOM("ROOM", "Room"),
+    WALL("WALL", "Wall"),
+    OPENING("OPENING", "Opening"),
+    FURNITURE("FURNITURE", "Furniture");
+
+    companion object {
+        fun fromStorageKey(key: String): SpatialElementType =
+            entries.firstOrNull { it.storageKey.equals(key.trim(), ignoreCase = true) }
+                ?: throw IllegalArgumentException("Unsupported spatial element type: $key")
+    }
+}
+
+enum class SpatialLinkType(
+    val storageKey: String,
+    val displayLabel: String
+) {
+    NOTE("NOTE", "Note"),
+    TASK("TASK", "Task");
+
+    companion object {
+        fun fromStorageKey(key: String): SpatialLinkType =
+            entries.firstOrNull { it.storageKey.equals(key.trim(), ignoreCase = true) }
+                ?: throw IllegalArgumentException("Unsupported spatial link type: $key")
+    }
+}
+
+enum class DimensionSource(val displayLabel: String) {
+    EXACT("Exact"),
+    ESTIMATED("Estimated"),
+    UNKNOWN_FALLBACK("Unknown (display default)")
+}
+
+data class RoomVerticalConfig(
+    val wallHeightInches: Double? = null,
+    val wallHeightIsEstimated: Boolean = false,
+    val ceilingRoofType: CeilingRoofType = CeilingRoofType.NONE,
+    val ceilingHeightInches: Double? = null,
+    val ceilingHeightIsEstimated: Boolean = false,
+    val roofPeakHeightInches: Double? = null,
+    val roofPeakHeightIsEstimated: Boolean = false,
+    val description: String = ""
+) {
+    val hasAnyInfo: Boolean
+        get() = wallHeightInches != null ||
+            ceilingRoofType != CeilingRoofType.NONE ||
+            ceilingHeightInches != null ||
+            roofPeakHeightInches != null ||
+            description.isNotBlank()
+}
+
+data class SpatialElementLink(
+    val id: String,
+    val roomId: String,
+    val elementType: SpatialElementType,
+    val elementId: String,
+    val linkType: SpatialLinkType,
+    val targetId: String,
+    val sortOrder: Int = 0,
+    val createdAt: Long = 0L,
+    val modifiedAt: Long = 0L
+)
 
 /**
  * Exact integer grid intersection coordinate inside a Room Blueprint.
@@ -101,9 +187,20 @@ sealed interface BlueprintWallOpening {
     val sortOrder: Int
     val createdAt: Long
     val modifiedAt: Long
+    val heightInches: Double?
+    val sillHeightInches: Double?
+    val headHeightInches: Double?
+    val heightIsEstimated: Boolean
+    val propertiesText: String
 
     val endOffsetInches: Int
         get() = offsetInches + widthInches
+
+    val hasAnyInfo: Boolean
+        get() = heightInches != null ||
+            sillHeightInches != null ||
+            headHeightInches != null ||
+            propertiesText.isNotBlank()
 }
 
 data class BlueprintDoorOpening(
@@ -113,7 +210,12 @@ data class BlueprintDoorOpening(
     override val widthInches: Int,
     override val sortOrder: Int = 0,
     override val createdAt: Long,
-    override val modifiedAt: Long
+    override val modifiedAt: Long,
+    override val heightInches: Double? = null,
+    override val sillHeightInches: Double? = null,
+    override val headHeightInches: Double? = null,
+    override val heightIsEstimated: Boolean = false,
+    override val propertiesText: String = ""
 ) : BlueprintWallOpening {
     override val type: BlueprintOpeningType = BlueprintOpeningType.DOOR
 }
@@ -125,7 +227,12 @@ data class BlueprintWindowOpening(
     override val widthInches: Int,
     override val sortOrder: Int = 0,
     override val createdAt: Long,
-    override val modifiedAt: Long
+    override val modifiedAt: Long,
+    override val heightInches: Double? = null,
+    override val sillHeightInches: Double? = null,
+    override val headHeightInches: Double? = null,
+    override val heightIsEstimated: Boolean = false,
+    override val propertiesText: String = ""
 ) : BlueprintWallOpening {
     override val type: BlueprintOpeningType = BlueprintOpeningType.WINDOW
 }
@@ -138,7 +245,11 @@ data class BlueprintWall(
     val thicknessInches: Double = BlueprintCoordinateConvention.DEFAULT_WALL_THICKNESS_INCHES,
     val sortOrder: Int = 0,
     val createdAt: Long,
-    val modifiedAt: Long
+    val modifiedAt: Long,
+    val heightInches: Double? = null,
+    val heightIsEstimated: Boolean = false,
+    val material: String = "",
+    val description: String = ""
 ) {
     val lengthGridUnits: Double
         get() = hypot((end.x - start.x).toDouble(), (end.y - start.y).toDouble())
@@ -148,6 +259,9 @@ data class BlueprintWall(
 
     val lengthInches: Double
         get() = lengthGridUnits * BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT
+
+    val hasAnyInfo: Boolean
+        get() = heightInches != null || material.isNotBlank() || description.isNotBlank()
 }
 
 enum class BlueprintFurnitureCategory(
@@ -204,10 +318,17 @@ data class BlueprintFurnitureItem(
     val cells: List<BlueprintGridPoint>,
     val sortOrder: Int = 0,
     val createdAt: Long,
-    val modifiedAt: Long
+    val modifiedAt: Long,
+    val heightInches: Double? = null,
+    val heightIsEstimated: Boolean = false,
+    val label: String = "",
+    val propertiesText: String = ""
 ) {
     val tileCount: Int
         get() = cells.size
+
+    val hasAnyInfo: Boolean
+        get() = heightInches != null || label.isNotBlank() || propertiesText.isNotBlank()
 
     fun occupiesCell(cellX: Int, cellY: Int): Boolean =
         cells.any { it.x == cellX && it.y == cellY }
@@ -221,7 +342,8 @@ data class RoomBlueprint(
     val openings: List<BlueprintWallOpening>,
     val createdAt: Long,
     val modifiedAt: Long,
-    val furniture: List<BlueprintFurnitureItem> = emptyList()
+    val furniture: List<BlueprintFurnitureItem> = emptyList(),
+    val verticalConfig: RoomVerticalConfig = RoomVerticalConfig()
 ) {
     fun openingsForWall(wallId: String): List<BlueprintWallOpening> =
         openings.filter { it.wallId == wallId }.sortedWith(compareBy({ it.offsetInches }, { it.sortOrder }, { it.id }))
@@ -302,7 +424,11 @@ internal fun MemoryPalaceWallEntity.toDomain(): BlueprintWall = BlueprintWall(
     thicknessInches = thicknessInches,
     sortOrder = sortOrder,
     createdAt = createdAt,
-    modifiedAt = modifiedAt
+    modifiedAt = modifiedAt,
+    heightInches = heightInches,
+    heightIsEstimated = heightIsEstimated,
+    material = material,
+    description = description
 )
 
 internal fun BlueprintWall.toEntity(): MemoryPalaceWallEntity = MemoryPalaceWallEntity(
@@ -315,7 +441,11 @@ internal fun BlueprintWall.toEntity(): MemoryPalaceWallEntity = MemoryPalaceWall
     thicknessInches = thicknessInches,
     sortOrder = sortOrder,
     createdAt = createdAt,
-    modifiedAt = modifiedAt
+    modifiedAt = modifiedAt,
+    heightInches = heightInches,
+    heightIsEstimated = heightIsEstimated,
+    material = material,
+    description = description
 )
 
 internal fun MemoryPalaceOpeningEntity.toDomain(): BlueprintWallOpening {
@@ -328,7 +458,12 @@ internal fun MemoryPalaceOpeningEntity.toDomain(): BlueprintWallOpening {
             widthInches = widthInches,
             sortOrder = sortOrder,
             createdAt = createdAt,
-            modifiedAt = modifiedAt
+            modifiedAt = modifiedAt,
+            heightInches = heightInches,
+            sillHeightInches = sillHeightInches,
+            headHeightInches = headHeightInches,
+            heightIsEstimated = heightIsEstimated,
+            propertiesText = propertiesText
         )
         BlueprintOpeningType.WINDOW -> BlueprintWindowOpening(
             id = id,
@@ -337,7 +472,12 @@ internal fun MemoryPalaceOpeningEntity.toDomain(): BlueprintWallOpening {
             widthInches = widthInches,
             sortOrder = sortOrder,
             createdAt = createdAt,
-            modifiedAt = modifiedAt
+            modifiedAt = modifiedAt,
+            heightInches = heightInches,
+            sillHeightInches = sillHeightInches,
+            headHeightInches = headHeightInches,
+            heightIsEstimated = heightIsEstimated,
+            propertiesText = propertiesText
         )
     }
 }
@@ -350,7 +490,12 @@ internal fun BlueprintWallOpening.toEntity(): MemoryPalaceOpeningEntity = Memory
     widthInches = widthInches,
     sortOrder = sortOrder,
     createdAt = createdAt,
-    modifiedAt = modifiedAt
+    modifiedAt = modifiedAt,
+    heightInches = heightInches,
+    sillHeightInches = sillHeightInches,
+    headHeightInches = headHeightInches,
+    heightIsEstimated = heightIsEstimated,
+    propertiesText = propertiesText
 )
 
 internal fun MemoryPalaceFurnitureEntity.toDomain(
@@ -364,7 +509,11 @@ internal fun MemoryPalaceFurnitureEntity.toDomain(
         .map { BlueprintGridPoint(it.cellX, it.cellY) },
     sortOrder = sortOrder,
     createdAt = createdAt,
-    modifiedAt = modifiedAt
+    modifiedAt = modifiedAt,
+    heightInches = heightInches,
+    heightIsEstimated = heightIsEstimated,
+    label = label,
+    propertiesText = propertiesText
 )
 
 internal fun BlueprintFurnitureItem.toFurnitureEntity(): MemoryPalaceFurnitureEntity =
@@ -374,7 +523,11 @@ internal fun BlueprintFurnitureItem.toFurnitureEntity(): MemoryPalaceFurnitureEn
         category = category.storageKey,
         sortOrder = sortOrder,
         createdAt = createdAt,
-        modifiedAt = modifiedAt
+        modifiedAt = modifiedAt,
+        heightInches = heightInches,
+        heightIsEstimated = heightIsEstimated,
+        label = label,
+        propertiesText = propertiesText
     )
 
 internal fun BlueprintFurnitureItem.toCellEntities(): List<MemoryPalaceFurnitureCellEntity> =
@@ -387,10 +540,41 @@ internal fun BlueprintFurnitureItem.toCellEntities(): List<MemoryPalaceFurniture
         )
     }
 
+internal fun MemoryPalaceBlueprintEntity.toVerticalConfig(): RoomVerticalConfig = RoomVerticalConfig(
+    wallHeightInches = wallHeightInches,
+    wallHeightIsEstimated = wallHeightIsEstimated,
+    ceilingRoofType = CeilingRoofType.fromStorageKey(ceilingRoofType),
+    ceilingHeightInches = ceilingHeightInches,
+    ceilingHeightIsEstimated = ceilingHeightIsEstimated,
+    roofPeakHeightInches = roofPeakHeightInches,
+    roofPeakHeightIsEstimated = roofPeakHeightIsEstimated,
+    description = description
+)
+
 internal fun RoomBlueprint.toBlueprintEntity(): MemoryPalaceBlueprintEntity = MemoryPalaceBlueprintEntity(
     roomId = roomId,
     widthGridUnits = dimensions.widthGridUnits,
     heightGridUnits = dimensions.heightGridUnits,
+    createdAt = createdAt,
+    modifiedAt = modifiedAt,
+    wallHeightInches = verticalConfig.wallHeightInches,
+    wallHeightIsEstimated = verticalConfig.wallHeightIsEstimated,
+    ceilingRoofType = verticalConfig.ceilingRoofType.storageKey,
+    ceilingHeightInches = verticalConfig.ceilingHeightInches,
+    ceilingHeightIsEstimated = verticalConfig.ceilingHeightIsEstimated,
+    roofPeakHeightInches = verticalConfig.roofPeakHeightInches,
+    roofPeakHeightIsEstimated = verticalConfig.roofPeakHeightIsEstimated,
+    description = verticalConfig.description
+)
+
+internal fun MemoryPalaceSpatialLinkEntity.toDomain(): SpatialElementLink = SpatialElementLink(
+    id = id,
+    roomId = roomId,
+    elementType = SpatialElementType.fromStorageKey(elementType),
+    elementId = elementId,
+    linkType = SpatialLinkType.fromStorageKey(linkType),
+    targetId = targetId,
+    sortOrder = sortOrder,
     createdAt = createdAt,
     modifiedAt = modifiedAt
 )

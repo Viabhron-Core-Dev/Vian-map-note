@@ -122,6 +122,48 @@ object MemoryPalaceBlueprintGeometry {
         }
     }
 
+    /**
+     * Formats an optional vertical measurement stored in canonical inches into readable
+     * feet/inches text, preserving unknown values as `"Unknown"` and marking estimates clearly.
+     */
+    fun formatHeightInchesReadable(
+        heightInches: Double?,
+        isEstimated: Boolean = false,
+        fallbackLabel: String = "Unknown"
+    ): String {
+        if (heightInches == null || !heightInches.isFinite() || heightInches <= 0.0) {
+            return fallbackLabel
+        }
+        val roundedTotal = kotlin.math.round(heightInches * 10.0) / 10.0
+        val wholeInches = floor(roundedTotal + 1e-6).toInt()
+        val frac = roundedTotal - wholeInches
+        val feet = wholeInches / BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT
+        val remIn = wholeInches % BlueprintCoordinateConvention.INCHES_PER_GRID_UNIT
+        val inchPart = if (abs(frac) < 1e-2) {
+            "$remIn in"
+        } else {
+            String.format(Locale.US, "%.1f in", remIn + frac)
+        }
+        val totalStr = if (abs(roundedTotal - wholeInches) < 1e-2) {
+            "$wholeInches in"
+        } else {
+            String.format(Locale.US, "%.1f in", roundedTotal)
+        }
+        val base = when {
+            feet == 0 -> inchPart
+            remIn == 0 && abs(frac) < 1e-2 -> "$feet ft ($totalStr)"
+            else -> "$feet ft $inchPart ($totalStr)"
+        }
+        return if (isEstimated) "$base · Estimated" else base
+    }
+
+    fun isValidOptionalHeightInches(heightInches: Double?): Boolean {
+        if (heightInches == null) return true
+        return heightInches.isFinite() &&
+            heightInches >= BlueprintCoordinateConvention.MIN_VERTICAL_HEIGHT_INCHES &&
+            heightInches <= BlueprintCoordinateConvention.MAX_VERTICAL_HEIGHT_INCHES
+    }
+
     // -------------------------------------------------------------------------
     // SCREEN <-> WORLD COORDINATE TRANSFORMS & SNAPPING
     // -------------------------------------------------------------------------

@@ -3,23 +3,24 @@ package com.example.data.memorypalace
 import kotlin.math.hypot
 
 /**
- * Display-only vertical dimensions and visual defaults for the read-only GLES 2.0 3D Room Viewer.
+ * Display-only vertical dimensions and visual defaults for the GLES 2.0 3D Room Viewer.
  *
- * These constants are NEVER written back into Room Blueprint storage or schema.
+ * These fallback constants are NEVER written back into Room Blueprint storage or schema.
+ * When persisted element dimensions exist, those authoritative values override these fallbacks
+ * identically in 3D geometry, camera collision, and inspection UI.
+ *
  * Blueprint coordinate convention:
  * - 1 grid unit = 1 foot = 12 inches.
  * - Blueprint (x, y) maps to 3D right-handed (worldX = x, worldY = elevationFeet, worldZ = y).
- *   Looking down from +Y toward the origin with +X right puts blueprint origin (0, 0) at top-left
- *   and +Z (+blueprintY) going down.
  */
 object Room3dDisplayDefaults {
-    /** Full logical wall height used for original opening placement and camera collision. */
+    /** Fallback logical wall height when Room/Wall height is unknown (`NULL`). */
     const val WALL_HEIGHT_FEET: Float = 8.0f
 
-    /** Stage 1 cutaway ratio: every wall is visually rendered at 50% of its normal height. */
+    /** Optional temporary cutaway preview ratio (50% of normal height). Never alters saved DB values. */
     const val WALL_CUTAWAY_HEIGHT_RATIO: Float = 0.5f
 
-    /** Visual-only cutaway wall height (4.0 ft). */
+    /** Visual-only cutaway fallback height (4.0 ft). */
     const val WALL_CUTAWAY_HEIGHT_FEET: Float = WALL_HEIGHT_FEET * WALL_CUTAWAY_HEIGHT_RATIO
 
     const val DOOR_HEIGHT_FEET: Float = 6.75f
@@ -27,6 +28,14 @@ object Room3dDisplayDefaults {
     const val WINDOW_HEAD_HEIGHT_FEET: Float = 6.5f
     const val WINDOW_FRAME_BAR_THICKNESS_FEET: Float = 0.14f
     const val WINDOW_FRAME_OUTSET_FEET: Float = 0.03f
+
+    /** Lightweight ceiling/roof display constants. */
+    const val CEILING_SLAB_THICKNESS_FEET: Float = 0.16f
+    const val DEFAULT_ROOF_PEAK_EXTRA_FEET: Float = 4.0f
+
+    /** First-person eye height (~5.5 ft / 66 in) and doorway head clearance (~5.75 ft / 69 in). */
+    const val FIRST_PERSON_EYE_HEIGHT_FEET: Float = 5.5f
+    const val FIRST_PERSON_DOOR_MIN_HEAD_FEET: Float = 5.75f
 
     /** Extended single-quad visual floor lies slightly below 0 so walls/outlines avoid z-fighting. */
     const val FLOOR_THICKNESS_FEET: Float = 0.08f
@@ -57,6 +66,9 @@ object Room3dDisplayDefaults {
     val WALL_EDGE_COLOR = Room3dColor(0.141f, 0.188f, 0.243f, 1.0f)        // #24303E
     val WINDOW_FRAME_COLOR = Room3dColor(0.184f, 0.443f, 0.659f, 1.0f)     // #2F71A8
     val WINDOW_FRAME_EDGE_COLOR = Room3dColor(0.098f, 0.251f, 0.400f, 1.0f)// #194066
+    val CEILING_COLOR = Room3dColor(0.835f, 0.855f, 0.878f, 0.92f)         // #D5DAE0
+    val CEILING_EDGE_COLOR = Room3dColor(0.320f, 0.388f, 0.467f, 0.95f)    // #526377
+    val HIGHLIGHT_EDGE_COLOR = Room3dColor(0.976f, 0.659f, 0.145f, 1.0f)   // #F9A825
 
     fun furnitureHeightFeet(category: BlueprintFurnitureCategory): Float = when (category) {
         BlueprintFurnitureCategory.CHAIR_STOOL -> CHAIR_STOOL_HEIGHT_FEET
@@ -117,6 +129,10 @@ class Room3dMeshBuffer(
     val indexCount: Int
 ) {
     val isEmpty: Boolean get() = indexCount == 0
+
+    companion object {
+        val EMPTY = Room3dMeshBuffer(FloatArray(0), ShortArray(0), 0, 0)
+    }
 }
 
 /**
@@ -127,6 +143,10 @@ class Room3dLineBuffer(
     val vertexCount: Int
 ) {
     val isEmpty: Boolean get() = vertexCount == 0
+
+    companion object {
+        val EMPTY = Room3dLineBuffer(FloatArray(0), 0)
+    }
 }
 
 enum class Room3dWallPieceRole {
@@ -137,8 +157,7 @@ enum class Room3dWallPieceRole {
 }
 
 /**
- * Immutable 3D oriented wall piece produced after subtracting owning door/window openings
- * and clipping visual height to the Stage 1 cutaway height.
+ * Immutable 3D oriented wall piece produced after subtracting owning door/window openings.
  * Coordinates are in feet in the 3D world frame (worldX = blueprintX, worldZ = blueprintY).
  */
 data class Room3dWallPiece(
@@ -155,7 +174,7 @@ data class Room3dWallPiece(
 
 /**
  * Immutable metadata describing an actual opening gap carved out of an owning wall at its
- * original logical vertical position (never lowered for cutaway display).
+ * authoritative vertical position (persisted inches when set, otherwise display fallback).
  */
 data class Room3dOpeningGap(
     val openingId: String,
@@ -172,9 +191,80 @@ data class Room3dOpeningGap(
     val endZ: Float
 )
 
+data class Room3dWallInfo(
+    val id: String,
+    val lengthFeet: Float,
+    val thicknessFeet: Float,
+    val heightInches: Double?,
+    val resolvedHeightFeet: Float,
+    val heightSource: DimensionSource,
+    val heightIsEstimated: Boolean,
+    val material: String,
+    val description: String,
+    val centerX: Float,
+    val centerZ: Float
+)
+
+data class Room3dOpeningInfo(
+    val id: String,
+    val wallId: String,
+    val type: BlueprintOpeningType,
+    val offsetInches: Int,
+    val widthInches: Int,
+    val heightInches: Double?,
+    val sillHeightInches: Double?,
+    val headHeightInches: Double?,
+    val resolvedSillFeet: Float,
+    val resolvedHeadFeet: Float,
+    val heightSource: DimensionSource,
+    val heightIsEstimated: Boolean,
+    val isPassableInFirstPerson: Boolean,
+    val propertiesText: String
+)
+
+data class Room3dFurnitureInfo(
+    val id: String,
+    val category: BlueprintFurnitureCategory,
+    val tileCount: Int,
+    val heightInches: Double?,
+    val resolvedHeightFeet: Float,
+    val heightSource: DimensionSource,
+    val heightIsEstimated: Boolean,
+    val label: String,
+    val propertiesText: String
+)
+
+data class Room3dCeilingInfo(
+    val type: CeilingRoofType = CeilingRoofType.NONE,
+    val ceilingHeightInches: Double? = null,
+    val resolvedCeilingFeet: Float = Room3dDisplayDefaults.WALL_HEIGHT_FEET,
+    val ceilingSource: DimensionSource = DimensionSource.UNKNOWN_FALLBACK,
+    val ceilingIsEstimated: Boolean = false,
+    val roofPeakHeightInches: Double? = null,
+    val resolvedRoofPeakFeet: Float? = null,
+    val roofPeakSource: DimensionSource = DimensionSource.UNKNOWN_FALLBACK,
+    val roofPeakIsEstimated: Boolean = false
+)
+
+data class Room3dPickTarget(
+    val elementType: SpatialElementType,
+    val elementId: String,
+    val anchorX: Float,
+    val anchorY: Float,
+    val anchorZ: Float
+)
+
+data class Room3dProjectedPlacard(
+    val elementType: SpatialElementType,
+    val elementId: String,
+    val anchorScreenX: Float,
+    val anchorScreenY: Float,
+    val isOnScreen: Boolean
+)
+
 /**
  * Camera-only full-height oriented wall collision segment (precomputed basis for zero-alloc queries).
- * Independent of the 4.0 ft visual cutaway wall height and spans across solid opening barriers.
+ * Uses the exact same authoritative wall height as 3D display and info UI.
  */
 class Room3dWallCollider(
     val wallId: String,
@@ -197,8 +287,10 @@ class Room3dWallCollider(
 }
 
 /**
- * Camera-only solid barrier across a doorway or window opening.
- * Openings remain visually open in the 3D scene while blocking camera passage in all modes.
+ * Camera-only barrier across a doorway or window opening.
+ * In Overview mode (`Option 3`), all openings act as solid camera barriers.
+ * In First-Person mode, doorways marked [isPassableInFirstPerson] allow walking cleanly through
+ * the actual carved doorway opening while windows and undersized/elevated openings remain solid.
  */
 class Room3dOpeningBarrier(
     val openingId: String,
@@ -210,7 +302,11 @@ class Room3dOpeningBarrier(
     val endZ: Float,
     val halfThicknessFeet: Float,
     val bottomY: Float,
-    val topY: Float
+    val topY: Float,
+    val isPassableInFirstPerson: Boolean = false,
+    val sillHeightFeet: Float = 0f,
+    val headHeightFeet: Float = topY,
+    val widthFeet: Float = hypot((endX - startX).toDouble(), (endZ - startZ).toDouble()).toFloat()
 ) {
     val centerX: Float = (startX + endX) * 0.5f
     val centerZ: Float = (startZ + endZ) * 0.5f
@@ -223,7 +319,7 @@ class Room3dOpeningBarrier(
 }
 
 /**
- * Camera-only axis-aligned bounding box derived from a furniture cell.
+ * Camera-only axis-aligned bounding box derived from a furniture cell using its exact height.
  */
 data class Room3dBoxCollider(
     val furnitureId: String,
@@ -243,7 +339,8 @@ class Room3dCollisionGeometry(
     val logicalWallHeightFeet: Float,
     val wallColliders: List<Room3dWallCollider>,
     val openingBarriers: List<Room3dOpeningBarrier>,
-    val furnitureColliders: List<Room3dBoxCollider>
+    val furnitureColliders: List<Room3dBoxCollider>,
+    val ceilingHeightFeet: Float? = null
 )
 
 /**
@@ -304,7 +401,20 @@ class Room3dScene(
     val furnitureBoxes: List<Room3dFurnitureBox>,
     val sharedUnitCubeFill: Room3dMeshBuffer,
     val sharedUnitCubeEdges: Room3dLineBuffer,
-    val collisionGeometry: Room3dCollisionGeometry
+    val collisionGeometry: Room3dCollisionGeometry,
+    val verticalConfig: RoomVerticalConfig = RoomVerticalConfig(),
+    val roomDescription: String = "",
+    val roomWallHeightSource: DimensionSource = DimensionSource.UNKNOWN_FALLBACK,
+    val wallInfoById: Map<String, Room3dWallInfo> = emptyMap(),
+    val openingInfoById: Map<String, Room3dOpeningInfo> = emptyMap(),
+    val furnitureInfoById: Map<String, Room3dFurnitureInfo> = emptyMap(),
+    val ceilingInfo: Room3dCeilingInfo = Room3dCeilingInfo(),
+    val cutawayWallMesh: Room3dMeshBuffer = Room3dMeshBuffer.EMPTY,
+    val cutawayWallEdgeLines: Room3dLineBuffer = Room3dLineBuffer.EMPTY,
+    val cutawayWallPieces: List<Room3dWallPiece> = emptyList(),
+    val ceilingRoofMesh: Room3dMeshBuffer = Room3dMeshBuffer.EMPTY,
+    val ceilingRoofEdgeLines: Room3dLineBuffer = Room3dLineBuffer.EMPTY,
+    val elementAnchors: Map<String, Room3dVec3> = emptyMap()
 )
 
 sealed interface Room3dSceneResult {

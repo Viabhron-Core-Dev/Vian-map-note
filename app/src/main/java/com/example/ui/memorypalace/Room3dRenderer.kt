@@ -7,25 +7,33 @@ import com.example.data.memorypalace.Room3dColor
 import com.example.data.memorypalace.Room3dDisplayDefaults
 import com.example.data.memorypalace.Room3dLineBuffer
 import com.example.data.memorypalace.Room3dMeshBuffer
+import com.example.data.memorypalace.Room3dPickTarget
 import com.example.data.memorypalace.Room3dScene
+import com.example.data.memorypalace.Room3dSpatialMath
+import com.example.data.memorypalace.SpatialElementType
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
- * Lightweight, read-only OpenGL ES 2.0 renderer for a single [Room3dScene].
+ * Lightweight OpenGL ES 2.0 renderer for a single [Room3dScene].
  *
  * Designed for low-RAM devices (Redmi A5, 3GB):
  * - Static VBO/IBO upload once per EGL surface creation (and clean rebuild on context loss).
+ * - Pre-uploads full-height walls, optional temporary 50% cutaway walls, and persisted ceiling/roof
+ *   so toggling visibility takes zero rebuilds and zero DB writes.
  * - Zero per-frame heap allocations inside [onDrawFrame].
  * - Paired with [GLSurfaceView.RENDERMODE_WHEN_DIRTY] so idle scenes consume zero GPU frames.
- * - Opaque pass (floor, grid, walls, wall edges) drawn first; translucent furniture boxes drawn
- *   second, sorted back-to-front using one shared unit-cube mesh and per-instance model transforms.
+ * - Thread-safe VP matrix snapshot copy supports exact ray-picking and 2D Note placard projection
+ *   updated strictly when the camera or viewport actually changes.
  */
 class Room3dRenderer(
     scene: Room3dScene,
     val camera: Room3dCamera,
+    initialShowCeilingRoof: Boolean = true,
+    initialCutawayPreview: Boolean = false,
     @Volatile private var onFirstFrameRendered: (() -> Unit)? = null,
-    @Volatile private var onRenderError: ((Throwable) -> Unit)? = null
+    @Volatile private var onRenderError: ((Throwable) -> Unit)? = null,
+    @Volatile private var onProjectionUpdated: ((FloatArray, Int, Int) -> Unit)? = null
 ) : GLSurfaceView.Renderer {
 
     private companion object {
@@ -47,6 +55,27 @@ class Room3dRenderer(
 
     @Volatile
     private var hasReportedError: Boolean = false
+
+    @Volatile
+    var showCeilingRoof: Boolean = initialShowCeilingRoof
+
+    @Volatile
+    var cutawayPreview: Boolean = initialCutawayPreview
+
+    @Volatile
+    private var selectedElementType: SpatialElementType? = null
+
+    @Volatile
+    private var selectedElementId: String? = null
+
+    private val matrixLock = Any()
+    private val publishedVpMatrix = FloatArray(16)
+    private val publishedInvVpMatrix = FloatArray(16)
+    private var hasPublishedMatrix: Boolean = false
+    private var publishedWidthPx: Int = 1
+    private var publishedHeightPx: Int = 1
+    private val lastEmittedVpMatrix = FloatArray(16)
+    private var hasEmittedProjectionOnce: Boolean = false
 
     private var viewportWidthPx: Int = 1
     private var viewportHeightPx: Int = 1
@@ -83,6 +112,20 @@ class Room3dRenderer(
     private var wallEdgeVbo: Int = 0
     private var wallEdgeVertexCount: Int = 0
 
+    private var cutawayWallVbo: Int = 0
+    private var cutawayWallIbo: Int = 0
+    private var cutawayWallIndexCount: Int = 0
+
+    private var cutawayWallEdgeVbo: Int = 0
+    private var cutawayWallEdgeVertexCount: Int = 0
+
+    private var ceilingVbo: Int = 0
+    private var ceilingIbo: Int = 0
+    private var ceilingIndexCount: Int = 0
+
+    private var ceilingEdgeVbo: Int = 0
+    private var ceilingEdgeVertexCount: Int = 0
+
     private var windowFrameVbo: Int = 0
     private var windowFrameIbo: Int = 0
     private var windowFrameIndexCount: Int = 0
@@ -104,6 +147,7 @@ class Room3dRenderer(
     private val projectionMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
+    private val invVpScratch = FloatArray(16)
     private val modelMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
 
@@ -111,16 +155,45 @@ class Room3dRenderer(
     private val sortOrder = IntArray(furnitureCount) { it }
     private val sortDistancesSq = FloatArray(furnitureCount)
 
-    // Light direction (normalized gently from upper front-right for crisp plane contrast)
     private val lightDirX = 0.45f
     private val lightDirY = 0.80f
     private val lightDirZ = 0.39f
+
+    fun setSelectedElement(elementType: SpatialElementType?, elementId: String?) {
+        selectedElementType = elementType
+        selectedElementId = elementId
+    }
+
+    /**
+     * Thread-safe ray pick against the currently rendered scene using the latest camera VP matrix.
+     */
+    fun pickAtScreenPoint(screenX: Float, screenY: Float): Room3dPickTarget? {
+        val scene = sceneRef ?: return null
+        val invCopy = FloatArray(16)
+        val w: Int
+        val h: Int
+        synchronized(matrixLock) {
+            if (!hasPublishedMatrix) return null
+            System.arraycopy(publishedInvVpMatrix, 0, invCopy, 0, 16)
+            w = publishedWidthPx
+            h = publishedHeightPx
+        }
+        return Room3dSpatialMath.pickElementAtScreenPoint(
+            screenX = screenX,
+            screenY = screenY,
+            invVpMatrix = invCopy,
+            viewportWidthPx = w,
+            viewportHeightPx = h,
+            scene = scene,
+            cutawayPreview = cutawayPreview,
+            showCeilingRoof = showCeilingRoof
+        )
+    }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         if (isReleased) return
         val scene = sceneRef ?: return
         try {
-            // Reset handles first because onSurfaceCreated fires again after EGL context loss.
             clearLocalHandleState()
 
             val bg = Room3dDisplayDefaults.BACKGROUND_COLOR
@@ -196,85 +269,71 @@ class Room3dRenderer(
                 0f, 1f, 0f
             )
             Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
+            publishMatrixSnapshotIfChanged()
 
-            // --- PASS 1: Opaque geometry (depth write ON, blending OFF) ---
+            // --- PASS 1: Opaque geometry ---
             GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glDepthMask(true)
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
             GLES20.glEnable(GLES20.GL_CULL_FACE)
 
-            // Slight polygon offset pushes filled faces behind coplanar grid/boundary/edge lines.
             GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL)
             GLES20.glPolygonOffset(1.0f, 2.0f)
 
             if (floorIndexCount > 0) {
-                drawLitMesh(
-                    vbo = floorVbo,
-                    ibo = floorIbo,
-                    indexCount = floorIndexCount,
-                    mvp = vpMatrix,
-                    color = Room3dDisplayDefaults.FLOOR_COLOR
-                )
+                drawLitMesh(floorVbo, floorIbo, floorIndexCount, vpMatrix, Room3dDisplayDefaults.FLOOR_COLOR)
             }
-            if (wallIndexCount > 0) {
+
+            val useCutaway = cutawayPreview && cutawayWallIndexCount > 0
+            if (useCutaway) {
                 drawLitMesh(
-                    vbo = wallVbo,
-                    ibo = wallIbo,
-                    indexCount = wallIndexCount,
-                    mvp = vpMatrix,
-                    color = Room3dDisplayDefaults.WALL_COLOR
+                    cutawayWallVbo, cutawayWallIbo, cutawayWallIndexCount,
+                    vpMatrix, Room3dDisplayDefaults.WALL_COLOR
                 )
+            } else if (wallIndexCount > 0) {
+                drawLitMesh(wallVbo, wallIbo, wallIndexCount, vpMatrix, Room3dDisplayDefaults.WALL_COLOR)
             }
+
             if (windowFrameIndexCount > 0) {
                 drawLitMesh(
-                    vbo = windowFrameVbo,
-                    ibo = windowFrameIbo,
-                    indexCount = windowFrameIndexCount,
-                    mvp = vpMatrix,
-                    color = Room3dDisplayDefaults.WINDOW_FRAME_COLOR
+                    windowFrameVbo, windowFrameIbo, windowFrameIndexCount,
+                    vpMatrix, Room3dDisplayDefaults.WINDOW_FRAME_COLOR
                 )
             }
             GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL)
 
             if (floorGridVertexCount > 0) {
-                drawLines(
-                    vbo = floorGridVbo,
-                    vertexCount = floorGridVertexCount,
-                    mvp = vpMatrix,
-                    color = Room3dDisplayDefaults.FLOOR_GRID_COLOR,
-                    width = 1.0f
-                )
+                drawLines(floorGridVbo, floorGridVertexCount, vpMatrix, Room3dDisplayDefaults.FLOOR_GRID_COLOR, 1.0f)
             }
             if (roomBoundaryVertexCount > 0) {
-                drawLines(
-                    vbo = roomBoundaryVbo,
-                    vertexCount = roomBoundaryVertexCount,
-                    mvp = vpMatrix,
-                    color = Room3dDisplayDefaults.ROOM_BOUNDARY_COLOR,
-                    width = 2.6f
-                )
+                val boundaryColor = if (selectedElementType == SpatialElementType.ROOM) {
+                    Room3dDisplayDefaults.HIGHLIGHT_EDGE_COLOR
+                } else {
+                    Room3dDisplayDefaults.ROOM_BOUNDARY_COLOR
+                }
+                drawLines(roomBoundaryVbo, roomBoundaryVertexCount, vpMatrix, boundaryColor, 2.6f)
             }
-            if (wallEdgeVertexCount > 0) {
+
+            if (useCutaway && cutawayWallEdgeVertexCount > 0) {
                 drawLines(
-                    vbo = wallEdgeVbo,
-                    vertexCount = wallEdgeVertexCount,
-                    mvp = vpMatrix,
-                    color = Room3dDisplayDefaults.WALL_EDGE_COLOR,
-                    width = 1.5f
+                    cutawayWallEdgeVbo, cutawayWallEdgeVertexCount,
+                    vpMatrix, Room3dDisplayDefaults.WALL_EDGE_COLOR, 1.5f
                 )
+            } else if (wallEdgeVertexCount > 0) {
+                drawLines(wallEdgeVbo, wallEdgeVertexCount, vpMatrix, Room3dDisplayDefaults.WALL_EDGE_COLOR, 1.5f)
             }
+
             if (windowFrameEdgeVertexCount > 0) {
                 drawLines(
-                    vbo = windowFrameEdgeVbo,
-                    vertexCount = windowFrameEdgeVertexCount,
-                    mvp = vpMatrix,
-                    color = Room3dDisplayDefaults.WINDOW_FRAME_EDGE_COLOR,
-                    width = 1.4f
+                    windowFrameEdgeVbo, windowFrameEdgeVertexCount,
+                    vpMatrix, Room3dDisplayDefaults.WINDOW_FRAME_EDGE_COLOR, 1.4f
                 )
             }
 
             // --- PASS 2: Translucent furniture volumes (back-to-front, depth write OFF) ---
             val boxes = scene.furnitureBoxes
+            val selType = selectedElementType
+            val selId = selectedElementId
             if (boxes.isNotEmpty() && unitCubeFillIndexCount > 0) {
                 sortFurnitureBackToFront(boxes, eyeX, eyeY, eyeZ)
 
@@ -293,37 +352,43 @@ class Room3dRenderer(
                     val scaleZ = (box.depthZ - inset * 2f).coerceAtLeast(0.05f)
 
                     Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(
-                        modelMatrix, 0,
-                        box.minX + inset,
-                        box.minY + baseLift,
-                        box.minZ + inset
-                    )
+                    Matrix.translateM(modelMatrix, 0, box.minX + inset, box.minY + baseLift, box.minZ + inset)
                     Matrix.scaleM(modelMatrix, 0, scaleX, scaleY, scaleZ)
                     Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
+                    val isSelectedFurniture = selType == SpatialElementType.FURNITURE && selId == box.furnitureId
                     drawLitMesh(
-                        vbo = unitCubeFillVbo,
-                        ibo = unitCubeFillIbo,
-                        indexCount = unitCubeFillIndexCount,
-                        mvp = mvpMatrix,
-                        color = box.fillColor
+                        unitCubeFillVbo, unitCubeFillIbo, unitCubeFillIndexCount,
+                        mvpMatrix, box.fillColor
                     )
-
                     if (unitCubeEdgeVertexCount > 0) {
                         drawLines(
-                            vbo = unitCubeEdgeVbo,
-                            vertexCount = unitCubeEdgeVertexCount,
-                            mvp = mvpMatrix,
-                            color = box.edgeColor,
-                            width = 1.6f
+                            unitCubeEdgeVbo, unitCubeEdgeVertexCount, mvpMatrix,
+                            if (isSelectedFurniture) Room3dDisplayDefaults.HIGHLIGHT_EDGE_COLOR else box.edgeColor,
+                            if (isSelectedFurniture) 3.0f else 1.6f
                         )
                     }
                 }
 
-                // Always restore opaque GL state after transparent pass.
                 GLES20.glDepthMask(true)
                 GLES20.glDisable(GLES20.GL_BLEND)
+            }
+
+            // --- PASS 3: Optional Ceiling / Roof (double-sided so visible from inside & outside) ---
+            if (showCeilingRoof && ceilingIndexCount > 0) {
+                GLES20.glDisable(GLES20.GL_CULL_FACE)
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                GLES20.glDepthMask(true)
+                drawLitMesh(ceilingVbo, ceilingIbo, ceilingIndexCount, vpMatrix, Room3dDisplayDefaults.CEILING_COLOR)
+                if (ceilingEdgeVertexCount > 0) {
+                    drawLines(
+                        ceilingEdgeVbo, ceilingEdgeVertexCount,
+                        vpMatrix, Room3dDisplayDefaults.CEILING_EDGE_COLOR, 1.5f
+                    )
+                }
+                GLES20.glDisable(GLES20.GL_BLEND)
+                GLES20.glEnable(GLES20.GL_CULL_FACE)
             }
 
             if (!hasReportedFirstFrame) {
@@ -337,10 +402,42 @@ class Room3dRenderer(
         }
     }
 
-    /**
-     * Releases all GL resources and drops scene/callback references. Must be called on the GL thread
-     * via [GLSurfaceView.queueEvent] during teardown. Safe to call multiple times.
-     */
+    private fun publishMatrixSnapshotIfChanged() {
+        val invOk = Room3dSpatialMath.invertMatrix4x4(vpMatrix, invVpScratch)
+        synchronized(matrixLock) {
+            System.arraycopy(vpMatrix, 0, publishedVpMatrix, 0, 16)
+            if (invOk) {
+                System.arraycopy(invVpScratch, 0, publishedInvVpMatrix, 0, 16)
+            }
+            publishedWidthPx = viewportWidthPx
+            publishedHeightPx = viewportHeightPx
+            hasPublishedMatrix = invOk
+        }
+
+        var changed = !hasEmittedProjectionOnce
+        if (!changed) {
+            for (i in 0 until 16) {
+                if (kotlin.math.abs(vpMatrix[i] - lastEmittedVpMatrix[i]) > 1e-4f) {
+                    changed = true
+                    break
+                }
+            }
+        }
+        if (changed) {
+            System.arraycopy(vpMatrix, 0, lastEmittedVpMatrix, 0, 16)
+            hasEmittedProjectionOnce = true
+            val cb = onProjectionUpdated
+            if (cb != null) {
+                // Copy only when camera/viewport actually changes (zero allocations in idle frames).
+                cb(vpMatrix.copyOf(), viewportWidthPx, viewportHeightPx)
+            }
+        }
+    }
+
+    fun markInitialCameraFitted() {
+        hasFittedInitialCamera = true
+    }
+
     fun releaseGpuResources() {
         if (isReleased) return
         isReleased = true
@@ -353,6 +450,10 @@ class Room3dRenderer(
             roomBoundaryVbo,
             wallVbo, wallIbo,
             wallEdgeVbo,
+            cutawayWallVbo, cutawayWallIbo,
+            cutawayWallEdgeVbo,
+            ceilingVbo, ceilingIbo,
+            ceilingEdgeVbo,
             windowFrameVbo, windowFrameIbo,
             windowFrameEdgeVbo,
             unitCubeFillVbo, unitCubeFillIbo,
@@ -371,42 +472,31 @@ class Room3dRenderer(
         clearLocalHandleState()
     }
 
-    /**
-     * Drops scene and callback references safely from the UI thread after teardown/detach
-     * without throwing if the GL thread already exited before processing queued events.
-     */
     fun clearReferences() {
         sceneRef = null
         onFirstFrameRendered = null
         onRenderError = null
+        onProjectionUpdated = null
     }
 
     private fun clearLocalHandleState() {
         gpuReady = false
         litProgram = 0
         lineProgram = 0
-        floorVbo = 0
-        floorIbo = 0
-        floorIndexCount = 0
-        floorGridVbo = 0
-        floorGridVertexCount = 0
-        roomBoundaryVbo = 0
-        roomBoundaryVertexCount = 0
-        wallVbo = 0
-        wallIbo = 0
-        wallIndexCount = 0
-        wallEdgeVbo = 0
-        wallEdgeVertexCount = 0
-        windowFrameVbo = 0
-        windowFrameIbo = 0
-        windowFrameIndexCount = 0
-        windowFrameEdgeVbo = 0
-        windowFrameEdgeVertexCount = 0
-        unitCubeFillVbo = 0
-        unitCubeFillIbo = 0
-        unitCubeFillIndexCount = 0
-        unitCubeEdgeVbo = 0
-        unitCubeEdgeVertexCount = 0
+        floorVbo = 0; floorIbo = 0; floorIndexCount = 0
+        floorGridVbo = 0; floorGridVertexCount = 0
+        roomBoundaryVbo = 0; roomBoundaryVertexCount = 0
+        wallVbo = 0; wallIbo = 0; wallIndexCount = 0
+        wallEdgeVbo = 0; wallEdgeVertexCount = 0
+        cutawayWallVbo = 0; cutawayWallIbo = 0; cutawayWallIndexCount = 0
+        cutawayWallEdgeVbo = 0; cutawayWallEdgeVertexCount = 0
+        ceilingVbo = 0; ceilingIbo = 0; ceilingIndexCount = 0
+        ceilingEdgeVbo = 0; ceilingEdgeVertexCount = 0
+        windowFrameVbo = 0; windowFrameIbo = 0; windowFrameIndexCount = 0
+        windowFrameEdgeVbo = 0; windowFrameEdgeVertexCount = 0
+        unitCubeFillVbo = 0; unitCubeFillIbo = 0; unitCubeFillIndexCount = 0
+        unitCubeEdgeVbo = 0; unitCubeEdgeVertexCount = 0
+        hasEmittedProjectionOnce = false
     }
 
     private fun updateProjectionMatrix(width: Int, height: Int) {
@@ -421,45 +511,35 @@ class Room3dRenderer(
     }
 
     private fun uploadStaticGeometry(scene: Room3dScene) {
-        val floorHandles = uploadMesh(scene.floorMesh)
-        floorVbo = floorHandles.first
-        floorIbo = floorHandles.second
-        floorIndexCount = floorHandles.third
-
-        val gridHandles = uploadLines(scene.floorGridLines)
-        floorGridVbo = gridHandles.first
-        floorGridVertexCount = gridHandles.second
-
-        val boundaryHandles = uploadLines(scene.roomBoundaryLines)
-        roomBoundaryVbo = boundaryHandles.first
-        roomBoundaryVertexCount = boundaryHandles.second
-
-        val wallHandles = uploadMesh(scene.wallMesh)
-        wallVbo = wallHandles.first
-        wallIbo = wallHandles.second
-        wallIndexCount = wallHandles.third
-
-        val edgeHandles = uploadLines(scene.wallEdgeLines)
-        wallEdgeVbo = edgeHandles.first
-        wallEdgeVertexCount = edgeHandles.second
-
-        val windowFrameHandles = uploadMesh(scene.windowFrameMesh)
-        windowFrameVbo = windowFrameHandles.first
-        windowFrameIbo = windowFrameHandles.second
-        windowFrameIndexCount = windowFrameHandles.third
-
-        val windowFrameEdgeHandles = uploadLines(scene.windowFrameEdgeLines)
-        windowFrameEdgeVbo = windowFrameEdgeHandles.first
-        windowFrameEdgeVertexCount = windowFrameEdgeHandles.second
-
-        val cubeFillHandles = uploadMesh(scene.sharedUnitCubeFill)
-        unitCubeFillVbo = cubeFillHandles.first
-        unitCubeFillIbo = cubeFillHandles.second
-        unitCubeFillIndexCount = cubeFillHandles.third
-
-        val cubeEdgeHandles = uploadLines(scene.sharedUnitCubeEdges)
-        unitCubeEdgeVbo = cubeEdgeHandles.first
-        unitCubeEdgeVertexCount = cubeEdgeHandles.second
+        uploadMesh(scene.floorMesh).let { floorVbo = it.first; floorIbo = it.second; floorIndexCount = it.third }
+        uploadLines(scene.floorGridLines).let { floorGridVbo = it.first; floorGridVertexCount = it.second }
+        uploadLines(scene.roomBoundaryLines).let { roomBoundaryVbo = it.first; roomBoundaryVertexCount = it.second }
+        uploadMesh(scene.wallMesh).let { wallVbo = it.first; wallIbo = it.second; wallIndexCount = it.third }
+        uploadLines(scene.wallEdgeLines).let { wallEdgeVbo = it.first; wallEdgeVertexCount = it.second }
+        uploadMesh(scene.cutawayWallMesh).let {
+            cutawayWallVbo = it.first; cutawayWallIbo = it.second; cutawayWallIndexCount = it.third
+        }
+        uploadLines(scene.cutawayWallEdgeLines).let {
+            cutawayWallEdgeVbo = it.first; cutawayWallEdgeVertexCount = it.second
+        }
+        uploadMesh(scene.ceilingRoofMesh).let {
+            ceilingVbo = it.first; ceilingIbo = it.second; ceilingIndexCount = it.third
+        }
+        uploadLines(scene.ceilingRoofEdgeLines).let {
+            ceilingEdgeVbo = it.first; ceilingEdgeVertexCount = it.second
+        }
+        uploadMesh(scene.windowFrameMesh).let {
+            windowFrameVbo = it.first; windowFrameIbo = it.second; windowFrameIndexCount = it.third
+        }
+        uploadLines(scene.windowFrameEdgeLines).let {
+            windowFrameEdgeVbo = it.first; windowFrameEdgeVertexCount = it.second
+        }
+        uploadMesh(scene.sharedUnitCubeFill).let {
+            unitCubeFillVbo = it.first; unitCubeFillIbo = it.second; unitCubeFillIndexCount = it.third
+        }
+        uploadLines(scene.sharedUnitCubeEdges).let {
+            unitCubeEdgeVbo = it.first; unitCubeEdgeVertexCount = it.second
+        }
     }
 
     private fun uploadMesh(mesh: Room3dMeshBuffer): Triple<Int, Int, Int> {
@@ -508,13 +588,7 @@ class Room3dRenderer(
         return ids[0] to lines.vertexCount
     }
 
-    private fun drawLitMesh(
-        vbo: Int,
-        ibo: Int,
-        indexCount: Int,
-        mvp: FloatArray,
-        color: Room3dColor
-    ) {
+    private fun drawLitMesh(vbo: Int, ibo: Int, indexCount: Int, mvp: FloatArray, color: Room3dColor) {
         GLES20.glUseProgram(litProgram)
         GLES20.glUniformMatrix4fv(litMvpLoc, 1, false, mvp, 0)
         GLES20.glUniform4f(litBaseColorLoc, color.r, color.g, color.b, color.a)
@@ -524,9 +598,7 @@ class Room3dRenderer(
         GLES20.glEnableVertexAttribArray(litPosLoc)
         GLES20.glVertexAttribPointer(litPosLoc, 3, GLES20.GL_FLOAT, false, LIT_STRIDE_BYTES, 0)
         GLES20.glEnableVertexAttribArray(litNormalLoc)
-        GLES20.glVertexAttribPointer(
-            litNormalLoc, 3, GLES20.GL_FLOAT, false, LIT_STRIDE_BYTES, NORMAL_OFFSET_BYTES
-        )
+        GLES20.glVertexAttribPointer(litNormalLoc, 3, GLES20.GL_FLOAT, false, LIT_STRIDE_BYTES, NORMAL_OFFSET_BYTES)
 
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, ibo)
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, indexCount, GLES20.GL_UNSIGNED_SHORT, 0)
@@ -537,13 +609,7 @@ class Room3dRenderer(
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
     }
 
-    private fun drawLines(
-        vbo: Int,
-        vertexCount: Int,
-        mvp: FloatArray,
-        color: Room3dColor,
-        width: Float
-    ) {
+    private fun drawLines(vbo: Int, vertexCount: Int, mvp: FloatArray, color: Room3dColor, width: Float) {
         GLES20.glUseProgram(lineProgram)
         GLES20.glLineWidth(width.coerceIn(1.0f, maxLineWidth))
         GLES20.glUniformMatrix4fv(lineMvpLoc, 1, false, mvp, 0)
@@ -559,10 +625,6 @@ class Room3dRenderer(
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
     }
 
-    /**
-     * In-place insertion sort of furniture indices by descending squared distance from camera eye.
-     * Zero allocations and very fast for typical room furniture cell counts.
-     */
     private fun sortFurnitureBackToFront(
         boxes: List<com.example.data.memorypalace.Room3dFurnitureBox>,
         eyeX: Float,

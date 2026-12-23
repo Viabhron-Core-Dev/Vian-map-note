@@ -7,6 +7,7 @@ import com.example.data.db.MemoryPalaceFurnitureCellEntity
 import com.example.data.db.MemoryPalaceFurnitureEntity
 import com.example.data.db.MemoryPalaceOpeningEntity
 import com.example.data.db.MemoryPalaceRoomEntity
+import com.example.data.db.MemoryPalaceSpatialLinkEntity
 import com.example.data.db.MemoryPalaceWallEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -73,7 +74,8 @@ class MemoryPalaceBlueprintRepository(
                 openings = openingEntities.map { it.toDomain() },
                 createdAt = blueprint.createdAt,
                 modifiedAt = blueprint.modifiedAt,
-                furniture = furnitureItems
+                furniture = furnitureItems,
+                verticalConfig = blueprint.toVerticalConfig()
             )
         }
     }
@@ -101,7 +103,8 @@ class MemoryPalaceBlueprintRepository(
             openings = openings,
             createdAt = bp.createdAt,
             modifiedAt = bp.modifiedAt,
-            furniture = furniture
+            furniture = furniture,
+            verticalConfig = bp.toVerticalConfig()
         )
     }
 
@@ -217,7 +220,8 @@ class MemoryPalaceBlueprintRepository(
                 openings = openings,
                 createdAt = bp.createdAt,
                 modifiedAt = bp.modifiedAt,
-                furniture = furniture
+                furniture = furniture,
+                verticalConfig = bp.toVerticalConfig()
             )
         }
     }
@@ -270,7 +274,8 @@ class MemoryPalaceBlueprintRepository(
                 openings = openings,
                 createdAt = bp.createdAt,
                 modifiedAt = now,
-                furniture = furniture
+                furniture = furniture,
+                verticalConfig = bp.toVerticalConfig()
             )
         }
     }
@@ -437,6 +442,11 @@ class MemoryPalaceBlueprintRepository(
             )
             check(deletedWalls > 0) { "Failed to delete Wall." }
 
+            blueprintDao.deleteSpatialLinksForElement(existingWall.roomId, SpatialElementType.WALL.storageKey, validWallId)
+            for (opening in attachedOpenings) {
+                blueprintDao.deleteSpatialLinksForElement(existingWall.roomId, SpatialElementType.OPENING.storageKey, opening.id)
+            }
+
             WallDeleteOutcome(
                 deletedWallId = validWallId,
                 deletedOpeningCount = attachedOpenings.size
@@ -567,11 +577,15 @@ class MemoryPalaceBlueprintRepository(
                     BlueprintValidationErrorCode.ROOM_NOT_FOUND,
                     "Active Room not found."
                 )
-            blueprintDao.deleteOpeningAndTouchBlueprintTransaction(
+            val deleted = blueprintDao.deleteOpeningAndTouchBlueprintTransaction(
                 openingId = validOpeningId,
                 roomId = wall.roomId,
                 modifiedAt = clock()
             ) > 0
+            if (deleted) {
+                blueprintDao.deleteSpatialLinksForElement(wall.roomId, SpatialElementType.OPENING.storageKey, validOpeningId)
+            }
+            deleted
         }
     }
 
@@ -697,11 +711,15 @@ class MemoryPalaceBlueprintRepository(
                     BlueprintValidationErrorCode.ROOM_NOT_FOUND,
                     "Active Room not found."
                 )
-            blueprintDao.deleteFurnitureAndTouchBlueprintTransaction(
+            val deleted = blueprintDao.deleteFurnitureAndTouchBlueprintTransaction(
                 furnitureId = validFurnitureId,
                 roomId = existingEntity.roomId,
                 modifiedAt = clock()
             ) > 0
+            if (deleted) {
+                blueprintDao.deleteSpatialLinksForElement(existingEntity.roomId, SpatialElementType.FURNITURE.storageKey, validFurnitureId)
+            }
+            deleted
         }
     }
 
@@ -795,6 +813,304 @@ class MemoryPalaceBlueprintRepository(
                 furnitureCells = validatedFurniture.flatMap { it.toCellEntities() }
             )
             updatedSnapshot
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // v11: ROOM CEILING/ROOF, ELEMENT HEIGHTS/INFO & SPATIAL LINKS
+    // -------------------------------------------------------------------------
+
+    suspend fun updateRoomVerticalAndInfo(
+        roomId: String,
+        config: RoomVerticalConfig
+    ): Result<RoomVerticalConfig> = writeMutex.withLock {
+        runCatching {
+            val validRoomId = requireValidId(roomId, "Room ID")
+            memoryPalaceDao.getActiveRoomById(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            require(MemoryPalaceBlueprintGeometry.isValidOptionalHeightInches(config.wallHeightInches)) {
+                "Wall height must be between 1 and 600 inches (or empty for unknown)."
+            }
+            require(MemoryPalaceBlueprintGeometry.isValidOptionalHeightInches(config.ceilingHeightInches)) {
+                "Ceiling height must be between 1 and 600 inches (or empty for unknown)."
+            }
+            require(MemoryPalaceBlueprintGeometry.isValidOptionalHeightInches(config.roofPeakHeightInches)) {
+                "Roof peak height must be between 1 and 600 inches (or empty for unknown)."
+            }
+            if (config.ceilingRoofType == CeilingRoofType.ROOF_SLOPED &&
+                config.roofPeakHeightInches != null &&
+                config.ceilingHeightInches != null
+            ) {
+                require(config.roofPeakHeightInches >= config.ceilingHeightInches) {
+                    "Roof peak height must be at least the eave/ceiling height."
+                }
+            }
+            val now = clock()
+            val normalized = config.copy(description = config.description.trim())
+            val updated = blueprintDao.updateBlueprintVerticalAndInfo(
+                roomId = validRoomId,
+                wallHeightInches = normalized.wallHeightInches,
+                wallHeightIsEstimated = normalized.wallHeightInches != null && normalized.wallHeightIsEstimated,
+                ceilingRoofType = normalized.ceilingRoofType.storageKey,
+                ceilingHeightInches = normalized.ceilingHeightInches,
+                ceilingHeightIsEstimated = normalized.ceilingHeightInches != null && normalized.ceilingHeightIsEstimated,
+                roofPeakHeightInches = normalized.roofPeakHeightInches,
+                roofPeakHeightIsEstimated = normalized.roofPeakHeightInches != null && normalized.roofPeakHeightIsEstimated,
+                description = normalized.description,
+                modifiedAt = now
+            )
+            check(updated > 0) { "Room blueprint not found." }
+            normalized
+        }
+    }
+
+    suspend fun updateWallInfo(
+        wallId: String,
+        heightInches: Double?,
+        heightIsEstimated: Boolean,
+        material: String,
+        description: String
+    ): Result<BlueprintWall> = writeMutex.withLock {
+        runCatching {
+            val validWallId = requireValidId(wallId, "Wall ID")
+            val existing = blueprintDao.getWallById(validWallId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                    "Wall not found."
+                )
+            memoryPalaceDao.getActiveRoomById(existing.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            require(MemoryPalaceBlueprintGeometry.isValidOptionalHeightInches(heightInches)) {
+                "Wall height must be between 1 and 600 inches (or empty for unknown)."
+            }
+            val now = clock()
+            val cleanMat = material.trim()
+            val cleanDesc = description.trim()
+            val cleanEst = heightInches != null && heightIsEstimated
+            val updated = blueprintDao.updateWallInfo(
+                wallId = validWallId,
+                heightInches = heightInches,
+                heightIsEstimated = cleanEst,
+                material = cleanMat,
+                description = cleanDesc,
+                modifiedAt = now
+            )
+            check(updated > 0) { "Failed to update wall info." }
+            blueprintDao.touchBlueprintModifiedAt(existing.roomId, now)
+            existing.copy(
+                heightInches = heightInches,
+                heightIsEstimated = cleanEst,
+                material = cleanMat,
+                description = cleanDesc,
+                modifiedAt = now
+            ).toDomain()
+        }
+    }
+
+    suspend fun updateOpeningInfo(
+        openingId: String,
+        heightInches: Double?,
+        sillHeightInches: Double?,
+        headHeightInches: Double?,
+        heightIsEstimated: Boolean,
+        propertiesText: String
+    ): Result<BlueprintWallOpening> = writeMutex.withLock {
+        runCatching {
+            val validOpeningId = requireValidId(openingId, "Opening ID")
+            val existing = blueprintDao.getOpeningById(validOpeningId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.OPENING_NOT_FOUND,
+                    "Opening not found."
+                )
+            val wall = blueprintDao.getWallById(existing.wallId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.WALL_NOT_FOUND,
+                    "Owning wall not found."
+                )
+            memoryPalaceDao.getActiveRoomById(wall.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            require(MemoryPalaceBlueprintGeometry.isValidOptionalHeightInches(heightInches)) {
+                "Opening height must be between 1 and 600 inches (or empty for unknown)."
+            }
+            if (sillHeightInches != null) {
+                require(
+                    sillHeightInches.isFinite() &&
+                        sillHeightInches >= 0.0 &&
+                        sillHeightInches <= BlueprintCoordinateConvention.MAX_VERTICAL_HEIGHT_INCHES
+                ) {
+                    "Sill height must be between 0 and 600 inches (or empty for unknown)."
+                }
+            }
+            require(MemoryPalaceBlueprintGeometry.isValidOptionalHeightInches(headHeightInches)) {
+                "Head height must be between 1 and 600 inches (or empty for unknown)."
+            }
+
+            // Reconcile consistent sill / height / head when partial fields are provided.
+            var resolvedSill = sillHeightInches
+            var resolvedHeight = heightInches
+            var resolvedHead = headHeightInches
+            if (existing.openingType == BlueprintOpeningType.DOOR.storageKey && resolvedSill == null &&
+                (resolvedHeight != null || resolvedHead != null)
+            ) {
+                resolvedSill = 0.0
+            }
+            if (resolvedSill != null && resolvedHeight != null && resolvedHead == null) {
+                resolvedHead = resolvedSill + resolvedHeight
+            } else if (resolvedSill != null && resolvedHead != null && resolvedHeight == null) {
+                require(resolvedHead > resolvedSill) { "Head height must be greater than sill height." }
+                resolvedHeight = resolvedHead - resolvedSill
+            } else if (resolvedHead != null && resolvedHeight != null && resolvedSill == null) {
+                require(resolvedHead >= resolvedHeight) { "Head height must be at least the opening height." }
+                resolvedSill = resolvedHead - resolvedHeight
+            }
+            if (resolvedSill != null && resolvedHead != null) {
+                require(resolvedHead > resolvedSill) { "Head height must be greater than sill height." }
+            }
+
+            val now = clock()
+            val cleanProps = propertiesText.trim()
+            val cleanEst = (resolvedHeight != null || resolvedSill != null || resolvedHead != null) && heightIsEstimated
+            val updated = blueprintDao.updateOpeningInfo(
+                openingId = validOpeningId,
+                heightInches = resolvedHeight,
+                sillHeightInches = resolvedSill,
+                headHeightInches = resolvedHead,
+                heightIsEstimated = cleanEst,
+                propertiesText = cleanProps,
+                modifiedAt = now
+            )
+            check(updated > 0) { "Failed to update opening info." }
+            blueprintDao.touchBlueprintModifiedAt(wall.roomId, now)
+            existing.copy(
+                heightInches = resolvedHeight,
+                sillHeightInches = resolvedSill,
+                headHeightInches = resolvedHead,
+                heightIsEstimated = cleanEst,
+                propertiesText = cleanProps,
+                modifiedAt = now
+            ).toDomain()
+        }
+    }
+
+    suspend fun updateFurnitureInfo(
+        furnitureId: String,
+        heightInches: Double?,
+        heightIsEstimated: Boolean,
+        label: String,
+        propertiesText: String
+    ): Result<BlueprintFurnitureItem> = writeMutex.withLock {
+        runCatching {
+            val validId = requireValidId(furnitureId, "Furniture ID")
+            val existing = blueprintDao.getFurnitureById(validId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.FURNITURE_NOT_FOUND,
+                    "Furniture item not found."
+                )
+            memoryPalaceDao.getActiveRoomById(existing.roomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            require(MemoryPalaceBlueprintGeometry.isValidOptionalHeightInches(heightInches)) {
+                "Furniture height must be between 1 and 600 inches (or empty for unknown)."
+            }
+            val now = clock()
+            val cleanLabel = label.trim()
+            val cleanProps = propertiesText.trim()
+            val cleanEst = heightInches != null && heightIsEstimated
+            val updated = blueprintDao.updateFurnitureInfo(
+                furnitureId = validId,
+                heightInches = heightInches,
+                heightIsEstimated = cleanEst,
+                label = cleanLabel,
+                propertiesText = cleanProps,
+                modifiedAt = now
+            )
+            check(updated > 0) { "Failed to update furniture info." }
+            blueprintDao.touchBlueprintModifiedAt(existing.roomId, now)
+            val cells = blueprintDao.getFurnitureCellsForItemOnce(validId)
+            existing.copy(
+                heightInches = heightInches,
+                heightIsEstimated = cleanEst,
+                label = cleanLabel,
+                propertiesText = cleanProps,
+                modifiedAt = now
+            ).toDomain(cells)
+        }
+    }
+
+    fun observeSpatialLinksForRoom(roomId: String): Flow<List<SpatialElementLink>> =
+        blueprintDao.observeSpatialLinksForRoom(roomId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun getSpatialLinksForRoomOnce(roomId: String): List<SpatialElementLink> =
+        blueprintDao.getSpatialLinksForRoomOnce(roomId).map { it.toDomain() }
+
+    suspend fun getSpatialLinksForElementOnce(
+        roomId: String,
+        elementType: SpatialElementType,
+        elementId: String
+    ): List<SpatialElementLink> = blueprintDao.getSpatialLinksForElementOnce(
+        roomId = roomId,
+        elementType = elementType.storageKey,
+        elementId = elementId
+    ).map { it.toDomain() }
+
+    suspend fun linkElementToTarget(
+        roomId: String,
+        elementType: SpatialElementType,
+        elementId: String,
+        linkType: SpatialLinkType,
+        targetId: String
+    ): Result<SpatialElementLink> = writeMutex.withLock {
+        runCatching {
+            val validRoomId = requireValidId(roomId, "Room ID")
+            val validElementId = requireValidId(elementId, "Element ID")
+            val validTargetId = requireValidId(targetId, "Target ID")
+            memoryPalaceDao.getActiveRoomById(validRoomId)
+                ?: throw BlueprintValidationException(
+                    BlueprintValidationErrorCode.ROOM_NOT_FOUND,
+                    "Active Room not found."
+                )
+            val existing = blueprintDao.findSpatialLink(
+                roomId = validRoomId,
+                elementType = elementType.storageKey,
+                elementId = validElementId,
+                linkType = linkType.storageKey,
+                targetId = validTargetId
+            )
+            if (existing != null) {
+                return@runCatching existing.toDomain()
+            }
+            val now = clock()
+            val entity = MemoryPalaceSpatialLinkEntity(
+                id = requireValidId(idGenerator(), "Link ID"),
+                roomId = validRoomId,
+                elementType = elementType.storageKey,
+                elementId = validElementId,
+                linkType = linkType.storageKey,
+                targetId = validTargetId,
+                sortOrder = blueprintDao.getMaxSpatialLinkSortOrder(validRoomId) + 1,
+                createdAt = now,
+                modifiedAt = now
+            )
+            blueprintDao.insertSpatialLink(entity)
+            entity.toDomain()
+        }
+    }
+
+    suspend fun unlinkSpatialLink(linkId: String): Result<Boolean> = writeMutex.withLock {
+        runCatching {
+            val validId = requireValidId(linkId, "Link ID")
+            blueprintDao.deleteSpatialLinkById(validId) > 0
         }
     }
 

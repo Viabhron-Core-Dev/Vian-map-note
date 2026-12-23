@@ -48,7 +48,15 @@ data class MemoryPalaceBlueprintEntity(
     val widthGridUnits: Int,
     val heightGridUnits: Int,
     val createdAt: Long = System.currentTimeMillis(),
-    val modifiedAt: Long = System.currentTimeMillis()
+    val modifiedAt: Long = System.currentTimeMillis(),
+    val wallHeightInches: Double? = null,
+    val wallHeightIsEstimated: Boolean = false,
+    val ceilingRoofType: String = "NONE",
+    val ceilingHeightInches: Double? = null,
+    val ceilingHeightIsEstimated: Boolean = false,
+    val roofPeakHeightInches: Double? = null,
+    val roofPeakHeightIsEstimated: Boolean = false,
+    val description: String = ""
 )
 
 @Entity(
@@ -76,7 +84,11 @@ data class MemoryPalaceWallEntity(
     val thicknessInches: Double = 6.0,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
-    val modifiedAt: Long = System.currentTimeMillis()
+    val modifiedAt: Long = System.currentTimeMillis(),
+    val heightInches: Double? = null,
+    val heightIsEstimated: Boolean = false,
+    val material: String = "",
+    val description: String = ""
 )
 
 @Entity(
@@ -102,7 +114,12 @@ data class MemoryPalaceOpeningEntity(
     val widthInches: Int,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
-    val modifiedAt: Long = System.currentTimeMillis()
+    val modifiedAt: Long = System.currentTimeMillis(),
+    val heightInches: Double? = null,
+    val sillHeightInches: Double? = null,
+    val headHeightInches: Double? = null,
+    val heightIsEstimated: Boolean = false,
+    val propertiesText: String = ""
 )
 
 @Entity(
@@ -127,7 +144,11 @@ data class MemoryPalaceFurnitureEntity(
     val category: String,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
-    val modifiedAt: Long = System.currentTimeMillis()
+    val modifiedAt: Long = System.currentTimeMillis(),
+    val heightInches: Double? = null,
+    val heightIsEstimated: Boolean = false,
+    val label: String = "",
+    val propertiesText: String = ""
 )
 
 @Entity(
@@ -151,6 +172,35 @@ data class MemoryPalaceFurnitureCellEntity(
     val roomId: String,
     val cellX: Int,
     val cellY: Int
+)
+
+@Entity(
+    tableName = "mp_spatial_links",
+    foreignKeys = [
+        ForeignKey(
+            entity = MemoryPalaceBlueprintEntity::class,
+            parentColumns = ["roomId"],
+            childColumns = ["roomId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["roomId"]),
+        Index(value = ["roomId", "elementType", "elementId"]),
+        Index(value = ["linkType", "targetId"]),
+        Index(value = ["roomId", "elementType", "elementId", "linkType", "targetId"], unique = true)
+    ]
+)
+data class MemoryPalaceSpatialLinkEntity(
+    @PrimaryKey val id: String,
+    val roomId: String,
+    val elementType: String,
+    val elementId: String,
+    val linkType: String,
+    val targetId: String,
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis()
 )
 
 data class ActiveRoomBlueprintRow(
@@ -639,4 +689,148 @@ interface MemoryPalaceBlueprintDao {
             upsertFurnitureCells(furnitureCells)
         }
     }
+
+    // -------------------------------------------------------------------------
+    // v11: ROOM CEILING/ROOF, ELEMENT HEIGHTS/INFO & SPATIAL LINKS
+    // -------------------------------------------------------------------------
+
+    @Query(
+        """
+        UPDATE mp_room_blueprints
+        SET wallHeightInches = :wallHeightInches,
+            wallHeightIsEstimated = :wallHeightIsEstimated,
+            ceilingRoofType = :ceilingRoofType,
+            ceilingHeightInches = :ceilingHeightInches,
+            ceilingHeightIsEstimated = :ceilingHeightIsEstimated,
+            roofPeakHeightInches = :roofPeakHeightInches,
+            roofPeakHeightIsEstimated = :roofPeakHeightIsEstimated,
+            description = :description,
+            modifiedAt = :modifiedAt
+        WHERE roomId = :roomId
+        """
+    )
+    suspend fun updateBlueprintVerticalAndInfo(
+        roomId: String,
+        wallHeightInches: Double?,
+        wallHeightIsEstimated: Boolean,
+        ceilingRoofType: String,
+        ceilingHeightInches: Double?,
+        ceilingHeightIsEstimated: Boolean,
+        roofPeakHeightInches: Double?,
+        roofPeakHeightIsEstimated: Boolean,
+        description: String,
+        modifiedAt: Long
+    ): Int
+
+    @Query(
+        """
+        UPDATE mp_room_walls
+        SET heightInches = :heightInches,
+            heightIsEstimated = :heightIsEstimated,
+            material = :material,
+            description = :description,
+            modifiedAt = :modifiedAt
+        WHERE id = :wallId
+        """
+    )
+    suspend fun updateWallInfo(
+        wallId: String,
+        heightInches: Double?,
+        heightIsEstimated: Boolean,
+        material: String,
+        description: String,
+        modifiedAt: Long
+    ): Int
+
+    @Query(
+        """
+        UPDATE mp_wall_openings
+        SET heightInches = :heightInches,
+            sillHeightInches = :sillHeightInches,
+            headHeightInches = :headHeightInches,
+            heightIsEstimated = :heightIsEstimated,
+            propertiesText = :propertiesText,
+            modifiedAt = :modifiedAt
+        WHERE id = :openingId
+        """
+    )
+    suspend fun updateOpeningInfo(
+        openingId: String,
+        heightInches: Double?,
+        sillHeightInches: Double?,
+        headHeightInches: Double?,
+        heightIsEstimated: Boolean,
+        propertiesText: String,
+        modifiedAt: Long
+    ): Int
+
+    @Query(
+        """
+        UPDATE mp_room_furniture
+        SET heightInches = :heightInches,
+            heightIsEstimated = :heightIsEstimated,
+            label = :label,
+            propertiesText = :propertiesText,
+            modifiedAt = :modifiedAt
+        WHERE id = :furnitureId
+        """
+    )
+    suspend fun updateFurnitureInfo(
+        furnitureId: String,
+        heightInches: Double?,
+        heightIsEstimated: Boolean,
+        label: String,
+        propertiesText: String,
+        modifiedAt: Long
+    ): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSpatialLink(link: MemoryPalaceSpatialLinkEntity)
+
+    @Query("SELECT * FROM mp_spatial_links WHERE roomId = :roomId ORDER BY sortOrder ASC, createdAt ASC, id ASC")
+    fun observeSpatialLinksForRoom(roomId: String): Flow<List<MemoryPalaceSpatialLinkEntity>>
+
+    @Query("SELECT * FROM mp_spatial_links WHERE roomId = :roomId ORDER BY sortOrder ASC, createdAt ASC, id ASC")
+    suspend fun getSpatialLinksForRoomOnce(roomId: String): List<MemoryPalaceSpatialLinkEntity>
+
+    @Query(
+        """
+        SELECT * FROM mp_spatial_links
+        WHERE roomId = :roomId AND elementType = :elementType AND elementId = :elementId
+        ORDER BY sortOrder ASC, createdAt ASC, id ASC
+        """
+    )
+    suspend fun getSpatialLinksForElementOnce(
+        roomId: String,
+        elementType: String,
+        elementId: String
+    ): List<MemoryPalaceSpatialLinkEntity>
+
+    @Query(
+        """
+        SELECT * FROM mp_spatial_links
+        WHERE roomId = :roomId
+          AND elementType = :elementType
+          AND elementId = :elementId
+          AND linkType = :linkType
+          AND targetId = :targetId
+        LIMIT 1
+        """
+    )
+    suspend fun findSpatialLink(
+        roomId: String,
+        elementType: String,
+        elementId: String,
+        linkType: String,
+        targetId: String
+    ): MemoryPalaceSpatialLinkEntity?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM mp_spatial_links WHERE roomId = :roomId")
+    suspend fun getMaxSpatialLinkSortOrder(roomId: String): Int
+
+    @Query("DELETE FROM mp_spatial_links WHERE id = :linkId")
+    suspend fun deleteSpatialLinkById(linkId: String): Int
+
+    @Query("DELETE FROM mp_spatial_links WHERE roomId = :roomId AND elementType = :elementType AND elementId = :elementId")
+    suspend fun deleteSpatialLinksForElement(roomId: String, elementType: String, elementId: String): Int
 }

@@ -1,5 +1,6 @@
 package com.example.ui.memorypalace
 
+import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,22 +36,40 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.db.AppDatabase
+import com.example.data.habits.HabitsRepository
 import com.example.data.memorypalace.MemoryPalaceBlueprintRepository
 import com.example.data.memorypalace.MemoryPalaceRepository
+import com.example.data.memorypalace.SpatialElementType
+import com.example.data.memorypalace.SpatialLinkType
+import com.example.data.notes.NotesRepository
 import com.example.diagnostics.DiagnosticRepository
 import com.example.diagnostics.LogSeverity
+import com.example.ui.notes.NoteViewerEditorScreen
+import com.example.ui.notes.NotesViewModel
 import com.example.ui.theme.SurfaceOffWhite
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class PendingNewNoteLink(
+    val roomId: String,
+    val elementType: SpatialElementType,
+    val elementId: String,
+    val noteId: String
+)
 
 /**
  * Standalone top-level Memory Palace workspace hosted inside [com.example.host.AppHostShell].
  *
- * Completely independent from MapFeatureActivation and MapView: when active, the Map feature
- * has been deactivated and its MapView has been cleanly released. Returning to Map via Back
- * or the top bar triggers intentional Map reactivation.
+ * Reuses the real [NotesViewModel] + [NoteViewerEditorScreen] for linked Notes (zero duplicate
+ * storage). While a Note is open full-screen, [Room3dViewerScreen] is unmounted so its GL surface
+ * tears down cleanly, and its exact camera snapshot, visibility toggles, and selection context
+ * are restored on return.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,9 +77,12 @@ fun MemoryPalaceHostScreen(
     onReturnToMap: () -> Unit,
     modifier: Modifier = Modifier,
     memoryPalaceRepositoryOverride: MemoryPalaceRepository? = null,
-    repositoryOverride: MemoryPalaceBlueprintRepository? = null
+    repositoryOverride: MemoryPalaceBlueprintRepository? = null,
+    notesRepositoryOverride: NotesRepository? = null,
+    habitsRepositoryOverride: HabitsRepository? = null
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as Application
     val memoryPalaceRepository = remember(memoryPalaceRepositoryOverride, context) {
         memoryPalaceRepositoryOverride ?: MemoryPalaceRepository(
             dao = AppDatabase.getInstance(context).memoryPalaceDao()
@@ -75,6 +97,12 @@ fun MemoryPalaceHostScreen(
             )
         }
     }
+    val notesRepository = remember(notesRepositoryOverride, context) {
+        notesRepositoryOverride ?: NotesRepository(AppDatabase.getInstance(context).notesDao())
+    }
+    val habitsRepository = remember(habitsRepositoryOverride, context) {
+        habitsRepositoryOverride ?: HabitsRepository(AppDatabase.getInstance(context).habitsDao())
+    }
 
     val workspaceViewModel: MemoryPalaceWorkspaceViewModel = viewModel(
         key = "mp_workspace_home",
@@ -83,12 +111,31 @@ fun MemoryPalaceHostScreen(
             blueprintRepository = blueprintRepository
         )
     )
+    val notesViewModel: NotesViewModel = viewModel(
+        key = "mp_linked_notes_owner",
+        factory = remember(app, notesRepository) {
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    NotesViewModel(application = app, repository = notesRepository) as T
+            }
+        }
+    )
+
     val uiState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
+    val notesState by notesViewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeBlueprintRoomId by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dRoomId by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dRoomName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Preserved 3D viewer state across Note open/return.
+    var saved3dCameraSnapshot by remember { mutableStateOf<Room3dCameraSnapshot?>(null) }
+    var saved3dShowCeiling by remember { mutableStateOf(true) }
+    var saved3dCutawayPreview by remember { mutableStateOf(false) }
+    var saved3dSelectedElement by remember { mutableStateOf<Pair<SpatialElementType, String>?>(null) }
+    var pendingNewNoteLink by remember { mutableStateOf<PendingNewNoteLink?>(null) }
 
     DisposableEffect(Unit) {
         DiagnosticRepository.log(
@@ -107,10 +154,68 @@ fun MemoryPalaceHostScreen(
         }
     }
 
+    // When a newly created linked Note finishes closing, persist the link ONLY if saved (not discarded blank).
+    val openedNoteEditor = notesState.editor
+    LaunchedEffect(openedNoteEditor == null) {
+        if (openedNoteEditor == null) {
+            val pending = pendingNewNoteLink ?: return@LaunchedEffect
+            pendingNewNoteLink = null
+            val savedNote = withContext(Dispatchers.IO) { notesRepository.getNoteById(pending.noteId) }
+            if (savedNote != null && !savedNote.isDeleted) {
+                withContext(Dispatchers.IO) {
+                    blueprintRepository.linkElementToTarget(
+                        roomId = pending.roomId,
+                        elementType = pending.elementType,
+                        elementId = pending.elementId,
+                        linkType = SpatialLinkType.NOTE,
+                        targetId = savedNote.id
+                    )
+                }
+            }
+        }
+    }
+
     LaunchedEffect(uiState.statusMessage) {
         val message = uiState.statusMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message)
         workspaceViewModel.dismissStatusMessage()
+    }
+
+    // Full-screen Note Viewer/Editor (GL surface in Room3dViewerScreen is unmounted while open!).
+    if (openedNoteEditor != null) {
+        BackHandler { notesViewModel.onEditorBackPressed() }
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag("mp_linked_note_editor_screen")
+        ) {
+            NoteViewerEditorScreen(
+                editorState = openedNoteEditor,
+                onBack = { notesViewModel.onEditorBackPressed() },
+                onEnterEditMode = { notesViewModel.enterEditMode() },
+                onDoneEditing = { notesViewModel.finishEditingToViewMode() },
+                onTitleChange = { notesViewModel.updateEditorTitle(it) },
+                onBodyChange = { notesViewModel.updateEditorBody(it) },
+                onOpenColorPicker = { notesViewModel.openEditorColorPicker() },
+                onDismissColorPicker = { notesViewModel.dismissEditorColorPicker() },
+                onSelectColor = { notesViewModel.updateEditorColor(it) },
+                onUndo = { notesViewModel.undoEditorChange() },
+                onRedo = { notesViewModel.redoEditorChange() },
+                onToggleChecklistItem = { notesViewModel.toggleChecklistItemInViewOrEdit(it) },
+                onOpenAddChecklistDialog = { notesViewModel.openAddChecklistItemDialog(it) },
+                onOpenEditChecklistDialog = { notesViewModel.openEditChecklistItemDialog(it) },
+                onReorderChecklistItems = { notesViewModel.reorderChecklistItems(it) },
+                onDeleteChecklistItem = { notesViewModel.deleteChecklistItem(it) },
+                onDialogTextChange = { notesViewModel.updateChecklistDialogText(it) },
+                onDialogNext = { notesViewModel.confirmChecklistDialogNext() },
+                onDialogOk = { notesViewModel.confirmChecklistDialogOk() },
+                onDialogCancel = { notesViewModel.cancelChecklistDialog() },
+                onDeleteNote = { notesViewModel.deleteOpenedNote() },
+                onDiscard = { notesViewModel.discardEditorChangesOrNewNote() },
+                onBuildShareIntent = { notesViewModel.buildShareIntentForOpenedNote() }
+            )
+        }
+        return
     }
 
     val selectedRoom = activeBlueprintRoomId
@@ -157,9 +262,40 @@ fun MemoryPalaceHostScreen(
             roomId = selected3dRoomId,
             initialRoomName = active3dRoomName.orEmpty(),
             blueprintRepository = blueprintRepository,
+            notesRepository = notesRepository,
+            habitsRepository = habitsRepository,
+            initialCameraSnapshot = saved3dCameraSnapshot,
+            initialShowCeilingRoof = saved3dShowCeiling,
+            initialCutawayPreview = saved3dCutawayPreview,
+            initialSelectedElement = saved3dSelectedElement,
+            onPersistViewerState = { cam, ceiling, cutaway, selected ->
+                saved3dCameraSnapshot = cam
+                saved3dShowCeiling = ceiling
+                saved3dCutawayPreview = cutaway
+                saved3dSelectedElement = selected
+            },
+            onOpenExistingNote = { noteId ->
+                notesViewModel.openExistingNote(noteId)
+            },
+            onCreateLinkedNote = { elemType, elemId, noteType ->
+                notesViewModel.createNewNote(noteType)
+                val draftId = notesViewModel.uiState.value.editor?.note?.id
+                if (draftId != null) {
+                    pendingNewNoteLink = PendingNewNoteLink(
+                        roomId = selected3dRoomId,
+                        elementType = elemType,
+                        elementId = elemId,
+                        noteId = draftId
+                    )
+                }
+            },
             onNavigateBack = {
                 active3dRoomId = null
                 active3dRoomName = null
+                saved3dCameraSnapshot = null
+                saved3dSelectedElement = null
+                saved3dShowCeiling = true
+                saved3dCutawayPreview = false
             },
             modifier = modifier
         )
@@ -211,9 +347,7 @@ fun MemoryPalaceHostScreen(
                         )
                     }
                 },
-                title = {
-                    Text(text = topBarTitle)
-                }
+                title = { Text(text = topBarTitle) }
             )
         },
         bottomBar = {

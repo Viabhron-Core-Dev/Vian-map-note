@@ -635,7 +635,8 @@ interface SavedAreaDao {
         MemoryPalaceWallEntity::class,
         MemoryPalaceOpeningEntity::class,
         MemoryPalaceFurnitureEntity::class,
-        MemoryPalaceFurnitureCellEntity::class
+        MemoryPalaceFurnitureCellEntity::class,
+        MemoryPalaceSpatialLinkEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
     exportSchema = true
@@ -1285,6 +1286,70 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // mp_room_blueprints: vertical defaults & ceiling/roof configuration
+                db.execSQL("ALTER TABLE `mp_room_blueprints` ADD COLUMN `wallHeightInches` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `mp_room_blueprints` ADD COLUMN `wallHeightIsEstimated` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mp_room_blueprints` ADD COLUMN `ceilingRoofType` TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE `mp_room_blueprints` ADD COLUMN `ceilingHeightInches` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `mp_room_blueprints` ADD COLUMN `ceilingHeightIsEstimated` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mp_room_blueprints` ADD COLUMN `roofPeakHeightInches` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `mp_room_blueprints` ADD COLUMN `roofPeakHeightIsEstimated` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mp_room_blueprints` ADD COLUMN `description` TEXT NOT NULL DEFAULT ''")
+
+                // mp_room_walls: authoritative height & descriptive info
+                db.execSQL("ALTER TABLE `mp_room_walls` ADD COLUMN `heightInches` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `mp_room_walls` ADD COLUMN `heightIsEstimated` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mp_room_walls` ADD COLUMN `material` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `mp_room_walls` ADD COLUMN `description` TEXT NOT NULL DEFAULT ''")
+
+                // mp_wall_openings: authoritative vertical aperture dimensions & properties
+                db.execSQL("ALTER TABLE `mp_wall_openings` ADD COLUMN `heightInches` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `mp_wall_openings` ADD COLUMN `sillHeightInches` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `mp_wall_openings` ADD COLUMN `headHeightInches` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `mp_wall_openings` ADD COLUMN `heightIsEstimated` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mp_wall_openings` ADD COLUMN `propertiesText` TEXT NOT NULL DEFAULT ''")
+
+                // mp_room_furniture: authoritative height, label & properties
+                db.execSQL("ALTER TABLE `mp_room_furniture` ADD COLUMN `heightInches` REAL DEFAULT NULL")
+                db.execSQL("ALTER TABLE `mp_room_furniture` ADD COLUMN `heightIsEstimated` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `mp_room_furniture` ADD COLUMN `label` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `mp_room_furniture` ADD COLUMN `propertiesText` TEXT NOT NULL DEFAULT ''")
+
+                // mp_spatial_links: stable element ID -> existing Note (notes.id) or Task (habits.id) references
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_spatial_links` (
+                        `id` TEXT NOT NULL,
+                        `roomId` TEXT NOT NULL,
+                        `elementType` TEXT NOT NULL,
+                        `elementId` TEXT NOT NULL,
+                        `linkType` TEXT NOT NULL,
+                        `targetId` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`roomId`) REFERENCES `mp_room_blueprints`(`roomId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_spatial_links_roomId` ON `mp_spatial_links` (`roomId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_spatial_links_roomId_elementType_elementId` ON `mp_spatial_links` (`roomId`, `elementType`, `elementId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_spatial_links_linkType_targetId` ON `mp_spatial_links` (`linkType`, `targetId`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_mp_spatial_links_roomId_elementType_elementId_linkType_targetId` ON `mp_spatial_links` (`roomId`, `elementType`, `elementId`, `linkType`, `targetId`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -1301,7 +1366,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
-                        MIGRATION_9_10
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .fallbackToDestructiveMigration(false)
                     .build().also { instance = it }

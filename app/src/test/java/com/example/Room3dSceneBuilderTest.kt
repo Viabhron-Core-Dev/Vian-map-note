@@ -67,8 +67,8 @@ class Room3dSceneBuilderTest {
         wall("w-w", 0, depth, 0, 0)
     )
 
-    private fun readyScene(blueprint: RoomBlueprint): Room3dScene {
-        val result = Room3dSceneBuilder.buildScene(blueprint)
+    private fun readyScene(blueprint: RoomBlueprint, cutawayPreview: Boolean = true): Room3dScene {
+        val result = Room3dSceneBuilder.buildScene(blueprint, cutawayPreview = cutawayPreview)
         assertTrue("Expected Ready scene, got $result", result is Room3dSceneResult.Ready)
         return (result as Room3dSceneResult.Ready).scene
     }
