@@ -44,6 +44,7 @@ import com.example.R
 import com.example.data.db.AppDatabase
 import com.example.data.habits.HabitsRepository
 import com.example.data.memorypalace.MemoryPalaceBlueprintRepository
+import com.example.data.memorypalace.MemoryPalaceInformationRepository
 import com.example.data.memorypalace.MemoryPalaceRepository
 import com.example.data.memorypalace.SpatialElementType
 import com.example.data.memorypalace.SpatialLinkType
@@ -79,7 +80,8 @@ fun MemoryPalaceHostScreen(
     memoryPalaceRepositoryOverride: MemoryPalaceRepository? = null,
     repositoryOverride: MemoryPalaceBlueprintRepository? = null,
     notesRepositoryOverride: NotesRepository? = null,
-    habitsRepositoryOverride: HabitsRepository? = null
+    habitsRepositoryOverride: HabitsRepository? = null,
+    informationRepositoryOverride: MemoryPalaceInformationRepository? = null
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
@@ -102,6 +104,16 @@ fun MemoryPalaceHostScreen(
     }
     val habitsRepository = remember(habitsRepositoryOverride, context) {
         habitsRepositoryOverride ?: HabitsRepository(AppDatabase.getInstance(context).habitsDao())
+    }
+    val informationRepository = remember(informationRepositoryOverride, context) {
+        informationRepositoryOverride ?: run {
+            val db = AppDatabase.getInstance(context)
+            MemoryPalaceInformationRepository(
+                memoryPalaceDao = db.memoryPalaceDao(),
+                blueprintDao = db.memoryPalaceBlueprintDao(),
+                informationDao = db.memoryPalaceInformationDao()
+            )
+        }
     }
 
     val workspaceViewModel: MemoryPalaceWorkspaceViewModel = viewModel(
@@ -130,12 +142,20 @@ fun MemoryPalaceHostScreen(
     var active3dRoomId by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dRoomName by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Preserved 3D viewer state across Note open/return.
+    val informationViewModel: MemoryPalaceInformationViewModel = viewModel(
+        key = "mp_information_owner",
+        factory = MemoryPalaceInformationViewModel.provideFactory(informationRepository)
+    )
+
+    // Preserved 3D viewer state across Note and Information open/return.
     var saved3dCameraSnapshot by remember { mutableStateOf<Room3dCameraSnapshot?>(null) }
     var saved3dShowCeiling by remember { mutableStateOf(true) }
     var saved3dCutawayPreview by remember { mutableStateOf(false) }
     var saved3dSelectedElement by remember { mutableStateOf<Pair<SpatialElementType, String>?>(null) }
     var pendingNewNoteLink by remember { mutableStateOf<PendingNewNoteLink?>(null) }
+    var activeInformationTarget by rememberSaveable(stateSaver = InformationOwnerTarget.NullableSaver) {
+        mutableStateOf(null)
+    }
 
     DisposableEffect(Unit) {
         DiagnosticRepository.log(
@@ -218,6 +238,21 @@ fun MemoryPalaceHostScreen(
         return
     }
 
+    // Full-screen Information Experience (GL surface in Room3dViewerScreen is unmounted while open!).
+    val openedInfoTarget = activeInformationTarget
+    if (openedInfoTarget != null) {
+        MemoryPalaceInformationScreen(
+            target = openedInfoTarget,
+            viewModel = informationViewModel,
+            onNavigateBack = {
+                informationViewModel.clearSession()
+                activeInformationTarget = null
+            },
+            modifier = modifier
+        )
+        return
+    }
+
     val selectedRoom = activeBlueprintRoomId
     if (selectedRoom != null) {
         Box(
@@ -289,6 +324,15 @@ fun MemoryPalaceHostScreen(
                     )
                 }
             },
+            onOpenInformation = { ownerType, elementId, elementTitle ->
+                activeInformationTarget = InformationOwnerTarget(
+                    roomId = selected3dRoomId,
+                    roomName = active3dRoomName.orEmpty(),
+                    ownerType = ownerType,
+                    elementId = elementId,
+                    elementTitle = elementTitle
+                )
+            },
             onNavigateBack = {
                 active3dRoomId = null
                 active3dRoomName = null
@@ -296,6 +340,8 @@ fun MemoryPalaceHostScreen(
                 saved3dSelectedElement = null
                 saved3dShowCeiling = true
                 saved3dCutawayPreview = false
+                activeInformationTarget = null
+                informationViewModel.clearSession()
             },
             modifier = modifier
         )

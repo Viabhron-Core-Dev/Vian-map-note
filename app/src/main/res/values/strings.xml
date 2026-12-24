@@ -372,4 +372,39 @@
     <string name="mp_3d_move_back_cd">Move backward</string>
     <string name="mp_3d_move_left_cd">Move left</string>
     <string name="mp_3d_move_right_cd">Move right</string>
+
+    <!-- Memory Palace Phase 2: Information Experience -->
+    <plurals name="mp_info_record_count">
+        <item quantity="one">%d record</item>
+        <item quantity="other">%d records</item>
+    </plurals>
+    <string name="mp_info_back_to_3d_cd">Back to 3D room</string>
+    <string name="mp_info_back_to_list_cd">Back to Information list</string>
+    <string name="mp_info_cancel_cd">Cancel editing</string>
+    <string name="mp_info_reader_title">Information</string>
+    <string name="mp_info_new_title">New Information</string>
+    <string name="mp_info_edit_title">Edit Information</string>
+    <string name="mp_info_edit_cd">Edit Information</string>
+    <string name="mp_info_delete_cd">Delete Information</string>
+    <string name="mp_info_add_action">Add Information</string>
+    <string name="mp_info_save_action">Save</string>
+    <string name="mp_info_title_label">Title</string>
+    <string name="mp_info_title_placeholder">Optional heading</string>
+    <string name="mp_info_body_label">Details</string>
+    <string name="mp_info_body_placeholder">Write reference details, context, or observations…</string>
+    <string name="mp_info_editor_helper">Enter a title, details, or both. Information is kept separate from Notes, Tasks, and room dimensions.</string>
+    <string name="mp_info_empty_title">No information yet</string>
+    <string name="mp_info_empty_body">Save dedicated reference details for %1$s. Information stays separate from Notes, Tasks, and geometry dimensions.</string>
+    <string name="mp_info_updated_prefix">Updated %1$s</string>
+    <string name="mp_info_metadata_footer">Created %1$s · Updated %2$s</string>
+    <string name="mp_info_delete_dialog_title">Delete Information?</string>
+    <string name="mp_info_delete_dialog_body">Remove \"%1$s\" permanently? Linked Notes, Tasks, and room geometry will not be affected.</string>
+    <string name="mp_info_delete_confirm">Delete</string>
+    <string name="mp_info_keep_action">Cancel</string>
+    <string name="mp_info_discard_dialog_title">Discard unsaved changes?</string>
+    <string name="mp_info_discard_dialog_body">Your edits to this Information record have not been saved yet.</string>
+    <string name="mp_info_discard_confirm">Discard</string>
+    <string name="mp_info_keep_editing_action">Keep Editing</string>
+    <string name="mp_info_load_error_title">Could Not Load Information</string>
+    <string name="mp_info_retry_action">Retry</string>
 </resources>

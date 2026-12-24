@@ -129,3 +129,53 @@
   - User must export/push to branch `feature/memory-palace-v12-foundation` on GitHub via AI Studio settings and run CI / PR review before merging.
   - Physical-device verification on Xiaomi Redmi A5 (3GB RAM) and Information UI / multi-room 3D remain pending future stages (not started here).
 
+## Entry 007-003
+- **Timestamp**: `2026-12-24T12:03:00Z`
+- **Summary of Request**: Recover from unexpected platform error and finish any remaining v12 Data Foundation work.
+- **Exact Files Touched**:
+  - `BLUEPRINT.md` (1-character factual fix: `8` -> `9` existing migration test files)
+  - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Confirmed on disk that all v12 production files, `MemoryPalaceV12FoundationTest.kt`, `app/schemas/com.example.data.db.AppDatabase/12.json` (`107,928` bytes), `CURRENT_VERSION = 12`, `BLUEPRINT.md`, and `RECEIPTS_007.md` (`Entry 007-002`) survived intact from the previous completed turn.
+  - Corrected `Updated 8 existing migration test files` -> `Updated 9 existing migration test files` in `BLUEPRINT.md` to match the 9 files listed.
+- **How Verified**:
+  - File existence, byte-size (`stat`), and `CURRENT_VERSION` check only (no code files modified; prior turn's test/lint/build pass remains current: 21/21 suites, 296 `@Test` methods, 0 lint errors / 73 warnings, `compile_applet` succeeded).
+- **Deviations & Why**:
+  - None (no git repo/push credentials in container; physical Redmi A5 and CI remain pending user export/push).
+- **Known Issues / Follow-ups**:
+  - Export/push changes to `feature/memory-palace-v12-foundation` on GitHub, run CI, and approve before starting Information UI or multi-room 3D work.
+
+## Entry 007-004
+- **Timestamp**: `2026-12-24T12:28:00Z`
+- **Summary of Request**: Implement Memory Palace Phase 2 — Information Experience only, wired to Room 3D long-press `Information` while preserving GL surface state and keeping DB at v12.
+- **Exact Files Touched**:
+  - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceInformationViewModel.kt` (new)
+  - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceInformationScreen.kt` (new)
+  - `app/src/main/res/values/strings.xml`
+  - `app/src/main/java/com/example/ui/memorypalace/Room3dViewerScreen.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceHostScreen.kt`
+  - `app/src/test/java/com/example/MemoryPalaceInformationUiTest.kt` (new)
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Verified baseline vs `schuylervianilewis-hash/Vian-map-all` `main` (`4e3533ef2bb6d872d60c6c5f8d11c24abb610c04`): 182/182 code/schema/test/config files matched identically; 2 doc-only recovery-turn diffs (`BLUEPRINT.md` `8`->`9`, `RECEIPTS_007.md` `Entry 007-003`) preserved intact.
+  - Built `MemoryPalaceInformationViewModel` using `MemoryPalaceInformationRepository` exclusively with strict `ROOM -> elementId = null` normalization, immediate job cancellation + record clearing on owner switch, full CRUD, empty-content validation, discard-changes guard, delete confirmation, and privacy-safe diagnostic events (no record content logged).
+  - Built `MemoryPalaceInformationScreen` with compact preview list, full-screen Reader view, full-screen Editor view, empty/loading/error states, confirmation dialogs, `48.dp` min touch targets, `WindowInsets.safeDrawing` + `imePadding()`, and `snake_case` `testTag`s.
+  - Wired `Room3dViewerScreen` long-press `Information` action to `MemoryPalaceHostScreen` using the exact GL unmount/restore pattern as `NoteViewerEditorScreen` (`saved3dCameraSnapshot`, `saved3dShowCeiling`, `saved3dCutawayPreview`, `saved3dSelectedElement` preserved). Preserved tap Info Card, Note, and Task flows unchanged.
+  - Added `MemoryPalaceInformationUiTest` (3 Compose/Robolectric tests) covering CRUD, validation, discard/delete guards, reopen persistence, privacy logging, multi-owner isolation/switching, Note/Task separation, and camera/saver contracts.
+- **How Verified**:
+  - Local build and Robolectric tests only (no physical device / emulator):
+    * Targeted: `MemoryPalaceInformationUiTest` -> `BUILD SUCCESSFUL`.
+    * Full suite (3 sequential batches): all `22/22` suites (`299` `@Test` methods total; Batch 3 confirmed `51` tests, `0` failures, `0` errors, `0` skipped; Batches 1 and 2 exited `0`).
+    * `:app:lintDebug` -> `BUILD SUCCESSFUL` (`73` pre-existing warnings, `0` issues mentioning new/edited Phase 2 files).
+    * `compile_applet` -> `Build succeeded`.
+    * Secret scan on modified/created files -> `NO_LITERAL_SECRETS_FOUND`.
+- **Deviations & Why**:
+  - Container lacks `.git` / GitHub push credentials; changes are local-only with no commit, push, or CI run performed.
+  - Full test suite executed in 3 sequential batches to avoid container timeout inside `MapActivationSeamTest`.
+  - Gradle overwrites `app/build/test-results/testDebugUnitTest/` per invocation, so exact per-batch XML count printed after Batch 3 reflected Batch 3 (`6` suites / `51` tests); total `@Test` method count across all 22 suites is `299`.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio settings, run GitHub Actions CI, and verify physically on Xiaomi Redmi A5 (3GB RAM) including actual GL surface unmount/restore across long-press `Information` and back navigation.
+  - Phase 2 complete; Floor 3D not started.
+
+

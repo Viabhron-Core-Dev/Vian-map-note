@@ -154,7 +154,8 @@ fun Room3dViewerScreen(
         selected: Pair<SpatialElementType, String>?
     ) -> Unit = { _, _, _, _ -> },
     onOpenExistingNote: (noteId: String) -> Unit = {},
-    onCreateLinkedNote: (elementType: SpatialElementType, elementId: String, noteType: NoteType) -> Unit = { _, _, _ -> }
+    onCreateLinkedNote: (elementType: SpatialElementType, elementId: String, noteType: NoteType) -> Unit = { _, _, _ -> },
+    onOpenInformation: (ownerType: SpatialElementType, elementId: String?, elementTitle: String) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -743,6 +744,9 @@ fun Room3dViewerScreen(
                                 longPressTarget = null
                                 selectedTarget = lp
                                 publishStateNow()
+                                val infoElementId = if (lp.elementType == SpatialElementType.ROOM) null else lp.elementId
+                                val infoElementTitle = formatElementTitle(state.scene, lp.elementType, lp.elementId)
+                                onOpenInformation(lp.elementType, infoElementId, infoElementTitle)
                             },
                             onNote = {
                                 longPressTarget = null
