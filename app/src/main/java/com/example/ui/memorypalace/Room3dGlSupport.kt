@@ -15,10 +15,14 @@ object Room3dGlSupport {
 
     private const val GLES_20_VERSION = 0x00020000
 
+    @androidx.annotation.VisibleForTesting
+    internal var glEs20SupportOverrideForTests: Boolean? = null
+
     /**
      * Checks runtime OpenGL ES 2.0 support safely before attempting to construct a [android.opengl.GLSurfaceView].
      */
     fun isGles20Supported(context: Context): Boolean {
+        glEs20SupportOverrideForTests?.let { return it }
         return try {
             val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
                 ?: return false

@@ -123,7 +123,9 @@ object Room3dSceneBuilder {
                 material = wall.material,
                 description = wall.description,
                 centerX = (sx + ex) * 0.5f,
-                centerZ = (sz + ez) * 0.5f
+                centerZ = (sz + ez) * 0.5f,
+                roomId = blueprint.roomId,
+                roomName = blueprint.roomName
             )
             elementAnchors[Room3dSpatialMath.elementAnchorKey(SpatialElementType.WALL, wall.id)] =
                 Room3dVec3((sx + ex) * 0.5f, wallFullHeight + 0.35f, (sz + ez) * 0.5f)
@@ -207,7 +209,9 @@ object Room3dSceneBuilder {
                     heightSource = openingHeightSource,
                     heightIsEstimated = opening.heightIsEstimated,
                     isPassableInFirstPerson = isPassable,
-                    propertiesText = opening.propertiesText
+                    propertiesText = opening.propertiesText,
+                    roomId = blueprint.roomId,
+                    roomName = blueprint.roomName
                 )
                 elementAnchors[Room3dSpatialMath.elementAnchorKey(SpatialElementType.OPENING, opening.id)] =
                     Room3dVec3(
@@ -424,7 +428,8 @@ object Room3dSceneBuilder {
                     maxY = heightFeet,
                     maxZ = maxZ,
                     fillColor = fillColor,
-                    edgeColor = edgeColor
+                    edgeColor = edgeColor,
+                    roomId = blueprint.roomId
                 )
             }
             furnitureGroups.add(
@@ -446,7 +451,9 @@ object Room3dSceneBuilder {
                 heightSource = heightSource,
                 heightIsEstimated = item.heightIsEstimated,
                 label = item.label,
-                propertiesText = item.propertiesText
+                propertiesText = item.propertiesText,
+                roomId = blueprint.roomId,
+                roomName = blueprint.roomName
             )
             elementAnchors[Room3dSpatialMath.elementAnchorKey(SpatialElementType.FURNITURE, item.id)] =
                 Room3dVec3(sumX / sortedCells.size, heightFeet + 0.4f, sumZ / sortedCells.size)
@@ -879,17 +886,27 @@ object Room3dSceneBuilder {
         role = role
     )
 
-    internal fun buildExtendedFloorQuad(width: Float, depth: Float): Room3dMeshBuffer {
-        val margin = (max(width, depth) * 2.5f)
+    internal fun buildExtendedFloorQuad(width: Float, depth: Float): Room3dMeshBuffer =
+        buildExtendedFloorQuadForBounds(0f, 0f, width, depth)
+
+    internal fun buildExtendedFloorQuadForBounds(
+        minX: Float,
+        minZ: Float,
+        maxX: Float,
+        maxZ: Float,
+        y: Float = Room3dDisplayDefaults.EXTENDED_FLOOR_Y_FEET
+    ): Room3dMeshBuffer {
+        val spanW = (maxX - minX).coerceAtLeast(1f)
+        val spanD = (maxZ - minZ).coerceAtLeast(1f)
+        val margin = (max(spanW, spanD) * 2.5f)
             .coerceIn(
                 Room3dDisplayDefaults.EXTENDED_FLOOR_MIN_MARGIN_FEET,
                 Room3dDisplayDefaults.EXTENDED_FLOOR_MAX_MARGIN_FEET
             )
-        val x0 = -margin
-        val z0 = -margin
-        val x1 = width + margin
-        val z1 = depth + margin
-        val y = Room3dDisplayDefaults.EXTENDED_FLOOR_Y_FEET
+        val x0 = minX - margin
+        val z0 = minZ - margin
+        val x1 = maxX + margin
+        val z1 = maxZ + margin
         val vertices = floatArrayOf(
             x0, y, z0, 0f, 1f, 0f,
             x0, y, z1, 0f, 1f, 0f,

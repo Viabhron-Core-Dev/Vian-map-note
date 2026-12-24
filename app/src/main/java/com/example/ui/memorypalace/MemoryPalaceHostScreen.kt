@@ -44,6 +44,7 @@ import com.example.R
 import com.example.data.db.AppDatabase
 import com.example.data.habits.HabitsRepository
 import com.example.data.memorypalace.MemoryPalaceBlueprintRepository
+import com.example.data.memorypalace.MemoryPalaceDoorConnectionRepository
 import com.example.data.memorypalace.MemoryPalaceInformationRepository
 import com.example.data.memorypalace.MemoryPalaceRepository
 import com.example.data.memorypalace.SpatialElementType
@@ -81,7 +82,8 @@ fun MemoryPalaceHostScreen(
     repositoryOverride: MemoryPalaceBlueprintRepository? = null,
     notesRepositoryOverride: NotesRepository? = null,
     habitsRepositoryOverride: HabitsRepository? = null,
-    informationRepositoryOverride: MemoryPalaceInformationRepository? = null
+    informationRepositoryOverride: MemoryPalaceInformationRepository? = null,
+    doorConnectionRepositoryOverride: MemoryPalaceDoorConnectionRepository? = null
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
@@ -115,6 +117,16 @@ fun MemoryPalaceHostScreen(
             )
         }
     }
+    val doorConnectionRepository = remember(doorConnectionRepositoryOverride, context) {
+        doorConnectionRepositoryOverride ?: run {
+            val db = AppDatabase.getInstance(context)
+            MemoryPalaceDoorConnectionRepository(
+                memoryPalaceDao = db.memoryPalaceDao(),
+                blueprintDao = db.memoryPalaceBlueprintDao(),
+                doorConnectionDao = db.memoryPalaceDoorConnectionDao()
+            )
+        }
+    }
 
     val workspaceViewModel: MemoryPalaceWorkspaceViewModel = viewModel(
         key = "mp_workspace_home",
@@ -141,6 +153,8 @@ fun MemoryPalaceHostScreen(
     var activeBlueprintRoomId by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dRoomId by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dRoomName by rememberSaveable { mutableStateOf<String?>(null) }
+    var active3dFloorId by rememberSaveable { mutableStateOf<String?>(null) }
+    var active3dFloorName by rememberSaveable { mutableStateOf<String?>(null) }
 
     val informationViewModel: MemoryPalaceInformationViewModel = viewModel(
         key = "mp_information_owner",
@@ -152,6 +166,9 @@ fun MemoryPalaceHostScreen(
     var saved3dShowCeiling by remember { mutableStateOf(true) }
     var saved3dCutawayPreview by remember { mutableStateOf(false) }
     var saved3dSelectedElement by remember { mutableStateOf<Pair<SpatialElementType, String>?>(null) }
+    var savedFloor3dCameraSnapshot by remember { mutableStateOf<Room3dCameraSnapshot?>(null) }
+    var savedFloor3dShowCeiling by remember { mutableStateOf(true) }
+    var savedFloor3dCutawayPreview by remember { mutableStateOf(false) }
     var pendingNewNoteLink by remember { mutableStateOf<PendingNewNoteLink?>(null) }
     var activeInformationTarget by rememberSaveable(stateSaver = InformationOwnerTarget.NullableSaver) {
         mutableStateOf(null)
@@ -348,6 +365,34 @@ fun MemoryPalaceHostScreen(
         return
     }
 
+    val selected3dFloorId = active3dFloorId
+    if (selected3dFloorId != null) {
+        Floor3dViewerScreen(
+            floorId = selected3dFloorId,
+            initialFloorName = active3dFloorName.orEmpty(),
+            memoryPalaceRepository = memoryPalaceRepository,
+            blueprintRepository = blueprintRepository,
+            doorConnectionRepository = doorConnectionRepository,
+            initialCameraSnapshot = savedFloor3dCameraSnapshot,
+            initialShowCeilingRoof = savedFloor3dShowCeiling,
+            initialCutawayPreview = savedFloor3dCutawayPreview,
+            onPersistViewerState = { cam, ceiling, cutaway ->
+                savedFloor3dCameraSnapshot = cam
+                savedFloor3dShowCeiling = ceiling
+                savedFloor3dCutawayPreview = cutaway
+            },
+            onNavigateBack = {
+                active3dFloorId = null
+                active3dFloorName = null
+                savedFloor3dCameraSnapshot = null
+                savedFloor3dShowCeiling = true
+                savedFloor3dCutawayPreview = false
+            },
+            modifier = modifier
+        )
+        return
+    }
+
     BackHandler {
         when {
             uiState.createDialog != null -> workspaceViewModel.dismissCreateDialog()
@@ -424,6 +469,10 @@ fun MemoryPalaceHostScreen(
                             active3dRoomId = roomId
                             active3dRoomName = roomName
                         },
+                        onOpenFloor3dView = { floorId, floorName ->
+                            active3dFloorId = floorId
+                            active3dFloorName = floorName
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -442,6 +491,10 @@ fun MemoryPalaceHostScreen(
                         onOpen3dView = { roomId, roomName ->
                             active3dRoomId = roomId
                             active3dRoomName = roomName
+                        },
+                        onOpenFloor3dView = { floorId, floorName ->
+                            active3dFloorId = floorId
+                            active3dFloorName = floorName
                         },
                         modifier = Modifier.weight(1f)
                     )

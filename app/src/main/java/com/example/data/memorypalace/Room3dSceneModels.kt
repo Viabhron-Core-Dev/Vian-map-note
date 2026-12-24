@@ -202,7 +202,9 @@ data class Room3dWallInfo(
     val material: String,
     val description: String,
     val centerX: Float,
-    val centerZ: Float
+    val centerZ: Float,
+    val roomId: String = "",
+    val roomName: String = ""
 )
 
 data class Room3dOpeningInfo(
@@ -219,7 +221,9 @@ data class Room3dOpeningInfo(
     val heightSource: DimensionSource,
     val heightIsEstimated: Boolean,
     val isPassableInFirstPerson: Boolean,
-    val propertiesText: String
+    val propertiesText: String,
+    val roomId: String = "",
+    val roomName: String = ""
 )
 
 data class Room3dFurnitureInfo(
@@ -231,7 +235,9 @@ data class Room3dFurnitureInfo(
     val heightSource: DimensionSource,
     val heightIsEstimated: Boolean,
     val label: String,
-    val propertiesText: String
+    val propertiesText: String,
+    val roomId: String = "",
+    val roomName: String = ""
 )
 
 data class Room3dCeilingInfo(
@@ -328,8 +334,14 @@ data class Room3dBoxCollider(
     val minZ: Float,
     val maxX: Float,
     val maxY: Float,
-    val maxZ: Float
-)
+    val maxZ: Float,
+    val rotationYDegrees: Float = 0f
+) {
+    val centerX: Float get() = (minX + maxX) * 0.5f
+    val centerZ: Float get() = (minZ + maxZ) * 0.5f
+    val halfWidthX: Float get() = (maxX - minX) * 0.5f
+    val halfDepthZ: Float get() = (maxZ - minZ) * 0.5f
+}
 
 /**
  * Immutable precomputed collision geometry for lightweight, allocation-free camera safety checks.
@@ -359,7 +371,9 @@ data class Room3dFurnitureBox(
     val maxY: Float,
     val maxZ: Float,
     val fillColor: Room3dColor,
-    val edgeColor: Room3dColor
+    val edgeColor: Room3dColor,
+    val rotationYDegrees: Float = 0f,
+    val roomId: String = ""
 ) {
     val centerX: Float get() = (minX + maxX) * 0.5f
     val centerY: Float get() = (minY + maxY) * 0.5f
@@ -375,6 +389,21 @@ data class Room3dFurnitureGroup(
     val cells: List<BlueprintGridPoint>,
     val heightFeet: Float,
     val boxes: List<Room3dFurnitureBox>
+)
+
+/**
+ * Placed room footprint inside a composite floor scene (coordinates in feet in floor world space).
+ */
+data class Room3dPlacedRoomRegion(
+    val roomId: String,
+    val roomName: String,
+    val originXFeet: Float,
+    val originYFeet: Float,
+    val originZFeet: Float,
+    val widthFeet: Float,
+    val depthFeet: Float,
+    val rotationDegrees: Float,
+    val ceilingInfo: Room3dCeilingInfo = Room3dCeilingInfo()
 )
 
 /**
@@ -414,7 +443,8 @@ class Room3dScene(
     val cutawayWallPieces: List<Room3dWallPiece> = emptyList(),
     val ceilingRoofMesh: Room3dMeshBuffer = Room3dMeshBuffer.EMPTY,
     val ceilingRoofEdgeLines: Room3dLineBuffer = Room3dLineBuffer.EMPTY,
-    val elementAnchors: Map<String, Room3dVec3> = emptyMap()
+    val elementAnchors: Map<String, Room3dVec3> = emptyMap(),
+    val placedRoomRegions: List<Room3dPlacedRoomRegion> = emptyList()
 )
 
 sealed interface Room3dSceneResult {

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
@@ -608,9 +609,16 @@ class MemoryPalacePhase2ViewModelAndUiTest {
     }
 
     @Test
-    fun ui_07_openingQuickResizeControlsAndDialogSteppersWorkForDoorAndWindow(): Unit = runBlocking {
-        val room = repository.createRoomWithBlueprint("Solarium", 12, 10).getOrThrow()
-        val wall = repository.addWall(room.roomId, BlueprintGridPoint(0, 0), BlueprintGridPoint(10, 0)).getOrThrow()
+    fun ui_07_openingQuickResizeControlsAndDialogSteppersWorkForDoorAndWindow() {
+        val (room, wall) = runBlocking {
+            val createdRoom = repository.createRoomWithBlueprint("Solarium", 12, 10).getOrThrow()
+            val createdWall = repository.addWall(
+                createdRoom.roomId,
+                BlueprintGridPoint(0, 0),
+                BlueprintGridPoint(10, 0)
+            ).getOrThrow()
+            createdRoom to createdWall
+        }
 
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
@@ -628,58 +636,84 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         // Add Door via "+ Door" dialog -> defaults to 24 in (2 tiles)
         composeRule.runOnIdle { vm.selectWall(wall.id) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("blueprint_selected_wall_add_door").performClick()
+        composeRule.onNodeWithTag("blueprint_selected_wall_add_door").performScrollTo().performClick()
         composeRule.onNodeWithTag("blueprint_opening_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("blueprint_opening_width_input").assertTextContains("24", substring = true)
+        composeRule.onNodeWithTag("blueprint_opening_width_input").performScrollTo().assertTextContains("24", substring = true)
         composeRule.onNodeWithTag("blueprint_opening_dialog_save").performClick()
-        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openings?.size == 1 }
+        awaitCondition {
+            !vm.uiState.value.isSaving &&
+                vm.uiState.value.openingDialog == null &&
+                vm.uiState.value.blueprint?.openings?.size == 1
+        }
         composeRule.waitForIdle()
 
         val doorId = vm.uiState.value.blueprint!!.openings.single().id
-        assertEquals(24, repository.loadBlueprint(room.roomId).getOrThrow().openingById(doorId)!!.widthInches)
+        runBlocking {
+            assertEquals(24, repository.loadBlueprint(room.roomId).getOrThrow().openingById(doorId)!!.widthInches)
+        }
         composeRule.onNodeWithTag("blueprint_selected_opening_summary").assertTextContains("24 in (2 tiles)", substring = true)
 
         // Grow Door via bottom inspector "+12 in" button -> 36 in (3 tiles)
-        composeRule.onNodeWithTag("blueprint_selected_opening_grow").performClick()
+        composeRule.onNodeWithTag("blueprint_selected_opening_grow").performScrollTo().performClick()
         awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openingById(doorId)?.widthInches == 36 }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("blueprint_selected_opening_summary").assertTextContains("36 in (3 tiles)", substring = true)
 
         // Shrink Door via bottom inspector "-12 in" button -> 24 in (2 tiles)
-        composeRule.onNodeWithTag("blueprint_selected_opening_shrink").performClick()
+        composeRule.onNodeWithTag("blueprint_selected_opening_shrink").performScrollTo().performClick()
         awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openingById(doorId)?.widthInches == 24 }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("blueprint_selected_opening_summary").assertTextContains("24 in (2 tiles)", substring = true)
 
         // Resize Door via OpeningEditDialog "+12 in" stepper -> 36 in (3 tiles)
-        composeRule.onNodeWithTag("blueprint_selected_opening_edit").performClick()
+        composeRule.onNodeWithTag("blueprint_selected_opening_edit").performScrollTo().performClick()
         composeRule.onNodeWithTag("blueprint_opening_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("blueprint_opening_width_increase").performScrollTo().performClick()
         composeRule.onNodeWithTag("blueprint_opening_dialog_save").performClick()
-        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openingById(doorId)?.widthInches == 36 }
-        assertEquals(36, repository.loadBlueprint(room.roomId).getOrThrow().openingById(doorId)!!.widthInches)
+        awaitCondition {
+            !vm.uiState.value.isSaving &&
+                vm.uiState.value.openingDialog == null &&
+                vm.uiState.value.blueprint?.openingById(doorId)?.widthInches == 36
+        }
+        composeRule.waitForIdle()
+        runBlocking {
+            assertEquals(36, repository.loadBlueprint(room.roomId).getOrThrow().openingById(doorId)!!.widthInches)
+        }
 
         // Add Window via "+ Window" dialog -> defaults to 36 in (3 tiles), then resize to 48 in preset
         composeRule.runOnIdle { vm.selectWall(wall.id) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("blueprint_selected_wall_add_window").performClick()
+        composeRule.onNodeWithTag("blueprint_selected_wall_add_window").performScrollTo().performClick()
         composeRule.onNodeWithTag("blueprint_opening_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("blueprint_opening_width_input").assertTextContains("36", substring = true)
+        composeRule.onNodeWithTag("blueprint_opening_width_input").performScrollTo().assertTextContains("36", substring = true)
         composeRule.onNodeWithTag("blueprint_opening_dialog_save").performClick()
-        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openings?.size == 2 }
+        awaitCondition {
+            !vm.uiState.value.isSaving &&
+                vm.uiState.value.openingDialog == null &&
+                vm.uiState.value.blueprint?.openings?.size == 2
+        }
         composeRule.waitForIdle()
 
         val windowId = vm.uiState.value.blueprint!!.openings.first { it.type == BlueprintOpeningType.WINDOW }.id
-        assertEquals(36, repository.loadBlueprint(room.roomId).getOrThrow().openingById(windowId)!!.widthInches)
+        runBlocking {
+            assertEquals(36, repository.loadBlueprint(room.roomId).getOrThrow().openingById(windowId)!!.widthInches)
+        }
         // Set Window offset to 0 so 48 in (0..48) fits cleanly flush against Door (48..84), then pick 48 in preset
-        composeRule.onNodeWithTag("blueprint_selected_opening_edit").performClick()
-        composeRule.onNodeWithTag("blueprint_opening_offset_input").performScrollTo().performTextClearance()
-        composeRule.onNodeWithTag("blueprint_opening_offset_input").performTextInput("0")
+        composeRule.onNodeWithTag("blueprint_selected_opening_edit").performScrollTo().performClick()
+        composeRule.onNodeWithTag("blueprint_opening_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("blueprint_opening_offset_input").performScrollTo().performTextReplacement("0")
         composeRule.onNodeWithTag("blueprint_opening_width_increase").performScrollTo()
         composeRule.onNodeWithTag("blueprint_opening_width_preset_48").performScrollTo().performClick()
         composeRule.onNodeWithTag("blueprint_opening_width_input").performScrollTo().assertTextContains("48", substring = true)
         composeRule.onNodeWithTag("blueprint_opening_dialog_save").performClick()
-        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openingById(windowId)?.widthInches == 48 }
-        assertEquals(48, repository.loadBlueprint(room.roomId).getOrThrow().openingById(windowId)!!.widthInches)
+        awaitCondition {
+            !vm.uiState.value.isSaving &&
+                vm.uiState.value.openingDialog == null &&
+                vm.uiState.value.blueprint?.openingById(windowId)?.widthInches == 48
+        }
+        composeRule.waitForIdle()
+        runBlocking {
+            assertEquals(48, repository.loadBlueprint(room.roomId).getOrThrow().openingById(windowId)!!.widthInches)
+        }
     }
 }

@@ -178,4 +178,51 @@
   - Export/push via AI Studio settings, run GitHub Actions CI, and verify physically on Xiaomi Redmi A5 (3GB RAM) including actual GL surface unmount/restore across long-press `Information` and back navigation.
   - Phase 2 complete; Floor 3D not started.
 
-
+## Entry 007-005
+- **Timestamp**: `2026-12-24T13:16:00Z`
+- **Summary of Request**: Investigate and fix CI #41 failing `ui_07` test, implement Memory Palace — Next Phase: Floor 3D (scene foundation + optional single-floor read-only GLES 2.0 viewer + tests) keeping DB at v12 and stopping before Building/Area 3D.
+- **Exact Files Touched**:
+  - Modified (production):
+    - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt`
+    - `app/src/main/java/com/example/data/memorypalace/Room3dSceneModels.kt`
+    - `app/src/main/java/com/example/data/memorypalace/Room3dSpatialMath.kt`
+    - `app/src/main/java/com/example/data/memorypalace/Room3dSceneBuilder.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dRenderer.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dCamera.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dGlSupport.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceComponents.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceHostScreen.kt`
+    - `app/src/main/res/values/strings.xml`
+  - Created (production):
+    - `app/src/main/java/com/example/data/memorypalace/Floor3dSceneBuilder.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Floor3dViewerScreen.kt`
+  - Modified (tests):
+    - `app/src/test/java/com/example/MemoryPalaceInformationUiTest.kt`
+    - `app/src/test/java/com/example/MemoryPalacePhase2ViewModelAndUiTest.kt`
+  - Created (tests):
+    - `app/src/test/java/com/example/Floor3dSceneAndViewerTest.kt`
+  - Docs:
+    - `BLUEPRINT.md`
+    - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Fixed CI #41 `ui_07_openingQuickResizeControlsAndDialogSteppersWorkForDoorAndWindow` (`OpeningEditDialog` `localError` keying in `RoomBlueprintEditorScreen.kt` + deterministic Room/Compose test setup) and added `RuleChain.outerRule(dbCleanupRule).around(composeRule)` in `MemoryPalaceInformationUiTest.kt`.
+  - Extended `Room3dSceneModels`, `Room3dSpatialMath`, `Room3dSceneBuilder`, `Room3dRenderer`, and `Room3dCamera` to support room-attributed element metadata (`roomId`, `roomName`), per-room `Room3dPlacedRoomRegion` floor/ceiling bounds, and rotated oriented bounding box (OBB) furniture rendering, ray-picking (`intersectRayRotatedBox`), and collision in both Overview and First-Person cameras.
+  - Built `Floor3dSceneBuilder` transforming placed rooms on a single floor (`localXInches`/`localYInches`/`localZInches`/`rotationDegrees`) into one immutable `Room3dScene` without DB mutation or inferred placement; honestly skipped `UNPLACED`, `NO_BLUEPRINT`, and `EMPTY_BLUEPRINT` rooms; counted active cross-room `DoorConnection` links. Fixed wall bounds expansion (`±halfT` removal) and wired `wallInfoById`/`openingInfoById`/`furnitureInfoById` into `Floor3dSceneBuilder` output.
+  - Added read-only `Floor3dViewerScreen` reusing `Room3dGlSurfaceView` (`GLES20`, `RENDERMODE_WHEN_DIRTY`, clean teardown), Overview/1st-Person toggle, temporary Ceiling/Cutaway visibility controls, Floor Summary dialog, Reset Camera, partial-floor banner, room-attributed element info card, empty/GLES-unavailable/error fallbacks, privacy-safe `DiagnosticRepository` logging, and optional Explore/Search Floor `"3D"` launch buttons. Kept DB strictly at v12 (`12.json` untouched).
+- **How Verified**:
+  - **Local build & Robolectric JVM tests only (NO emulator, NO physical Xiaomi Redmi A5, NO GitHub Actions CI run)**:
+    1. Targeted Floor 3D + 3D/MP UI batch (6 suites: `Floor3dSceneAndViewerTest`, `Room3dSceneBuilderTest`, `MemoryPalaceSingleRoom3dCompletionTest`, `MemoryPalacePhase3WorkspaceTest`, `MemoryPalacePhase2ViewModelAndUiTest`, `MemoryPalaceInformationUiTest`): `BUILD SUCCESSFUL in 1m 23s` (exit `0`).
+    2. Remaining Memory Palace + core batch (9 suites: `MemoryPalacePhase1Test`, `MemoryPalacePhase2GeometryTest`, `MemoryPalacePhase2RepositoryAndMigrationTest`, `MemoryPalacePhase3BOpeningMovementTest`, `MemoryPalacePhase3CFurnitureTest`, `MemoryPalaceV12FoundationTest`, `LogKeeperDiagnosticsTest`, `SystemInsetsUiTest`, `ExampleUnitTest`): `BUILD SUCCESSFUL in 37s` (exit `0`).
+    3. Feature tabs batch (7 suites: `CalendarTabTest`, `ExpenseFunctionalTest`, `ExpenseTabUiTest`, `HabitsFunctionalTest`, `HabitsTabFoundationTest`, `NotesStage1Test`, `PoiCategoryHighlightTest`): `BUILD SUCCESSFUL in 40s` (exit `0`).
+    4. Isolated map seam batch (`MapActivationSeamTest`): `BUILD SUCCESSFUL in 22s` (exit `0`).
+    5. All **23/23** test suites (**304** `@Test` annotations total across all 23 files) passed sequentially.
+    6. `./gradlew :app:lintDebug --console=plain`: `BUILD SUCCESSFUL in 2m 48s` (**0 Errors**; `0` issues mentioning Floor 3D or modified files in `lint-results-debug.html`).
+    7. `compile_applet`: `Build succeeded - the applet is compiled` (`app/build/outputs/apk/debug/app-debug.apk`, `79,031,628` bytes).
+    8. Workspace secret scan: zero hardcoded API keys, tokens, or `signingConfigs` passwords (`app/build.gradle.kts` uses `System.getenv(...)`; `debug.keystore`/`debug.keystore.base64`/`.build-outputs/` are gitignored runtime artifacts).
+- **Deviations & Why**:
+  - Added `@VisibleForTesting internal var glEs20SupportOverrideForTests: Boolean? = null` in `Room3dGlSupport` (production defaults to `null`) so Robolectric UI tests can reliably test both GLES-available and GLES-unavailable viewer states where `ShadowActivityManager.getDeviceConfigurationInfo()` defaults `reqGlEsVersion` to `0`.
+  - Executed tests sequentially in 4 batches (isolating `MapActivationSeamTest` to avoid CPU contention timeout); Gradle overwrites `test-results/` per run, so 304 reflects total `@Test` count across the 23 green suites.
+  - AI Studio container lacks `.git`, so comparison against GitHub `main` (`dcb03036c6fac407b63e003ce7071cae6844b55c`) and push/PR must happen via export/GitHub.
+- **Known Issues / Follow-ups**:
+  - Physical-device verification on Xiaomi Redmi A5 (3GB RAM) is required for actual GLES 2.0 multi-room rendering, touch/drag/pinch/tap/long-press gestures, `RENDERMODE_WHEN_DIRTY` battery/memory behavior, and GL teardown/restore.
+  - Building / Area 3D was intentionally NOT started and awaits next-phase approval.

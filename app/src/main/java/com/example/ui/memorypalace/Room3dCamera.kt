@@ -577,14 +577,29 @@ class Room3dCamera(
         for (i in 0 until boxes.size) {
             val f = boxes[i]
             if (f.maxY <= 0.25f) continue
-            val t = intersectSegmentWithAabb(
-                x0, bodyY, z0,
-                dx, 0f, dz,
-                f.minX - fpClearance, f.maxX + fpClearance,
-                -1f, 100f,
-                f.minZ - fpClearance, f.maxZ + fpClearance,
-                skipStartInside = false
-            )
+            val t = if (abs(f.rotationYDegrees) <= 1e-3f) {
+                intersectSegmentWithAabb(
+                    x0, bodyY, z0,
+                    dx, 0f, dz,
+                    f.minX - fpClearance, f.maxX + fpClearance,
+                    -1f, 100f,
+                    f.minZ - fpClearance, f.maxZ + fpClearance,
+                    skipStartInside = false
+                )
+            } else {
+                val rad = Math.toRadians(f.rotationYDegrees.toDouble())
+                val dX = cos(rad).toFloat()
+                val dZ = sin(rad).toFloat()
+                intersectSegmentWithOrientedPrism(
+                    x0, bodyY, z0,
+                    dx, 0f, dz,
+                    f.centerX, f.centerZ, dX, dZ, -dZ, dX,
+                    f.halfWidthX + fpClearance,
+                    f.halfDepthZ + fpClearance,
+                    -1f, 100f,
+                    skipStartInside = false
+                )
+            }
             if (t < 1.0f) return true
         }
         return false
@@ -623,13 +638,31 @@ class Room3dCamera(
         for (i in 0 until boxes.size) {
             val f = boxes[i]
             if (f.maxY <= 0.25f) continue
-            if (px > f.minX - radius && px < f.maxX + radius &&
-                pz > f.minZ - radius && pz < f.maxZ + radius
-            ) {
+            if (isPointInsideFurnitureBox2D(f, px, pz, radius)) {
                 return true
             }
         }
         return false
+    }
+
+    private fun isPointInsideFurnitureBox2D(
+        f: Room3dBoxCollider,
+        px: Float,
+        pz: Float,
+        radius: Float
+    ): Boolean {
+        if (abs(f.rotationYDegrees) <= 1e-3f) {
+            return px > f.minX - radius && px < f.maxX + radius &&
+                pz > f.minZ - radius && pz < f.maxZ + radius
+        }
+        val rad = Math.toRadians(f.rotationYDegrees.toDouble())
+        val dX = cos(rad).toFloat()
+        val dZ = sin(rad).toFloat()
+        val rx = px - f.centerX
+        val rz = pz - f.centerZ
+        val lx = rx * dX + rz * dZ
+        val lz = -rx * dZ + rz * dX
+        return abs(lx) < f.halfWidthX + radius && abs(lz) < f.halfDepthZ + radius
     }
 
     /**
@@ -975,13 +1008,28 @@ class Room3dCamera(
         val boxes = geom.furnitureColliders
         for (i in 0 until boxes.size) {
             val f = boxes[i]
-            val t = intersectSegmentWithAabb(
-                ox, oy, oz, dx, dy, dz,
-                f.minX - radius, f.maxX + radius,
-                f.minY - radius, f.maxY + radius,
-                f.minZ - radius, f.maxZ + radius,
-                skipStartInside
-            )
+            val t = if (abs(f.rotationYDegrees) <= 1e-3f) {
+                intersectSegmentWithAabb(
+                    ox, oy, oz, dx, dy, dz,
+                    f.minX - radius, f.maxX + radius,
+                    f.minY - radius, f.maxY + radius,
+                    f.minZ - radius, f.maxZ + radius,
+                    skipStartInside
+                )
+            } else {
+                val rad = Math.toRadians(f.rotationYDegrees.toDouble())
+                val dX = cos(rad).toFloat()
+                val dZ = sin(rad).toFloat()
+                intersectSegmentWithOrientedPrism(
+                    ox, oy, oz, dx, dy, dz,
+                    f.centerX, f.centerZ, dX, dZ, -dZ, dX,
+                    f.halfWidthX + radius,
+                    f.halfDepthZ + radius,
+                    f.minY - radius,
+                    f.maxY + radius,
+                    skipStartInside
+                )
+            }
             if (t < bestT) bestT = t
         }
 
@@ -1022,11 +1070,25 @@ class Room3dCamera(
         val boxes = geom.furnitureColliders
         for (i in 0 until boxes.size) {
             val f: Room3dBoxCollider = boxes[i]
-            if (px >= f.minX - radius && px <= f.maxX + radius &&
-                py >= f.minY - radius && py <= f.maxY + radius &&
-                pz >= f.minZ - radius && pz <= f.maxZ + radius
-            ) {
-                return true
+            if (py >= f.minY - radius && py <= f.maxY + radius) {
+                if (abs(f.rotationYDegrees) <= 1e-3f) {
+                    if (px >= f.minX - radius && px <= f.maxX + radius &&
+                        pz >= f.minZ - radius && pz <= f.maxZ + radius
+                    ) {
+                        return true
+                    }
+                } else {
+                    val rad = Math.toRadians(f.rotationYDegrees.toDouble())
+                    val dX = cos(rad).toFloat()
+                    val dZ = sin(rad).toFloat()
+                    val rx = px - f.centerX
+                    val rz = pz - f.centerZ
+                    val localX = rx * dX + rz * dZ
+                    val localZ = -rx * dZ + rz * dX
+                    if (abs(localX) <= f.halfWidthX + radius && abs(localZ) <= f.halfDepthZ + radius) {
+                        return true
+                    }
+                }
             }
         }
         return false

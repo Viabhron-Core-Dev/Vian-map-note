@@ -373,6 +373,18 @@
     <string name="mp_3d_move_left_cd">Move left</string>
     <string name="mp_3d_move_right_cd">Move right</string>
 
+    <!-- Memory Palace: Optional Single-Floor 3D Viewer -->
+    <string name="mp_floor_3d_open_cd">Open floor 3D view</string>
+    <string name="mp_floor_3d_loading_label">Preparing 3D floor…</string>
+    <string name="mp_floor_3d_empty_title">Floor Not Ready for 3D</string>
+    <string name="mp_floor_3d_not_found">The selected floor could not be found or was deleted.</string>
+    <string name="mp_floor_3d_error_title">Could Not Open Floor 3D View</string>
+    <string name="mp_floor_3d_load_error_fallback">Unable to load placed rooms on this floor for 3D viewing.</string>
+    <string name="mp_floor_3d_render_error_fallback">OpenGL ES 2.0 could not render this floor on the current device.</string>
+    <string name="mp_floor_3d_info_cd">Floor summary and rooms</string>
+    <string name="mp_floor_3d_controls_hint">Tap: inspect · Drag: orbit · Pinch: zoom · 2-finger: pan</string>
+    <string name="mp_floor_3d_fp_controls_hint">Drag: look around · Arrows: move · Tap: inspect</string>
+
     <!-- Memory Palace Phase 2: Information Experience -->
     <plurals name="mp_info_record_count">
         <item quantity="one">%d record</item>

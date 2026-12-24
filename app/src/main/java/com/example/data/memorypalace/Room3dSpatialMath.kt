@@ -1,8 +1,10 @@
 package com.example.data.memorypalace
 
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class Room3dRay(
@@ -220,15 +222,28 @@ object Room3dSpatialMath {
             }
         }
 
-        // 1. Furniture boxes (actual dimensions)
+        // 1. Furniture boxes (actual dimensions, with optional planar Y rotation)
         for (i in 0 until scene.furnitureBoxes.size) {
             val f = scene.furnitureBoxes[i]
-            val t = intersectRayAabb(
-                ray,
-                f.minX, f.maxX,
-                f.minY, f.maxY,
-                f.minZ, f.maxZ
-            )
+            val t = if (abs(f.rotationYDegrees) <= 1e-3f) {
+                intersectRayAabb(
+                    ray,
+                    f.minX, f.maxX,
+                    f.minY, f.maxY,
+                    f.minZ, f.maxZ
+                )
+            } else {
+                intersectRayRotatedBox(
+                    ray = ray,
+                    centerX = f.centerX,
+                    centerZ = f.centerZ,
+                    halfW = f.widthX * 0.5f,
+                    halfD = f.depthZ * 0.5f,
+                    minY = f.minY,
+                    maxY = f.maxY,
+                    rotationDegrees = f.rotationYDegrees
+                )
+            }
             if (t < Float.POSITIVE_INFINITY) {
                 consider(t, SpatialElementType.FURNITURE, f.furnitureId, tieBias = 0.01f)
             }
@@ -277,33 +292,80 @@ object Room3dSpatialMath {
             }
         }
 
-        // 4. Optional ceiling/roof slab -> selects Room (only when visibly rendered)
-        if (showCeilingRoof && scene.ceilingInfo.type != CeilingRoofType.NONE) {
-            val ceilY = scene.ceilingInfo.resolvedCeilingFeet
-            val peakY = if (scene.ceilingInfo.type == CeilingRoofType.ROOF_SLOPED) {
-                scene.ceilingInfo.resolvedRoofPeakFeet ?: (ceilY + Room3dDisplayDefaults.DEFAULT_ROOF_PEAK_EXTRA_FEET)
-            } else {
-                ceilY + Room3dDisplayDefaults.CEILING_SLAB_THICKNESS_FEET
+        // 4 & 5. Optional ceiling/roof slab + room floor plane -> selects owning Room
+        if (scene.placedRoomRegions.isEmpty()) {
+            if (showCeilingRoof && scene.ceilingInfo.type != CeilingRoofType.NONE) {
+                val ceilY = scene.ceilingInfo.resolvedCeilingFeet
+                val peakY = if (scene.ceilingInfo.type == CeilingRoofType.ROOF_SLOPED) {
+                    scene.ceilingInfo.resolvedRoofPeakFeet ?: (ceilY + Room3dDisplayDefaults.DEFAULT_ROOF_PEAK_EXTRA_FEET)
+                } else {
+                    ceilY + Room3dDisplayDefaults.CEILING_SLAB_THICKNESS_FEET
+                }
+                val ceilT = intersectRayAabb(
+                    ray,
+                    scene.bounds.minX, scene.bounds.maxX,
+                    ceilY, peakY,
+                    scene.bounds.minZ, scene.bounds.maxZ
+                )
+                if (ceilT < Float.POSITIVE_INFINITY) {
+                    consider(ceilT, SpatialElementType.ROOM, scene.roomId)
+                }
             }
-            val ceilT = intersectRayAabb(
-                ray,
-                scene.bounds.minX, scene.bounds.maxX,
-                ceilY, peakY,
-                scene.bounds.minZ, scene.bounds.maxZ
-            )
-            if (ceilT < Float.POSITIVE_INFINITY) {
-                consider(ceilT, SpatialElementType.ROOM, scene.roomId)
-            }
-        }
 
-        // 5. Room floor plane (y = 0) inside exact room footprint -> selects Room
-        if (abs(ray.dirY) > EPS) {
-            val floorT = (0f - ray.originY) / ray.dirY
-            if (floorT > 0f) {
-                val hx = ray.originX + ray.dirX * floorT
-                val hz = ray.originZ + ray.dirZ * floorT
-                if (hx in scene.bounds.minX..scene.bounds.maxX && hz in scene.bounds.minZ..scene.bounds.maxZ) {
-                    consider(floorT, SpatialElementType.ROOM, scene.roomId)
+            if (abs(ray.dirY) > EPS) {
+                val floorT = (0f - ray.originY) / ray.dirY
+                if (floorT > 0f) {
+                    val hx = ray.originX + ray.dirX * floorT
+                    val hz = ray.originZ + ray.dirZ * floorT
+                    if (hx in scene.bounds.minX..scene.bounds.maxX && hz in scene.bounds.minZ..scene.bounds.maxZ) {
+                        consider(floorT, SpatialElementType.ROOM, scene.roomId)
+                    }
+                }
+            }
+        } else {
+            for (i in 0 until scene.placedRoomRegions.size) {
+                val region = scene.placedRoomRegions[i]
+                val rad = Math.toRadians(region.rotationDegrees.toDouble())
+                val cosR = cos(rad).toFloat()
+                val sinR = sin(rad).toFloat()
+
+                if (showCeilingRoof && region.ceilingInfo.type != CeilingRoofType.NONE) {
+                    val ceilY = region.originYFeet + region.ceilingInfo.resolvedCeilingFeet
+                    val peakY = region.originYFeet + if (region.ceilingInfo.type == CeilingRoofType.ROOF_SLOPED) {
+                        region.ceilingInfo.resolvedRoofPeakFeet ?: (region.ceilingInfo.resolvedCeilingFeet + Room3dDisplayDefaults.DEFAULT_ROOF_PEAK_EXTRA_FEET)
+                    } else {
+                        region.ceilingInfo.resolvedCeilingFeet + Room3dDisplayDefaults.CEILING_SLAB_THICKNESS_FEET
+                    }
+                    val halfW = region.widthFeet * 0.5f
+                    val halfD = region.depthFeet * 0.5f
+                    val centerX = region.originXFeet + halfW * cosR - halfD * sinR
+                    val centerZ = region.originZFeet + halfW * sinR + halfD * cosR
+                    val ceilT = intersectRayRotatedBox(
+                        ray = ray,
+                        centerX = centerX,
+                        centerZ = centerZ,
+                        halfW = halfW,
+                        halfD = halfD,
+                        minY = ceilY,
+                        maxY = peakY,
+                        rotationDegrees = region.rotationDegrees
+                    )
+                    if (ceilT < Float.POSITIVE_INFINITY) {
+                        consider(ceilT, SpatialElementType.ROOM, region.roomId)
+                    }
+                }
+
+                if (abs(ray.dirY) > EPS) {
+                    val floorT = (region.originYFeet - ray.originY) / ray.dirY
+                    if (floorT > 0f) {
+                        val rx = ray.originX + ray.dirX * floorT - region.originXFeet
+                        val rz = ray.originZ + ray.dirZ * floorT - region.originZFeet
+                        val lx = rx * cosR + rz * sinR
+                        val lz = -rx * sinR + rz * cosR
+                        if (lx in 0f..region.widthFeet && lz in 0f..region.depthFeet) {
+                            consider(floorT, SpatialElementType.ROOM, region.roomId)
+                        }
+                    }
                 }
             }
         }
@@ -381,6 +443,36 @@ object Room3dSpatialMath {
             minX = -halfLen, maxX = halfLen,
             minY = minY, maxY = maxY,
             minZ = -halfThickness, maxZ = halfThickness
+        )
+    }
+
+    private fun intersectRayRotatedBox(
+        ray: Room3dRay,
+        centerX: Float,
+        centerZ: Float,
+        halfW: Float,
+        halfD: Float,
+        minY: Float,
+        maxY: Float,
+        rotationDegrees: Float
+    ): Float {
+        val rad = Math.toRadians(rotationDegrees.toDouble())
+        val dirX = cos(rad).toFloat()
+        val dirZ = sin(rad).toFloat()
+        val normX = -dirZ
+        val normZ = dirX
+        val rx = ray.originX - centerX
+        val rz = ray.originZ - centerZ
+        val loX = rx * dirX + rz * dirZ
+        val loZ = rx * normX + rz * normZ
+        val ldX = ray.dirX * dirX + ray.dirZ * dirZ
+        val ldZ = ray.dirX * normX + ray.dirZ * normZ
+        return intersectLocalRayAabb(
+            ox = loX, oy = ray.originY, oz = loZ,
+            dx = ldX, dy = ray.dirY, dz = ldZ,
+            minX = -halfW, maxX = halfW,
+            minY = minY, maxY = maxY,
+            minZ = -halfD, maxZ = halfD
         )
     }
 

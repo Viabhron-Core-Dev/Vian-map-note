@@ -595,7 +595,8 @@ fun MemoryPalaceExploreContent(
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
     onOpen3dView: (roomId: String, roomName: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit = { _, _ -> }
 ) {
     if (uiState.isLoading) {
         Box(
@@ -722,7 +723,8 @@ fun MemoryPalaceExploreContent(
                 onToggleFloor = onToggleFloor,
                 onFocusScope = onFocusScope,
                 onOpenRoomBlueprint = onOpenRoomBlueprint,
-                onOpen3dView = onOpen3dView
+                onOpen3dView = onOpen3dView,
+                onOpenFloor3dView = onOpenFloor3dView
             )
         }
 
@@ -743,7 +745,8 @@ fun MemoryPalaceExploreContent(
                     onToggleFloor = onToggleFloor,
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpen3dView = onOpen3dView
+                    onOpen3dView = onOpen3dView,
+                    onOpenFloor3dView = onOpenFloor3dView
                 )
             }
         }
@@ -763,7 +766,8 @@ fun MemoryPalaceExploreContent(
                     onToggleFloor = onToggleFloor,
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpen3dView = onOpen3dView
+                    onOpen3dView = onOpen3dView,
+                    onOpenFloor3dView = onOpenFloor3dView
                 )
             }
         }
@@ -839,7 +843,8 @@ private fun LazyListScope.exploreAreaItems(
     onToggleFloor: (String) -> Unit,
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
-    onOpen3dView: (roomId: String, roomName: String) -> Unit
+    onOpen3dView: (roomId: String, roomName: String) -> Unit,
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit
 ) {
     val area = areaNode.area
     val isExpanded = area.id in expandedAreaIds
@@ -879,7 +884,8 @@ private fun LazyListScope.exploreAreaItems(
                     onToggleFloor = onToggleFloor,
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpen3dView = onOpen3dView
+                    onOpen3dView = onOpen3dView,
+                    onOpenFloor3dView = onOpenFloor3dView
                 )
             }
         }
@@ -898,7 +904,8 @@ private fun LazyListScope.exploreBuildingItems(
     onToggleFloor: (String) -> Unit,
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
-    onOpen3dView: (roomId: String, roomName: String) -> Unit
+    onOpen3dView: (roomId: String, roomName: String) -> Unit,
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit
 ) {
     val building = buildingNode.building
     val isExpanded = building.id in expandedBuildingIds
@@ -938,7 +945,8 @@ private fun LazyListScope.exploreBuildingItems(
                     onToggleFloor = onToggleFloor,
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
-                    onOpen3dView = onOpen3dView
+                    onOpen3dView = onOpen3dView,
+                    onOpenFloor3dView = onOpenFloor3dView
                 )
             }
         }
@@ -955,7 +963,8 @@ private fun LazyListScope.exploreFloorItems(
     onToggleFloor: (String) -> Unit,
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
-    onOpen3dView: (roomId: String, roomName: String) -> Unit
+    onOpen3dView: (roomId: String, roomName: String) -> Unit,
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit
 ) {
     val floor = floorNode.floor
     val isExpanded = floor.id in expandedFloorIds
@@ -971,7 +980,25 @@ private fun LazyListScope.exploreFloorItems(
             rowTag = "mp_floor_node_${floor.id}",
             toggleTag = "mp_floor_toggle_${floor.id}",
             onToggleExpand = { onToggleFloor(floor.id) },
-            onSelectFocus = { onFocusScope(MemoryPalaceHierarchyScope.Floor(floor.id, floor.name)) }
+            onSelectFocus = { onFocusScope(MemoryPalaceHierarchyScope.Floor(floor.id, floor.name)) },
+            trailingAction = {
+                OutlinedButton(
+                    onClick = { onOpenFloor3dView(floor.id, floor.name) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("mp_open_floor_3d_${floor.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewInAr,
+                        contentDescription = stringResource(id = R.string.mp_floor_3d_open_cd),
+                        modifier = Modifier.size(16.dp),
+                        tint = TextDarkSecondary
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                }
+            }
         )
         HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
     }
@@ -1014,7 +1041,8 @@ private fun HierarchyContainerRow(
     rowTag: String,
     toggleTag: String,
     onToggleExpand: () -> Unit,
-    onSelectFocus: () -> Unit
+    onSelectFocus: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null
 ) {
     val startPad = (14 + indentLevel * 12).dp
     val bgColor = if (isFocused) Color(0xFFF0FDFA) else SurfaceWhite
@@ -1066,9 +1094,13 @@ private fun HierarchyContainerRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        if (trailingAction != null) {
+            Spacer(modifier = Modifier.width(4.dp))
+            trailingAction()
+        }
         TextButton(
             onClick = onSelectFocus,
-            modifier = Modifier.heightIn(min = 36.dp)
+            modifier = Modifier.heightIn(min = 48.dp)
         ) {
             Text(
                 text = if (isFocused) "Focused" else "Focus",
@@ -1308,7 +1340,8 @@ fun MemoryPalaceSearchContent(
     onQueryChange: (String) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
     onOpen3dView: (roomId: String, roomName: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit = { _, _ -> }
 ) {
     val results = remember(uiState.hierarchy, uiState.searchQuery, uiState.blueprintSummariesByRoomId) {
         uiState.searchResults()
@@ -1446,7 +1479,7 @@ fun MemoryPalaceSearchContent(
                                 onClick = { onOpen3dView(result.roomId, result.name) },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("mp_search_open_3d_${result.roomId}")
                             ) {
                                 Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
@@ -1456,9 +1489,26 @@ fun MemoryPalaceSearchContent(
                                 onClick = { onOpenRoomBlueprint(result.roomId) },
                                 colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.heightIn(min = 38.dp)
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text("Blueprint", fontSize = 12.sp)
+                            }
+                        } else if (result.kind == MemoryPalaceSearchItemKind.FLOOR) {
+                            OutlinedButton(
+                                onClick = { onOpenFloor3dView(result.id, result.name) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mp_search_open_floor_3d_${result.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ViewInAr,
+                                    contentDescription = stringResource(id = R.string.mp_floor_3d_open_cd),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = TextDarkSecondary
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
                             }
                         }
                     }

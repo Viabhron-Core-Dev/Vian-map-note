@@ -2370,7 +2370,7 @@ private fun OpeningEditDialog(
     var selectedType by remember(state.wallId, state.openingId) { mutableStateOf(state.type) }
     var offsetInput by remember(state.wallId, state.openingId) { mutableStateOf(state.offsetInches.toString()) }
     var widthInput by remember(state.wallId, state.openingId) { mutableStateOf(state.widthInches.toString()) }
-    var localError by remember { mutableStateOf<String?>(null) }
+    var localError by remember(state.wallId, state.openingId) { mutableStateOf<String?>(null) }
 
     val parsedWidth = widthInput.toIntOrNull()
 

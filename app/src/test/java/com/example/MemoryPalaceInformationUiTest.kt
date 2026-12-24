@@ -45,6 +45,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
@@ -55,8 +57,23 @@ import java.io.File
 @Config(sdk = [36])
 class MemoryPalaceInformationUiTest {
 
-    @get:Rule
     val composeRule = createComposeRule()
+
+    private val dbCleanupRule = object : ExternalResource() {
+        override fun after() {
+            openDbs.forEach { db -> runCatching { db.close() } }
+            openDbs.clear()
+            dbFiles.forEach { file ->
+                runCatching { file.delete() }
+                runCatching { File("${file.path}-wal").delete() }
+                runCatching { File("${file.path}-shm").delete() }
+            }
+            dbFiles.clear()
+        }
+    }
+
+    @get:Rule
+    val ruleChain: RuleChain = RuleChain.outerRule(dbCleanupRule).around(composeRule)
 
     private lateinit var context: Context
     private val openDbs = mutableListOf<AppDatabase>()
@@ -70,14 +87,7 @@ class MemoryPalaceInformationUiTest {
 
     @After
     fun tearDown() {
-        openDbs.forEach { db -> runCatching { db.close() } }
-        openDbs.clear()
-        dbFiles.forEach { file ->
-            runCatching { file.delete() }
-            runCatching { File("${file.path}-wal").delete() }
-            runCatching { File("${file.path}-shm").delete() }
-        }
-        dbFiles.clear()
+        // Handled by dbCleanupRule outside composeRule so Compose disposes active Flow collectors before db.close().
     }
 
     private fun openPersistentTestDb(name: String): AppDatabase {

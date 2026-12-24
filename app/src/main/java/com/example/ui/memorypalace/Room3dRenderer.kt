@@ -352,7 +352,13 @@ class Room3dRenderer(
                     val scaleZ = (box.depthZ - inset * 2f).coerceAtLeast(0.05f)
 
                     Matrix.setIdentityM(modelMatrix, 0)
-                    Matrix.translateM(modelMatrix, 0, box.minX + inset, box.minY + baseLift, box.minZ + inset)
+                    if (kotlin.math.abs(box.rotationYDegrees) > 1e-3f) {
+                        Matrix.translateM(modelMatrix, 0, box.centerX, box.minY + baseLift, box.centerZ)
+                        Matrix.rotateM(modelMatrix, 0, -box.rotationYDegrees, 0f, 1f, 0f)
+                        Matrix.translateM(modelMatrix, 0, -scaleX * 0.5f, 0f, -scaleZ * 0.5f)
+                    } else {
+                        Matrix.translateM(modelMatrix, 0, box.minX + inset, box.minY + baseLift, box.minZ + inset)
+                    }
                     Matrix.scaleM(modelMatrix, 0, scaleX, scaleY, scaleZ)
                     Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
