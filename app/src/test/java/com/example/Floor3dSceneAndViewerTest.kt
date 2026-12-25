@@ -146,7 +146,11 @@ class Floor3dSceneAndViewerTest {
             }
         }
         waitForUiCondition {
-            composeRule.onAllNodesWithTag("mp_bottom_bar_container").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithTag("mp_bottom_bar_container").fetchSemanticsNodes().isNotEmpty() &&
+                (
+                    composeRule.onAllNodesWithTag("mp_explore_tree").fetchSemanticsNodes().isNotEmpty() ||
+                        composeRule.onAllNodesWithTag("mp_explore_empty_state").fetchSemanticsNodes().isNotEmpty()
+                    )
         }
     }
 
@@ -285,11 +289,12 @@ class Floor3dSceneAndViewerTest {
         composeRule.onNodeWithTag("mp_floor_3d_viewer_root").assertIsDisplayed()
         composeRule.onNodeWithText("Main Wing").assertIsDisplayed()
 
-        // GL surface created and top bar tools accessible
+        // GL surface created and overview-only top bar tools accessible (First-Person strictly excluded)
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_floor_3d_gl_surface").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("mp_floor_3d_camera_mode_button").performClick()
+        assertTrue(composeRule.onAllNodesWithTag("mp_floor_3d_camera_mode_button").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("mp_floor_3d_fp_move_pad").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("mp_floor_3d_visibility_button").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_floor_3d_toggle_ceiling").fetchSemanticsNodes().isNotEmpty()
@@ -559,10 +564,20 @@ class Floor3dSceneAndViewerTest {
         ) as Floor3dSceneResult.Ready
         val scene = ready.scene
 
-        // Overview camera fits multi-room floor safely, obeys pitch/floor/pan bounds
-        val cam = Room3dCamera(scene.bounds, scene.collisionGeometry)
+        // Overview-only Floor 3D camera strictly rejects First-Person switching & snapshot restoration.
+        val cam = Room3dCamera(scene.bounds, scene.collisionGeometry, allowFirstPerson = false)
         cam.fitToViewport(720, 1280)
         assertEquals(Room3dCamera.CameraMode.ELEVATED_EXTERIOR, cam.currentMode)
+        assertFalse(cam.setViewMode(Room3dCamera.CameraViewMode.FIRST_PERSON))
+        assertEquals(Room3dCamera.CameraViewMode.OVERVIEW, cam.viewMode)
+        cam.restoreSnapshot(
+            cam.snapshot().copy(
+                viewMode = Room3dCamera.CameraViewMode.FIRST_PERSON,
+                hasFirstPersonState = true
+            )
+        )
+        assertEquals(Room3dCamera.CameraViewMode.OVERVIEW, cam.viewMode)
+
         repeat(16) {
             cam.orbit(deltaXPx = 65f, deltaYPx = if (it % 2 == 0) -15f else 10f)
             cam.pan(deltaXPx = 40f, deltaYPx = -25f, viewportHeightPx = 1280)
@@ -575,8 +590,9 @@ class Floor3dSceneAndViewerTest {
         cam.fitToViewport(720, 1280)
         assertEquals(Room3dCamera.INITIAL_PITCH_DEGREES, cam.pitchDegrees, 1e-3f)
 
-        // First-Person camera blocks walking into 45-degree rotated sofa collider!
-        assertTrue(cam.setViewMode(Room3dCamera.CameraViewMode.FIRST_PERSON))
+        // Rotated OBB furniture collider continues blocking when a camera permits First-Person mode.
+        val fpCapableCam = Room3dCamera(scene.bounds, scene.collisionGeometry, allowFirstPerson = true)
+        assertTrue(fpCapableCam.setViewMode(Room3dCamera.CameraViewMode.FIRST_PERSON))
         val sofaBox = scene.furnitureBoxes.first { it.cellX == 4 && it.cellY == 4 }
         // Place camera 1.8 ft outside the rotated sofa center along its local -Z normal and walk toward it.
         val rad45 = Math.toRadians(45.0)
@@ -587,7 +603,7 @@ class Floor3dSceneAndViewerTest {
         val startX = sofaBox.centerX - normalX * 1.8f
         val startZ = sofaBox.centerZ - normalZ * 1.8f
         // Yaw pointing toward +normal direction: forward = (-sin(yaw), -cos(yaw)) = (normalX, normalZ) -> yaw = -atan2(normalX, -normalZ) = +135 deg
-        val snapToSofa = cam.snapshot().copy(
+        val snapToSofa = fpCapableCam.snapshot().copy(
             hasFirstPersonState = true,
             fpEyeX = startX,
             fpEyeY = Room3dDisplayDefaults.FIRST_PERSON_EYE_HEIGHT_FEET,
@@ -595,11 +611,11 @@ class Floor3dSceneAndViewerTest {
             fpYawDegrees = 135f,
             fpPitchDegrees = 0f
         )
-        cam.restoreSnapshot(snapToSofa)
-        repeat(8) { cam.moveFirstPerson(forwardFeet = 0.5f, rightFeet = 0f) }
+        fpCapableCam.restoreSnapshot(snapToSofa)
+        repeat(8) { fpCapableCam.moveFirstPerson(forwardFeet = 0.5f, rightFeet = 0f) }
         val distToSofaCenter = sqrt(
-            (cam.fpEyeX - sofaBox.centerX) * (cam.fpEyeX - sofaBox.centerX) +
-                (cam.fpEyeZ - sofaBox.centerZ) * (cam.fpEyeZ - sofaBox.centerZ)
+            (fpCapableCam.fpEyeX - sofaBox.centerX) * (fpCapableCam.fpEyeX - sofaBox.centerX) +
+                (fpCapableCam.fpEyeZ - sofaBox.centerZ) * (fpCapableCam.fpEyeZ - sofaBox.centerZ)
         )
         assertTrue(
             "Camera must stay outside 45°-rotated sofa collider (dist=$distToSofaCenter)",

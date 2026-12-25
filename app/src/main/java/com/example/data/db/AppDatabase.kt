@@ -638,7 +638,10 @@ interface SavedAreaDao {
         MemoryPalaceFurnitureCellEntity::class,
         MemoryPalaceSpatialLinkEntity::class,
         MemoryPalaceInformationRecordEntity::class,
-        MemoryPalaceDoorConnectionEntity::class
+        MemoryPalaceDoorConnectionEntity::class,
+        MemoryPalaceAreaPointEntity::class,
+        MemoryPalaceAreaPathEntity::class,
+        MemoryPalaceAreaPathVertexEntity::class
     ],
     version = AppDatabaseContract.CURRENT_VERSION,
     exportSchema = true
@@ -660,6 +663,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun memoryPalaceBlueprintDao(): MemoryPalaceBlueprintDao
     abstract fun memoryPalaceInformationDao(): MemoryPalaceInformationDao
     abstract fun memoryPalaceDoorConnectionDao(): MemoryPalaceDoorConnectionDao
+    abstract fun memoryPalaceAreaOverlayDao(): MemoryPalaceAreaOverlayDao
 
     companion object {
         @Volatile
@@ -1409,6 +1413,84 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_area_points` (
+                        `id` TEXT NOT NULL,
+                        `areaId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `localX` REAL NOT NULL,
+                        `localY` REAL NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`areaId`) REFERENCES `mp_areas`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_area_points_areaId` ON `mp_area_points` (`areaId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_area_points_areaId_sortOrder` ON `mp_area_points` (`areaId`, `sortOrder`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_area_paths` (
+                        `id` TEXT NOT NULL,
+                        `areaId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `pathType` TEXT NOT NULL,
+                        `widthInches` REAL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`areaId`) REFERENCES `mp_areas`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_area_paths_areaId` ON `mp_area_paths` (`areaId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_area_paths_areaId_sortOrder` ON `mp_area_paths` (`areaId`, `sortOrder`)"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `mp_area_path_vertices` (
+                        `id` TEXT NOT NULL,
+                        `pathId` TEXT NOT NULL,
+                        `orderIndex` INTEGER NOT NULL,
+                        `localX` REAL NOT NULL,
+                        `localY` REAL NOT NULL,
+                        `pointId` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `modifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`pathId`) REFERENCES `mp_area_paths`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`pointId`) REFERENCES `mp_area_points`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_area_path_vertices_pathId` ON `mp_area_path_vertices` (`pathId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_area_path_vertices_pathId_orderIndex` ON `mp_area_path_vertices` (`pathId`, `orderIndex`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_mp_area_path_vertices_pointId` ON `mp_area_path_vertices` (`pointId`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -1427,7 +1509,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                         MIGRATION_10_11,
-                        MIGRATION_11_12
+                        MIGRATION_11_12,
+                        MIGRATION_12_13
                     )
                     .fallbackToDestructiveMigration(false)
                     .build().also { instance = it }

@@ -408,7 +408,7 @@ object Room3dSpatialMath {
         return desiredX.coerceIn(minX, maxX) to desiredY.coerceIn(minY, maxY)
     }
 
-    private fun intersectRayOrientedPrism(
+    fun intersectRayOrientedPrism(
         ray: Room3dRay,
         startX: Float,
         startZ: Float,
@@ -446,7 +446,7 @@ object Room3dSpatialMath {
         )
     }
 
-    private fun intersectRayRotatedBox(
+    fun intersectRayRotatedBox(
         ray: Room3dRay,
         centerX: Float,
         centerZ: Float,
@@ -476,7 +476,7 @@ object Room3dSpatialMath {
         )
     }
 
-    private fun intersectRayAabb(
+    fun intersectRayAabb(
         ray: Room3dRay,
         minX: Float, maxX: Float,
         minY: Float, maxY: Float,

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Settings
@@ -596,7 +597,9 @@ fun MemoryPalaceExploreContent(
     onOpenRoomBlueprint: (String) -> Unit,
     onOpen3dView: (roomId: String, roomName: String) -> Unit,
     modifier: Modifier = Modifier,
-    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit = { _, _ -> }
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit = { _, _ -> },
+    onOpenBuilding3dView: (buildingId: String, buildingName: String) -> Unit = { _, _ -> },
+    onOpenArea3dView: (areaId: String, areaName: String) -> Unit = { _, _ -> }
 ) {
     if (uiState.isLoading) {
         Box(
@@ -724,7 +727,9 @@ fun MemoryPalaceExploreContent(
                 onFocusScope = onFocusScope,
                 onOpenRoomBlueprint = onOpenRoomBlueprint,
                 onOpen3dView = onOpen3dView,
-                onOpenFloor3dView = onOpenFloor3dView
+                onOpenFloor3dView = onOpenFloor3dView,
+                onOpenBuilding3dView = onOpenBuilding3dView,
+                onOpenArea3dView = onOpenArea3dView
             )
         }
 
@@ -746,7 +751,8 @@ fun MemoryPalaceExploreContent(
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
                     onOpen3dView = onOpen3dView,
-                    onOpenFloor3dView = onOpenFloor3dView
+                    onOpenFloor3dView = onOpenFloor3dView,
+                    onOpenBuilding3dView = onOpenBuilding3dView
                 )
             }
         }
@@ -844,7 +850,9 @@ private fun LazyListScope.exploreAreaItems(
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
     onOpen3dView: (roomId: String, roomName: String) -> Unit,
-    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit,
+    onOpenBuilding3dView: (buildingId: String, buildingName: String) -> Unit,
+    onOpenArea3dView: (areaId: String, areaName: String) -> Unit
 ) {
     val area = areaNode.area
     val isExpanded = area.id in expandedAreaIds
@@ -860,7 +868,25 @@ private fun LazyListScope.exploreAreaItems(
             rowTag = "mp_area_node_${area.id}",
             toggleTag = "mp_area_toggle_${area.id}",
             onToggleExpand = { onToggleArea(area.id) },
-            onSelectFocus = { onFocusScope(MemoryPalaceHierarchyScope.Area(area.id, area.name)) }
+            onSelectFocus = { onFocusScope(MemoryPalaceHierarchyScope.Area(area.id, area.name)) },
+            trailingAction = {
+                OutlinedButton(
+                    onClick = { onOpenArea3dView(area.id, area.name) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("mp_open_area_3d_${area.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewInAr,
+                        contentDescription = stringResource(id = R.string.mp_area_3d_open_cd),
+                        modifier = Modifier.size(16.dp),
+                        tint = TextDarkSecondary
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                }
+            }
         )
         HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
     }
@@ -885,7 +911,8 @@ private fun LazyListScope.exploreAreaItems(
                     onFocusScope = onFocusScope,
                     onOpenRoomBlueprint = onOpenRoomBlueprint,
                     onOpen3dView = onOpen3dView,
-                    onOpenFloor3dView = onOpenFloor3dView
+                    onOpenFloor3dView = onOpenFloor3dView,
+                    onOpenBuilding3dView = onOpenBuilding3dView
                 )
             }
         }
@@ -905,7 +932,8 @@ private fun LazyListScope.exploreBuildingItems(
     onFocusScope: (MemoryPalaceHierarchyScope) -> Unit,
     onOpenRoomBlueprint: (String) -> Unit,
     onOpen3dView: (roomId: String, roomName: String) -> Unit,
-    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit,
+    onOpenBuilding3dView: (buildingId: String, buildingName: String) -> Unit
 ) {
     val building = buildingNode.building
     val isExpanded = building.id in expandedBuildingIds
@@ -923,6 +951,24 @@ private fun LazyListScope.exploreBuildingItems(
             onToggleExpand = { onToggleBuilding(building.id) },
             onSelectFocus = {
                 onFocusScope(MemoryPalaceHierarchyScope.Building(building.id, building.name))
+            },
+            trailingAction = {
+                OutlinedButton(
+                    onClick = { onOpenBuilding3dView(building.id, building.name) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("mp_open_building_3d_${building.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewInAr,
+                        contentDescription = stringResource(id = R.string.mp_building_3d_open_cd),
+                        modifier = Modifier.size(16.dp),
+                        tint = TextDarkSecondary
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                }
             }
         )
         HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
@@ -1221,9 +1267,17 @@ private fun ExploreRoomRow(
 fun MemoryPalaceListContent(
     uiState: MemoryPalaceWorkspaceUiState,
     onSelectScope: (MemoryPalaceHierarchyScope) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenLinkedNote: (noteId: String) -> Unit = {},
+    onOpenRoom3dView: (roomId: String, roomName: String) -> Unit = { _, _ -> }
 ) {
     val scopes = remember(uiState.hierarchy) { uiState.allScopeChoices() }
+    val linkedTasks = remember(uiState.allLinkedTasks, uiState.listScope) {
+        uiState.filteredLinkedTasks()
+    }
+    val linkedNotes = remember(uiState.allLinkedNotes, uiState.listScope) {
+        uiState.filteredLinkedNotes()
+    }
 
     Column(
         modifier = modifier
@@ -1270,36 +1324,186 @@ fun MemoryPalaceListContent(
         Spacer(modifier = Modifier.height(12.dp))
 
         // Section 1: Linked Tasks (strictly first)
-        LinkedModuleShellCard(
-            title = stringResource(id = R.string.mp_list_linked_tasks_title),
+        LinkedListSectionContainer(
+            title = "${stringResource(id = R.string.mp_list_linked_tasks_title)} (${linkedTasks.size})",
             subtitle = "Scope: ${uiState.listScope.displayLabel}",
-            body = stringResource(id = R.string.mp_list_linked_tasks_empty),
             icon = Icons.Outlined.CheckCircle,
             cardTag = "mp_list_section_linked_tasks"
-        )
+        ) {
+            if (linkedTasks.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.mp_list_linked_tasks_empty),
+                    fontSize = 13.sp,
+                    color = TextDarkSecondary,
+                    lineHeight = 18.sp
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    linkedTasks.forEach { task ->
+                        Surface(
+                            color = SurfaceOffWhite,
+                            border = BorderStroke(0.75.dp, SurfaceBorderLight),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("mp_list_task_item_${task.linkId}")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = task.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextDarkPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        color = if (task.isCompleted) MpTealSoft else Color(0xFFFEF3C7),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = task.statusLabel,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (task.isCompleted) MpTealAccent else Color(0xFF92400E),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${task.ancestryPath} · ${task.elementLabel}",
+                                    fontSize = 12.sp,
+                                    color = TextDarkSecondary
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = { onOpenRoom3dView(task.roomId, task.roomName) },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mp_list_task_room_3d_${task.linkId}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ViewInAr,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = TextDarkSecondary
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Open Room 3D", fontSize = 12.sp, color = TextDarkSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(12.dp))
 
         // Section 2: Linked Notes (strictly second)
-        LinkedModuleShellCard(
-            title = stringResource(id = R.string.mp_list_linked_notes_title),
+        LinkedListSectionContainer(
+            title = "${stringResource(id = R.string.mp_list_linked_notes_title)} (${linkedNotes.size})",
             subtitle = "Scope: ${uiState.listScope.displayLabel}",
-            body = stringResource(id = R.string.mp_list_linked_notes_empty),
             icon = Icons.Outlined.Description,
             cardTag = "mp_list_section_linked_notes"
-        )
+        ) {
+            if (linkedNotes.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.mp_list_linked_notes_empty),
+                    fontSize = 13.sp,
+                    color = TextDarkSecondary,
+                    lineHeight = 18.sp
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    linkedNotes.forEach { note ->
+                        Surface(
+                            color = SurfaceOffWhite,
+                            border = BorderStroke(0.75.dp, SurfaceBorderLight),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("mp_list_note_item_${note.linkId}")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = note.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextDarkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (note.previewText.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = note.previewText,
+                                        fontSize = 12.sp,
+                                        color = TextDarkSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${note.ancestryPath} · ${note.elementLabel}",
+                                    fontSize = 12.sp,
+                                    color = MpTealAccent
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onOpenRoom3dView(note.roomId, note.roomName) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mp_list_note_room_3d_${note.linkId}")
+                                    ) {
+                                        Text("Room 3D", fontSize = 12.sp, color = TextDarkSecondary)
+                                    }
+                                    Button(
+                                        onClick = { onOpenLinkedNote(note.targetId) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mp_list_open_note_${note.targetId}")
+                                    ) {
+                                        Text("Open Note", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
 @Composable
-private fun LinkedModuleShellCard(
+private fun LinkedListSectionContainer(
     title: String,
     subtitle: String,
-    body: String,
     icon: ImageVector,
-    cardTag: String
+    cardTag: String,
+    content: @Composable () -> Unit
 ) {
     Surface(
         color = SurfaceWhite,
@@ -1328,8 +1532,8 @@ private fun LinkedModuleShellCard(
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = subtitle, fontSize = 12.sp, color = MpTealAccent)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = body, fontSize = 13.sp, color = TextDarkSecondary, lineHeight = 18.sp)
+            Spacer(modifier = Modifier.height(10.dp))
+            content()
         }
     }
 }
@@ -1341,9 +1545,19 @@ fun MemoryPalaceSearchContent(
     onOpenRoomBlueprint: (String) -> Unit,
     onOpen3dView: (roomId: String, roomName: String) -> Unit,
     modifier: Modifier = Modifier,
-    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit = { _, _ -> }
+    onOpenFloor3dView: (floorId: String, floorName: String) -> Unit = { _, _ -> },
+    onOpenBuilding3dView: (buildingId: String, buildingName: String) -> Unit = { _, _ -> },
+    onOpenArea3dView: (areaId: String, areaName: String) -> Unit = { _, _ -> },
+    onOpenInformationTarget: (InformationOwnerTarget) -> Unit = {},
+    onOpenLinkedNote: (noteId: String) -> Unit = {}
 ) {
-    val results = remember(uiState.hierarchy, uiState.searchQuery, uiState.blueprintSummariesByRoomId) {
+    val results = remember(
+        uiState.hierarchy,
+        uiState.searchQuery,
+        uiState.blueprintSummariesByRoomId,
+        uiState.indexedInformationRecords,
+        uiState.allLinkedNotes
+    ) {
         uiState.searchResults()
     }
 
@@ -1449,13 +1663,23 @@ fun MemoryPalaceSearchContent(
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 items(items = results, key = { "${it.kind}_${it.id}" }) { result ->
+                    val onRowClick: (() -> Unit)? = when (result.kind) {
+                        MemoryPalaceSearchItemKind.ROOM -> ({ onOpenRoomBlueprint(result.id) })
+                        MemoryPalaceSearchItemKind.FLOOR -> ({ onOpenFloor3dView(result.id, result.name) })
+                        MemoryPalaceSearchItemKind.BUILDING -> ({ onOpenBuilding3dView(result.id, result.name) })
+                        MemoryPalaceSearchItemKind.AREA -> ({ onOpenArea3dView(result.id, result.name) })
+                        MemoryPalaceSearchItemKind.INFORMATION -> result.informationTarget?.let { target ->
+                            { onOpenInformationTarget(target) }
+                        }
+                        MemoryPalaceSearchItemKind.LINKED_NOTE -> result.noteId?.let { noteId ->
+                            { onOpenLinkedNote(noteId) }
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(SurfaceWhite)
-                            .clickable(enabled = result.roomId != null) {
-                                result.roomId?.let(onOpenRoomBlueprint)
-                            }
+                            .clickable(enabled = onRowClick != null) { onRowClick?.invoke() }
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                             .heightIn(min = 56.dp)
                             .testTag("mp_search_result_${result.id}"),
@@ -1474,41 +1698,123 @@ fun MemoryPalaceSearchContent(
                                 color = TextDarkSecondary
                             )
                         }
-                        if (result.roomId != null) {
-                            OutlinedButton(
-                                onClick = { onOpen3dView(result.roomId, result.name) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("mp_search_open_3d_${result.roomId}")
-                            ) {
-                                Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        when (result.kind) {
+                            MemoryPalaceSearchItemKind.ROOM -> {
+                                OutlinedButton(
+                                    onClick = { onOpen3dView(result.id, result.name) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("mp_search_open_3d_${result.id}")
+                                ) {
+                                    Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Button(
+                                    onClick = { onOpenRoomBlueprint(result.id) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Blueprint", fontSize = 12.sp)
+                                }
                             }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Button(
-                                onClick = { onOpenRoomBlueprint(result.roomId) },
-                                colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Blueprint", fontSize = 12.sp)
+                            MemoryPalaceSearchItemKind.FLOOR -> {
+                                OutlinedButton(
+                                    onClick = { onOpenFloor3dView(result.id, result.name) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("mp_search_open_floor_3d_${result.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ViewInAr,
+                                        contentDescription = stringResource(id = R.string.mp_floor_3d_open_cd),
+                                        modifier = Modifier.size(16.dp),
+                                        tint = TextDarkSecondary
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                                }
                             }
-                        } else if (result.kind == MemoryPalaceSearchItemKind.FLOOR) {
-                            OutlinedButton(
-                                onClick = { onOpenFloor3dView(result.id, result.name) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("mp_search_open_floor_3d_${result.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ViewInAr,
-                                    contentDescription = stringResource(id = R.string.mp_floor_3d_open_cd),
-                                    modifier = Modifier.size(16.dp),
-                                    tint = TextDarkSecondary
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                            MemoryPalaceSearchItemKind.BUILDING -> {
+                                OutlinedButton(
+                                    onClick = { onOpenBuilding3dView(result.id, result.name) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("mp_search_open_building_3d_${result.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ViewInAr,
+                                        contentDescription = stringResource(id = R.string.mp_building_3d_open_cd),
+                                        modifier = Modifier.size(16.dp),
+                                        tint = TextDarkSecondary
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                                }
+                            }
+                            MemoryPalaceSearchItemKind.AREA -> {
+                                OutlinedButton(
+                                    onClick = { onOpenArea3dView(result.id, result.name) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("mp_search_open_area_3d_${result.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ViewInAr,
+                                        contentDescription = stringResource(id = R.string.mp_area_3d_open_cd),
+                                        modifier = Modifier.size(16.dp),
+                                        tint = TextDarkSecondary
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("3D", fontSize = 12.sp, color = TextDarkSecondary)
+                                }
+                            }
+                            MemoryPalaceSearchItemKind.INFORMATION -> {
+                                val target = result.informationTarget
+                                if (target != null) {
+                                    Button(
+                                        onClick = { onOpenInformationTarget(target) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mp_search_open_info_${result.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Info,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Info", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            MemoryPalaceSearchItemKind.LINKED_NOTE -> {
+                                val noteId = result.noteId
+                                if (noteId != null) {
+                                    Button(
+                                        onClick = { onOpenLinkedNote(noteId) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mp_search_open_note_${result.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Description,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Note", fontSize = 12.sp)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1646,7 +1952,7 @@ fun MemoryPalaceSettingsContent(
                 SettingsSpecRow("Blueprint Scale", "1 grid unit = 1 ft (12 in)")
                 SettingsSpecRow("Coordinate Space", "Room-local (independent of GPS)")
                 SettingsSpecRow("Data Storage", "Local Room SQLite database")
-                SettingsSpecRow("3D Renderer", "Inactive (Planned Phase 7)")
+                SettingsSpecRow("3D Renderer", "GLES 2.0 (Overview + Room FP)")
             }
         }
     }

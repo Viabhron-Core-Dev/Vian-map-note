@@ -226,3 +226,78 @@
 - **Known Issues / Follow-ups**:
   - Physical-device verification on Xiaomi Redmi A5 (3GB RAM) is required for actual GLES 2.0 multi-room rendering, touch/drag/pinch/tap/long-press gestures, `RENDERMODE_WHEN_DIRTY` battery/memory behavior, and GL teardown/restore.
   - Building / Area 3D was intentionally NOT started and awaits next-phase approval.
+
+## Entry 007-006
+- **Timestamp**: `2026-12-24T23:18:00Z`
+- **Summary of Request**: Implement Memory Palace — Building 3D, Area 3D, Area Points & Paths (DB v13), enforce Floor 3D overview-only, wire List & Search live Task/Note/Information integration, update Settings renderer status, add tests, verify lint/APK, and log Blueprint/Receipts.
+- **Exact Files Touched**:
+  - Created (production):
+    - `app/src/main/java/com/example/data/db/MemoryPalaceAreaOverlayEntities.kt`
+    - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceAreaOverlayModels.kt`
+    - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceAreaOverlayRepository.kt`
+    - `app/src/main/java/com/example/data/memorypalace/Hierarchy3dSceneModels.kt`
+    - `app/src/main/java/com/example/data/memorypalace/Building3dSceneBuilder.kt`
+    - `app/src/main/java/com/example/data/memorypalace/Area3dSceneBuilder.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Hierarchy3dGlView.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Building3dViewerScreen.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Area3dOverlayDialogs.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Area3dViewerScreen.kt`
+  - Modified (production):
+    - `app/src/main/java/com/example/data/db/AppDatabaseContract.kt`
+    - `app/src/main/java/com/example/data/db/AppDatabase.kt`
+    - `app/src/main/java/com/example/data/memorypalace/Room3dSpatialMath.kt`
+    - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintRepository.kt`
+    - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceInformationRepository.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dCamera.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Room3dGlSurfaceView.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/Floor3dViewerScreen.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceViewModel.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceComponents.kt`
+    - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceHostScreen.kt`
+    - `app/src/main/res/values/strings.xml`
+  - Auto-exported schema (KSP):
+    - `app/schemas/com.example.data.db.AppDatabase/13.json` (`34` entities, version `13`; `4.json`..`12.json` untouched)
+  - Created (tests):
+    - `app/src/test/java/com/example/MemoryPalaceBuildingArea3dAndOverlaysTest.kt`
+  - Modified (tests):
+    - `app/src/test/java/com/example/Floor3dSceneAndViewerTest.kt`
+    - `app/src/test/java/com/example/ExampleUnitTest.kt`
+    - `app/src/test/java/com/example/NotesStage1Test.kt`
+    - `app/src/test/java/com/example/HabitsFunctionalTest.kt`
+    - `app/src/test/java/com/example/ExpenseFunctionalTest.kt`
+    - `app/src/test/java/com/example/MapActivationSeamTest.kt`
+    - `app/src/test/java/com/example/MemoryPalacePhase1Test.kt`
+    - `app/src/test/java/com/example/MemoryPalacePhase2RepositoryAndMigrationTest.kt`
+    - `app/src/test/java/com/example/MemoryPalacePhase3CFurnitureTest.kt`
+    - `app/src/test/java/com/example/MemoryPalaceSingleRoom3dCompletionTest.kt`
+    - `app/src/test/java/com/example/MemoryPalaceV12FoundationTest.kt`
+    - `app/src/test/java/com/example/MemoryPalaceInformationUiTest.kt`
+  - Docs:
+    - `BLUEPRINT.md`
+    - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Enforced Floor 3D Overview-only mode (`allowFirstPerson = false` on `Floor3dViewerScreen`), reserving First-Person mode strictly for single-room `Room3dViewerScreen`.
+  - Upgraded Room schema `v12 -> v13` (`MIGRATION_12_13`, 34 entities, `.fallbackToDestructiveMigration(false)`) adding `mp_area_points`, `mp_area_paths`, and `mp_area_path_vertices` (`pointId FK -> mp_area_points(id) ON DELETE SET NULL`), plus `MemoryPalaceAreaOverlayRepository` with finite-coordinate, name, vertex-count (`>= 2`), and deletion integrity enforcement.
+  - Built pure-Kotlin `Building3dSceneBuilder` (stacked floors from placed room footprints with honest schematic/estimated indicators and zero DB mutations) and `Area3dSceneBuilder` (placed buildings at stored local coordinates, explicit non-persisted Unplaced Preview toggle, Area Points posts/badges, and multi-vertex Area Paths/Roads geometry) plus shared `Hierarchy3dGlSurfaceView` (`GLES20`, `RENDERMODE_WHEN_DIRTY`), `Building3dViewerScreen`, `Area3dOverlayDialogs`, and `Area3dViewerScreen` (`Inspect` default mode so orbit/pan never silently creates overlays, explicit `Add Point`/`Draw Path`/`Move Point`/`Append`/`Insert` tools, and confirmation dialogs).
+  - Exposed active spatial links and information records to `MemoryPalaceWorkspaceViewModel` (with `.onStart { emit(emptyList()) }` on secondary flows so Explore loads without blocking on secondary tables); wired live List (Linked Tasks strictly first, Linked Notes second, `All`/`Area`/`Building`/`Floor`/`Room` scope filtering), Search (Areas/Buildings/Floors/Rooms/Information/Linked Notes with direct launch actions), Settings renderer text (`GLES 2.0 (Overview + Room FP)`), and Area -> Building -> Floor -> Room -> Blueprint/Info/Note drilldown in `MemoryPalaceHostScreen` with single active `GLSurfaceView` mounting.
+  - Added `MemoryPalaceBuildingArea3dAndOverlaysTest.kt` (5 tests: `t01`–`t05`) and updated 12 existing test files for DB v13 and Floor 3D Overview-only + deterministic initial-load wait in `Floor3dSceneAndViewerTest.setHostContent()`.
+- **How Verified**:
+  - **Local build, Robolectric JVM tests, and Android Lint only (NO emulator, NO physical Xiaomi Redmi A5, NO GitHub Actions CI run)**:
+    1. Batch A (`Floor3dSceneAndViewerTest`, `MemoryPalaceBuildingArea3dAndOverlaysTest`, `MemoryPalaceV12FoundationTest`, `MemoryPalaceInformationUiTest`): `BUILD SUCCESSFUL in 1m 23s` (exit `0`).
+    2. Batch B (`MemoryPalaceSingleRoom3dCompletionTest`, `MemoryPalacePhase1Test`, `MemoryPalacePhase2RepositoryAndMigrationTest`): `BUILD SUCCESSFUL in 19s` (exit `0`).
+    3. Batch C (`MemoryPalacePhase3CFurnitureTest`, `MemoryPalacePhase3WorkspaceTest`, `NotesStage1Test`, `HabitsFunctionalTest`, `ExpenseFunctionalTest`): `BUILD SUCCESSFUL in 30s` (exit `0`).
+    4. Batch D (`ExampleUnitTest`): `BUILD SUCCESSFUL in 16s` (exit `0`).
+    5. Batch E (`MapActivationSeamTest`): `BUILD SUCCESSFUL in 19s` (exit `0`).
+    6. Batch F (`MemoryPalacePhase2GeometryTest`, `MemoryPalacePhase2ViewModelAndUiTest`, `MemoryPalacePhase3BOpeningMovementTest`, `Room3dSceneBuilderTest`, `LogKeeperDiagnosticsTest`, `SystemInsetsUiTest`): `BUILD SUCCESSFUL in 27s` (exit `0`).
+    7. Batch G (`CalendarTabTest`, `ExpenseTabUiTest`, `HabitsTabFoundationTest`, `PoiCategoryHighlightTest`): `BUILD SUCCESSFUL in 29s` (exit `0`).
+    8. Total verified: **24/24** test suites (**309** `@Test` methods total), `0` failures.
+    9. `./gradlew :app:lintDebug --console=plain`: `BUILD SUCCESSFUL in 3m` (**0 Errors**).
+    10. `compile_applet`: `Build succeeded - the applet is compiled` (`app/build/outputs/apk/debug/app-debug.apk`, `79,292,740` bytes).
+    11. Workspace secret scan across `app/src`, `.github`, `gradle.properties`: clean (`NO_LITERAL_SECRETS_FOUND`).
+- **Deviations & Why**:
+  - Added `.onStart { emit(emptyList()) }` on secondary List/Search/Info/Habits/Notes flows in `MemoryPalaceWorkspaceViewModel` and awaited initial Explore load completion in `Floor3dSceneAndViewerTest.setHostContent()` so Explore tree rendering remains race-free under Robolectric's async Room query executor.
+  - AI Studio container lacks `.git`, so GitHub comparison relied on verified baseline context and changes remain local-only pending export/push.
+- **Known Issues / Follow-ups**:
+  - Physical-device verification on Xiaomi Redmi A5 (3GB RAM) is required for actual GLES 2.0 Building/Area rendering, overlay picking accuracy, touch panning/orbiting, and multi-level GL teardown/restore.
+  - Export/push changes to GitHub via AI Studio settings to run CI and preserve v13 schemas (`4.json`–`13.json`).
+

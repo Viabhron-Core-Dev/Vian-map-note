@@ -51,7 +51,8 @@ data class Room3dCameraSnapshot(
  */
 class Room3dCamera(
     private val bounds: Room3dBounds,
-    private val collisionGeometry: Room3dCollisionGeometry? = null
+    private val collisionGeometry: Room3dCollisionGeometry? = null,
+    private val allowFirstPerson: Boolean = true
 ) {
     enum class CameraMode {
         INTERIOR,
@@ -237,7 +238,7 @@ class Room3dCamera(
         savedOverviewTargetY = if (snapshot.overviewTargetY.isFinite()) snapshot.overviewTargetY else defaultTargetY
         savedOverviewTargetZ = clampTargetZ(snapshot.overviewTargetZ)
 
-        hasFirstPersonState = snapshot.hasFirstPersonState
+        hasFirstPersonState = allowFirstPerson && snapshot.hasFirstPersonState
         if (hasFirstPersonState) {
             fpEyeY = computeFirstPersonEyeHeight()
             fpEyeX = snapshot.fpEyeX.coerceIn(
@@ -255,7 +256,7 @@ class Room3dCamera(
             }
         }
 
-        viewMode = snapshot.viewMode
+        viewMode = if (allowFirstPerson) snapshot.viewMode else CameraViewMode.OVERVIEW
         hasLastSafeEye = false
         if (viewMode == CameraViewMode.FIRST_PERSON) {
             if (!hasFirstPersonState) spawnFirstPersonSafely()
@@ -269,6 +270,7 @@ class Room3dCamera(
     }
 
     fun setViewMode(mode: CameraViewMode): Boolean {
+        if (mode == CameraViewMode.FIRST_PERSON && !allowFirstPerson) return false
         if (mode == viewMode) return false
         if (mode == CameraViewMode.FIRST_PERSON) {
             savedOverviewTargetX = targetX

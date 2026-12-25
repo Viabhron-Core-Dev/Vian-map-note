@@ -130,6 +130,34 @@ interface MemoryPalaceInformationDao {
 
     @Query(
         """
+        SELECT ir.* FROM mp_information_records ir
+        INNER JOIN mp_rooms r ON ir.roomId = r.id
+        LEFT JOIN mp_floors f ON r.floorId = f.id
+        LEFT JOIN mp_buildings b ON f.buildingId = b.id
+        LEFT JOIN mp_areas a ON b.areaId = a.id
+        WHERE r.isDeleted = 0
+          AND (
+              r.floorId IS NULL
+              OR (
+                  f.id IS NOT NULL
+                  AND f.isDeleted = 0
+                  AND (
+                      f.buildingId IS NULL
+                      OR (
+                          b.id IS NOT NULL
+                          AND b.isDeleted = 0
+                          AND (b.areaId IS NULL OR (a.id IS NOT NULL AND a.isDeleted = 0))
+                      )
+                  )
+              )
+          )
+        ORDER BY ir.sortOrder ASC, ir.createdAt ASC, ir.id ASC
+        """
+    )
+    fun observeAllActiveRecords(): Flow<List<MemoryPalaceInformationRecordEntity>>
+
+    @Query(
+        """
         SELECT * FROM mp_information_records
         WHERE roomId = :roomId
         ORDER BY sortOrder ASC, createdAt ASC, id ASC

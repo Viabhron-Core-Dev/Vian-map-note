@@ -43,6 +43,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.db.AppDatabase
 import com.example.data.habits.HabitsRepository
+import com.example.data.memorypalace.MemoryPalaceAreaOverlayRepository
 import com.example.data.memorypalace.MemoryPalaceBlueprintRepository
 import com.example.data.memorypalace.MemoryPalaceDoorConnectionRepository
 import com.example.data.memorypalace.MemoryPalaceInformationRepository
@@ -83,7 +84,8 @@ fun MemoryPalaceHostScreen(
     notesRepositoryOverride: NotesRepository? = null,
     habitsRepositoryOverride: HabitsRepository? = null,
     informationRepositoryOverride: MemoryPalaceInformationRepository? = null,
-    doorConnectionRepositoryOverride: MemoryPalaceDoorConnectionRepository? = null
+    doorConnectionRepositoryOverride: MemoryPalaceDoorConnectionRepository? = null,
+    areaOverlayRepositoryOverride: MemoryPalaceAreaOverlayRepository? = null
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
@@ -127,12 +129,24 @@ fun MemoryPalaceHostScreen(
             )
         }
     }
+    val areaOverlayRepository = remember(areaOverlayRepositoryOverride, context) {
+        areaOverlayRepositoryOverride ?: run {
+            val db = AppDatabase.getInstance(context)
+            MemoryPalaceAreaOverlayRepository(
+                memoryPalaceDao = db.memoryPalaceDao(),
+                overlayDao = db.memoryPalaceAreaOverlayDao()
+            )
+        }
+    }
 
     val workspaceViewModel: MemoryPalaceWorkspaceViewModel = viewModel(
         key = "mp_workspace_home",
         factory = MemoryPalaceWorkspaceViewModel.provideFactory(
             memoryPalaceRepository = memoryPalaceRepository,
-            blueprintRepository = blueprintRepository
+            blueprintRepository = blueprintRepository,
+            informationRepository = informationRepository,
+            notesRepository = notesRepository,
+            habitsRepository = habitsRepository
         )
     )
     val notesViewModel: NotesViewModel = viewModel(
@@ -155,13 +169,17 @@ fun MemoryPalaceHostScreen(
     var active3dRoomName by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dFloorId by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dFloorName by rememberSaveable { mutableStateOf<String?>(null) }
+    var active3dBuildingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var active3dBuildingName by rememberSaveable { mutableStateOf<String?>(null) }
+    var active3dAreaId by rememberSaveable { mutableStateOf<String?>(null) }
+    var active3dAreaName by rememberSaveable { mutableStateOf<String?>(null) }
 
     val informationViewModel: MemoryPalaceInformationViewModel = viewModel(
         key = "mp_information_owner",
         factory = MemoryPalaceInformationViewModel.provideFactory(informationRepository)
     )
 
-    // Preserved 3D viewer state across Note and Information open/return.
+    // Preserved 3D viewer state across Note, Information, and hierarchy drilldown open/return.
     var saved3dCameraSnapshot by remember { mutableStateOf<Room3dCameraSnapshot?>(null) }
     var saved3dShowCeiling by remember { mutableStateOf(true) }
     var saved3dCutawayPreview by remember { mutableStateOf(false) }
@@ -169,6 +187,8 @@ fun MemoryPalaceHostScreen(
     var savedFloor3dCameraSnapshot by remember { mutableStateOf<Room3dCameraSnapshot?>(null) }
     var savedFloor3dShowCeiling by remember { mutableStateOf(true) }
     var savedFloor3dCutawayPreview by remember { mutableStateOf(false) }
+    var savedBuilding3dCameraSnapshot by remember { mutableStateOf<Hierarchy3dCameraSnapshot?>(null) }
+    var savedArea3dCameraSnapshot by remember { mutableStateOf<Hierarchy3dCameraSnapshot?>(null) }
     var pendingNewNoteLink by remember { mutableStateOf<PendingNewNoteLink?>(null) }
     var activeInformationTarget by rememberSaveable(stateSaver = InformationOwnerTarget.NullableSaver) {
         mutableStateOf(null)
@@ -393,6 +413,57 @@ fun MemoryPalaceHostScreen(
         return
     }
 
+    val selected3dBuildingId = active3dBuildingId
+    if (selected3dBuildingId != null) {
+        Building3dViewerScreen(
+            buildingId = selected3dBuildingId,
+            initialBuildingName = active3dBuildingName.orEmpty(),
+            memoryPalaceRepository = memoryPalaceRepository,
+            blueprintRepository = blueprintRepository,
+            initialCameraSnapshot = savedBuilding3dCameraSnapshot,
+            onPersistCameraSnapshot = { cam ->
+                savedBuilding3dCameraSnapshot = cam
+            },
+            onOpenFloor3d = { floorId, floorName ->
+                active3dFloorId = floorId
+                active3dFloorName = floorName
+            },
+            onNavigateBack = {
+                active3dBuildingId = null
+                active3dBuildingName = null
+                savedBuilding3dCameraSnapshot = null
+            },
+            modifier = modifier
+        )
+        return
+    }
+
+    val selected3dAreaId = active3dAreaId
+    if (selected3dAreaId != null) {
+        Area3dViewerScreen(
+            areaId = selected3dAreaId,
+            initialAreaName = active3dAreaName.orEmpty(),
+            memoryPalaceRepository = memoryPalaceRepository,
+            blueprintRepository = blueprintRepository,
+            areaOverlayRepository = areaOverlayRepository,
+            initialCameraSnapshot = savedArea3dCameraSnapshot,
+            onPersistCameraSnapshot = { cam ->
+                savedArea3dCameraSnapshot = cam
+            },
+            onOpenBuilding3d = { buildingId, buildingName ->
+                active3dBuildingId = buildingId
+                active3dBuildingName = buildingName
+            },
+            onNavigateBack = {
+                active3dAreaId = null
+                active3dAreaName = null
+                savedArea3dCameraSnapshot = null
+            },
+            modifier = modifier
+        )
+        return
+    }
+
     BackHandler {
         when {
             uiState.createDialog != null -> workspaceViewModel.dismissCreateDialog()
@@ -473,6 +544,14 @@ fun MemoryPalaceHostScreen(
                             active3dFloorId = floorId
                             active3dFloorName = floorName
                         },
+                        onOpenBuilding3dView = { buildingId, buildingName ->
+                            active3dBuildingId = buildingId
+                            active3dBuildingName = buildingName
+                        },
+                        onOpenArea3dView = { areaId, areaName ->
+                            active3dAreaId = areaId
+                            active3dAreaName = areaName
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -480,6 +559,13 @@ fun MemoryPalaceHostScreen(
                     MemoryPalaceListContent(
                         uiState = uiState,
                         onSelectScope = { workspaceViewModel.setListScope(it) },
+                        onOpenLinkedNote = { noteId ->
+                            notesViewModel.openExistingNote(noteId)
+                        },
+                        onOpenRoom3dView = { roomId, roomName ->
+                            active3dRoomId = roomId
+                            active3dRoomName = roomName
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -495,6 +581,20 @@ fun MemoryPalaceHostScreen(
                         onOpenFloor3dView = { floorId, floorName ->
                             active3dFloorId = floorId
                             active3dFloorName = floorName
+                        },
+                        onOpenBuilding3dView = { buildingId, buildingName ->
+                            active3dBuildingId = buildingId
+                            active3dBuildingName = buildingName
+                        },
+                        onOpenArea3dView = { areaId, areaName ->
+                            active3dAreaId = areaId
+                            active3dAreaName = areaName
+                        },
+                        onOpenInformationTarget = { target ->
+                            activeInformationTarget = target
+                        },
+                        onOpenLinkedNote = { noteId ->
+                            notesViewModel.openExistingNote(noteId)
                         },
                         modifier = Modifier.weight(1f)
                     )

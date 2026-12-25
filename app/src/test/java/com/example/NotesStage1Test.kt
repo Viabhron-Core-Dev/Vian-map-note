@@ -168,7 +168,7 @@ class NotesStage1Test {
 
     @Test
     fun notes_01_migrationV3ToV4PreservesAllTenV3TablesAndValidatesNotesSchema() : Unit = runBlocking {
-        assertEquals(12, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(13, AppDatabaseContract.CURRENT_VERSION)
         val dbName = "test_migration_v3_v4_${System.nanoTime()}.db"
         val dbFile = context.getDatabasePath(dbName)
         dbFile.parentFile?.mkdirs()
@@ -219,7 +219,8 @@ class NotesStage1Test {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .allowMainThreadQueries()
             .build()

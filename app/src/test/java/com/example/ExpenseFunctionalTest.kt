@@ -94,7 +94,7 @@ class ExpenseFunctionalTest {
 
     @Test
     fun expense_01_migrationV6ToV7FromAuthenticSchemaPreservesAllDataAndEnforcesRestrictFk() = runBlocking {
-        assertEquals(12, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(13, AppDatabaseContract.CURRENT_VERSION)
         val (dbName, dbFile) = createTempDbName("test_migration_v6_v7")
 
         val sqliteV6 = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
@@ -146,7 +146,8 @@ class ExpenseFunctionalTest {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .fallbackToDestructiveMigration(false)
             .allowMainThreadQueries()

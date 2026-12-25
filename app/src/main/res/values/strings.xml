@@ -333,14 +333,14 @@
     <string name="mp_explore_empty_title">No spaces yet</string>
     <string name="mp_explore_empty_subtitle">Tap + below to add an Area, Building, Floor, or Room.</string>
     <string name="mp_list_linked_tasks_title">Linked Tasks</string>
-    <string name="mp_list_linked_tasks_empty">No linked Tasks yet. Linking real Tasks to spatial elements is planned for Phase 6.</string>
+    <string name="mp_list_linked_tasks_empty">No active Tasks linked in this scope yet. Link Tasks from inside a Room 3D view.</string>
     <string name="mp_list_linked_notes_title">Linked Notes</string>
-    <string name="mp_list_linked_notes_empty">No linked Notes yet. Automatic hierarchy tags and Note linking are planned for Phase 6.</string>
-    <string name="mp_search_placeholder">Search Areas, Buildings, Floors, Rooms…</string>
+    <string name="mp_list_linked_notes_empty">No active Notes linked in this scope yet. Link Notes from inside a Room 3D view.</string>
+    <string name="mp_search_placeholder">Search spaces, information, linked notes…</string>
     <string name="mp_search_prompt_title">Search Memory Palace</string>
-    <string name="mp_search_prompt_subtitle">Find Areas, Buildings, Floors, or Rooms by name or path. Linked Notes &amp; Tasks search is planned for Phase 6.</string>
-    <string name="mp_search_empty_title">No matching spaces</string>
-    <string name="mp_search_empty_subtitle">Try another name or hierarchy path.</string>
+    <string name="mp_search_prompt_subtitle">Find Areas, Buildings, Floors, Rooms, Information records, and linked Notes.</string>
+    <string name="mp_search_empty_title">No matching results</string>
+    <string name="mp_search_empty_subtitle">Try another name, Information detail, or linked Note keyword.</string>
     <!-- Memory Palace: Read-only 3D Room Viewer (GLES 2.0) -->
     <string name="mp_3d_back_cd">Back to Memory Palace</string>
     <string name="mp_3d_back_action">Back to Memory Palace</string>
@@ -383,7 +383,8 @@
     <string name="mp_floor_3d_render_error_fallback">OpenGL ES 2.0 could not render this floor on the current device.</string>
     <string name="mp_floor_3d_info_cd">Floor summary and rooms</string>
     <string name="mp_floor_3d_controls_hint">Tap: inspect · Drag: orbit · Pinch: zoom · 2-finger: pan</string>
-    <string name="mp_floor_3d_fp_controls_hint">Drag: look around · Arrows: move · Tap: inspect</string>
+    <string name="mp_building_3d_open_cd">Open building 3D view</string>
+    <string name="mp_area_3d_open_cd">Open area 3D view</string>
 
     <!-- Memory Palace Phase 2: Information Experience -->
     <plurals name="mp_info_record_count">

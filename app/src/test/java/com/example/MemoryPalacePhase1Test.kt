@@ -82,7 +82,7 @@ class MemoryPalacePhase1Test {
 
     @Test
     fun mp_01_authenticMigrationV7ToV8PreservesAllExistingRecordsAndMatchesExportedV8Schema() = runBlocking {
-        assertEquals(12, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(13, AppDatabaseContract.CURRENT_VERSION)
         val (dbName, dbFile) = createTempDbName("test_migration_v7_v8")
 
         val v7SchemaFile = File("schemas/com.example.data.db.AppDatabase/7.json").takeIf { it.exists() }
@@ -145,7 +145,8 @@ class MemoryPalacePhase1Test {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .fallbackToDestructiveMigration(false)
             .allowMainThreadQueries()
@@ -248,7 +249,8 @@ class MemoryPalacePhase1Test {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .allowMainThreadQueries()
             .build()
@@ -305,7 +307,8 @@ class MemoryPalacePhase1Test {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .allowMainThreadQueries()
             .build()

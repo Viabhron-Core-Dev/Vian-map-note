@@ -25,16 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CenterFocusWeak
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AlertDialog
@@ -133,8 +127,9 @@ private sealed interface Floor3dViewerState {
  *
  * Composes active child rooms belonging to [floorId] at their persisted local coordinates
  * (`localXInches`, `localYInches`, `localZInches`, `rotationDegrees`) using their saved
- * 2D blueprints, reusing [Room3dGlSurfaceView], `Option 3` Overview + First-Person cameras,
- * and temporary 50% wall cutaway / ceiling toggles without ever mutating DB records.
+ * 2D blueprints, reusing [Room3dGlSurfaceView] in strict Overview-only mode (First-Person
+ * mode is reserved exclusively for single-room [Room3dViewerScreen]) alongside temporary
+ * 50% wall cutaway / ceiling toggles without ever mutating DB records.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -170,8 +165,6 @@ fun Floor3dViewerScreen(
     var showVisibilityMenu by remember { mutableStateOf(false) }
     var showFloorInfoDialog by remember { mutableStateOf(false) }
     var selectedTarget by remember(floorId) { mutableStateOf<Room3dPickTarget?>(null) }
-
-    val activeViewMode = cameraSnapshot?.viewMode ?: Room3dCamera.CameraViewMode.OVERVIEW
 
     fun publishStateNow() {
         val snap = activeGlView?.getCameraSnapshot() ?: cameraSnapshot
@@ -299,8 +292,7 @@ fun Floor3dViewerScreen(
         ?: (viewerState as? Floor3dViewerState.EmptyOrInvalid)?.floor?.name?.ifBlank { initialFloorName }
         ?: initialFloorName
     val subtitleText = ready?.let { r ->
-        val modeTag = if (activeViewMode == Room3dCamera.CameraViewMode.FIRST_PERSON) "1st-Person" else "Overview"
-        "$modeTag · ${r.renderedRooms.size} room(s) · ${r.scene.wallInfoById.size} w · ${r.scene.openingInfoById.size} o · ${r.scene.furnitureInfoById.size} f"
+        "Overview · ${r.renderedRooms.size} room(s) · ${r.scene.wallInfoById.size} w · ${r.scene.openingInfoById.size} o · ${r.scene.furnitureInfoById.size} f"
     }
 
     Scaffold(
@@ -351,37 +343,6 @@ fun Floor3dViewerScreen(
                 },
                 actions = {
                     if (ready != null) {
-                        IconButton(
-                            onClick = {
-                                val nextMode = if (activeViewMode == Room3dCamera.CameraViewMode.FIRST_PERSON) {
-                                    Room3dCamera.CameraViewMode.OVERVIEW
-                                } else {
-                                    Room3dCamera.CameraViewMode.FIRST_PERSON
-                                }
-                                activeGlView?.setViewMode(nextMode)
-                                publishStateNow()
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("mp_floor_3d_camera_mode_button")
-                        ) {
-                            Icon(
-                                imageVector = if (activeViewMode == Room3dCamera.CameraViewMode.FIRST_PERSON) {
-                                    Icons.Filled.Public
-                                } else {
-                                    Icons.AutoMirrored.Filled.DirectionsWalk
-                                },
-                                contentDescription = stringResource(
-                                    if (activeViewMode == Room3dCamera.CameraViewMode.FIRST_PERSON) {
-                                        R.string.mp_3d_switch_to_overview_cd
-                                    } else {
-                                        R.string.mp_3d_switch_to_fp_cd
-                                    }
-                                ),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
                         Box {
                             IconButton(
                                 onClick = { showVisibilityMenu = true },
@@ -557,7 +518,8 @@ fun Floor3dViewerScreen(
                                         onCameraStateChanged = { snap ->
                                             cameraSnapshot = snap
                                             onPersistViewerState(snap, showCeilingRoof, cutawayPreview)
-                                        }
+                                        },
+                                        allowFirstPerson = false
                                     ).also { created ->
                                         activeGlView = created
                                     }
@@ -615,15 +577,6 @@ fun Floor3dViewerScreen(
                                 }
                             }
 
-                            if (activeViewMode == Room3dCamera.CameraViewMode.FIRST_PERSON && selectedTarget == null) {
-                                FloorFirstPersonMovePad(
-                                    onMove = { fwd, right -> activeGlView?.moveFirstPerson(fwd, right) },
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(start = 12.dp, bottom = 56.dp)
-                                )
-                            }
-
                             val sel = selectedTarget
                             if (sel != null) {
                                 Floor3dElementReadOnlyCard(
@@ -649,13 +602,7 @@ fun Floor3dViewerScreen(
                                     border = BorderStroke(0.75.dp, SurfaceBorderLight)
                                 ) {
                                     Text(
-                                        text = stringResource(
-                                            if (activeViewMode == Room3dCamera.CameraViewMode.FIRST_PERSON) {
-                                                R.string.mp_floor_3d_fp_controls_hint
-                                            } else {
-                                                R.string.mp_floor_3d_controls_hint
-                                            }
-                                        ),
+                                        text = stringResource(R.string.mp_floor_3d_controls_hint),
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                         fontSize = 12.sp,
                                         color = TextDarkSecondary,
@@ -853,51 +800,6 @@ private fun Floor3dSummaryDialog(
             }
         }
     )
-}
-
-@Composable
-private fun FloorFirstPersonMovePad(
-    onMove: (forwardFeet: Float, rightFeet: Float) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val stepFeet = 1.0f
-    Surface(
-        modifier = modifier.testTag("mp_floor_3d_fp_move_pad"),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-        tonalElevation = 2.dp,
-        shadowElevation = 3.dp,
-        border = BorderStroke(0.75.dp, SurfaceBorderLight)
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(2.dp)) {
-            IconButton(
-                onClick = { onMove(stepFeet, 0f) },
-                modifier = Modifier.size(48.dp).testTag("mp_floor_3d_fp_forward")
-            ) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(R.string.mp_3d_move_forward_cd))
-            }
-            Row {
-                IconButton(
-                    onClick = { onMove(0f, -stepFeet) },
-                    modifier = Modifier.size(48.dp).testTag("mp_floor_3d_fp_left")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.mp_3d_move_left_cd))
-                }
-                IconButton(
-                    onClick = { onMove(-stepFeet, 0f) },
-                    modifier = Modifier.size(48.dp).testTag("mp_floor_3d_fp_back")
-                ) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.mp_3d_move_back_cd))
-                }
-                IconButton(
-                    onClick = { onMove(0f, stepFeet) },
-                    modifier = Modifier.size(48.dp).testTag("mp_floor_3d_fp_right")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.mp_3d_move_right_cd))
-                }
-            }
-        }
-    }
 }
 
 @Composable

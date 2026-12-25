@@ -465,7 +465,7 @@ class MemoryPalacePhase3CFurnitureTest {
 
     @Test
     fun furn03_authenticV9ToV10MigrationConstraintsAndReopenPersistence() = runBlocking {
-        assertEquals(12, AppDatabaseContract.CURRENT_VERSION)
+        assertEquals(13, AppDatabaseContract.CURRENT_VERSION)
         val (dbName, dbFile) = createTempDbName("test_migration_v9_v10")
 
         val v9SchemaFile = File("schemas/com.example.data.db.AppDatabase/9.json").takeIf { it.exists() }
@@ -524,7 +524,8 @@ class MemoryPalacePhase3CFurnitureTest {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .fallbackToDestructiveMigration(false)
             .allowMainThreadQueries()
@@ -641,7 +642,8 @@ class MemoryPalacePhase3CFurnitureTest {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .allowMainThreadQueries()
             .build()

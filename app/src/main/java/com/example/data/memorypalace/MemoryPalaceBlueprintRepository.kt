@@ -1059,6 +1059,9 @@ class MemoryPalaceBlueprintRepository(
     fun observeSpatialLinksForRoom(roomId: String): Flow<List<SpatialElementLink>> =
         blueprintDao.observeSpatialLinksForRoom(roomId).map { list -> list.map { it.toDomain() } }
 
+    fun observeAllActiveSpatialLinks(): Flow<List<SpatialElementLink>> =
+        blueprintDao.observeAllActiveSpatialLinks().map { list -> list.map { it.toDomain() } }
+
     suspend fun getSpatialLinksForRoomOnce(roomId: String): List<SpatialElementLink> =
         blueprintDao.getSpatialLinksForRoomOnce(roomId).map { it.toDomain() }
 

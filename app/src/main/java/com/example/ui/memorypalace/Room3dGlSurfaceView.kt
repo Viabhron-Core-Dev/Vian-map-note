@@ -36,10 +36,15 @@ class Room3dGlSurfaceView(
     onProjectionUpdated: (FloatArray, Int, Int) -> Unit,
     private val onElementTap: (Room3dPickTarget?) -> Unit,
     private val onElementLongPress: (Room3dPickTarget?) -> Unit,
-    private val onCameraStateChanged: (Room3dCameraSnapshot) -> Unit
+    private val onCameraStateChanged: (Room3dCameraSnapshot) -> Unit,
+    allowFirstPerson: Boolean = true
 ) : GLSurfaceView(context) {
 
-    private val camera = Room3dCamera(scene.bounds, scene.collisionGeometry)
+    private val camera = Room3dCamera(
+        bounds = scene.bounds,
+        collisionGeometry = scene.collisionGeometry,
+        allowFirstPerson = allowFirstPerson
+    )
     private var rendererRef: Room3dRenderer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat()

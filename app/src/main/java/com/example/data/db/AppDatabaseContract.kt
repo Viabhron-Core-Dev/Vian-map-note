@@ -10,9 +10,9 @@ package com.example.data.db
  */
 object AppDatabaseContract {
     const val DATABASE_NAME = "map_app_master.db"
-    const val CURRENT_VERSION = 12
+    const val CURRENT_VERSION = 13
 
-    // Active shared tables (v12):
+    // Active shared tables (v13):
     // - retained_tiles
     // - osm_pois, osm_buildings, osm_regions, osm_roads
     // - routing_graph_tiles
@@ -41,4 +41,7 @@ object AppDatabaseContract {
     // - mp_spatial_links (Memory Palace v11 stable spatial-element-to-Note/Task references without duplicating Note/Task content)
     // - mp_information_records (Memory Palace v12 persistent Information records owned by room or element, distinct from Notes/Tasks/Info Card fields)
     // - mp_door_connections (Memory Palace v12 explicit canonical door-to-door connections across different rooms)
+    // - mp_area_points (Memory Palace v13 Area-level local-coordinate points of interest / markers)
+    // - mp_area_paths (Memory Palace v13 Area-level path / road polylines with optional width)
+    // - mp_area_path_vertices (Memory Palace v13 ordered path vertices with optional ON DELETE SET NULL point reference)
 }

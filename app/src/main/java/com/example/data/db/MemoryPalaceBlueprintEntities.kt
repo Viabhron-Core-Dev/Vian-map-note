@@ -805,6 +805,34 @@ interface MemoryPalaceBlueprintDao {
 
     @Query(
         """
+        SELECT sl.* FROM mp_spatial_links sl
+        INNER JOIN mp_rooms r ON sl.roomId = r.id
+        LEFT JOIN mp_floors f ON r.floorId = f.id
+        LEFT JOIN mp_buildings b ON f.buildingId = b.id
+        LEFT JOIN mp_areas a ON b.areaId = a.id
+        WHERE r.isDeleted = 0
+          AND (
+              r.floorId IS NULL
+              OR (
+                  f.id IS NOT NULL
+                  AND f.isDeleted = 0
+                  AND (
+                      f.buildingId IS NULL
+                      OR (
+                          b.id IS NOT NULL
+                          AND b.isDeleted = 0
+                          AND (b.areaId IS NULL OR (a.id IS NOT NULL AND a.isDeleted = 0))
+                      )
+                  )
+              )
+          )
+        ORDER BY sl.sortOrder ASC, sl.createdAt ASC, sl.id ASC
+        """
+    )
+    fun observeAllActiveSpatialLinks(): Flow<List<MemoryPalaceSpatialLinkEntity>>
+
+    @Query(
+        """
         SELECT * FROM mp_spatial_links
         WHERE roomId = :roomId AND elementType = :elementType AND elementId = :elementId
         ORDER BY sortOrder ASC, createdAt ASC, id ASC

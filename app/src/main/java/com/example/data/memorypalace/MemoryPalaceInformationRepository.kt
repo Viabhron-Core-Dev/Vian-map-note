@@ -35,6 +35,9 @@ class MemoryPalaceInformationRepository(
     // OBSERVERS & READS
     // -------------------------------------------------------------------------
 
+    fun observeAllActiveRecords(): Flow<List<MemoryPalaceInformationRecord>> =
+        informationDao.observeAllActiveRecords().map { list -> list.map { it.toDomain() } }
+
     fun observeRecordsForRoom(roomId: String): Flow<List<MemoryPalaceInformationRecord>> =
         informationDao.observeRecordsForRoom(roomId).map { list -> list.map { it.toDomain() } }
 
