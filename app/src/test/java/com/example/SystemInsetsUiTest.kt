@@ -15,6 +15,9 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
@@ -42,6 +45,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
@@ -56,7 +61,6 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 class SystemInsetsUiTest {
 
-    @get:Rule
     val composeTestRule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var app: Application
@@ -66,11 +70,38 @@ class SystemInsetsUiTest {
     private lateinit var preferencesRepository: AppPreferencesRepository
     private lateinit var expenseRepository: ExpenseRepository
     private val trackedNotesViewModels = mutableListOf<NotesViewModel>()
+    private val trackedViewModelStores = mutableListOf<ViewModelStore>()
+
+    @Volatile
+    private var simulatedInsets: WindowInsetsCompat? = null
+
+    private val dbCleanupRule = object : ExternalResource() {
+        override fun after() {
+            simulatedInsets = null
+            trackedViewModelStores.forEach { it.clear() }
+            trackedViewModelStores.clear()
+            trackedNotesViewModels.clear()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            if (::db.isInitialized) {
+                runCatching { if (db.isOpen) db.close() }
+            }
+        }
+    }
+
+    @get:Rule
+    val ruleChain: RuleChain = RuleChain.outerRule(dbCleanupRule).around(composeTestRule)
 
     @Before
     fun setUp() = runBlocking {
         app = ApplicationProvider.getApplicationContext()
-        WindowCompat.setDecorFitsSystemWindows(composeTestRule.activity.window, false)
+        simulatedInsets = null
+        composeTestRule.runOnUiThread {
+            val window = composeTestRule.activity.window
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, incomingInsets ->
+                simulatedInsets ?: ViewCompat.onApplyWindowInsets(view, incomingInsets)
+            }
+        }
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -87,31 +118,54 @@ class SystemInsetsUiTest {
             preferencesRepository = preferencesRepository
         )
         trackedNotesViewModels.clear()
+        trackedViewModelStores.clear()
     }
 
     @After
     fun tearDown() = runBlocking {
+        trackedViewModelStores.forEach { it.clear() }
+        trackedViewModelStores.clear()
         trackedNotesViewModels.forEach { vm ->
             vm.flushPendingSaveAsync()
             vm.awaitPendingPersistenceForTesting()
         }
         trackedNotesViewModels.clear()
         preferencesRepository.saveExpenseDefaultCurrencyCode(ExpenseCurrencyCatalog.DEFAULT_CODE)
-        db.close()
+        // Close db in dbCleanupRule.after() after Compose disposes active Flow collectors.
     }
 
     private fun createViewModels(initialTab: NotesBottomTab = NotesBottomTab.NOTES): Triple<NotesViewModel, HabitsViewModel, ExpenseViewModel> {
-        val notesVm = NotesViewModel(app, notesRepository, autosaveDebounceMs = 40L)
-            .also { trackedNotesViewModels.add(it) }
+        val store = ViewModelStore().also { trackedViewModelStores.add(it) }
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return when (modelClass) {
+                    NotesViewModel::class.java -> NotesViewModel(
+                        application = app,
+                        repository = notesRepository,
+                        autosaveDebounceMs = 40L
+                    ).also { trackedNotesViewModels.add(it) } as T
+                    HabitsViewModel::class.java -> HabitsViewModel(
+                        application = app,
+                        repository = habitsRepository,
+                        timeZoneProvider = { TimeZone.getTimeZone("UTC") }
+                    ) as T
+                    ExpenseViewModel::class.java -> ExpenseViewModel(
+                        application = app,
+                        repository = expenseRepository,
+                        todayIsoProvider = { "2026-12-01" }
+                    ) as T
+                    else -> throw IllegalArgumentException("Unexpected ViewModel class: ${modelClass.name}")
+                }
+            }
+        }
+        val provider = ViewModelProvider(store, factory)
+        val notesVm = provider[NotesViewModel::class.java]
         if (initialTab != NotesBottomTab.NOTES) {
             notesVm.selectBottomTab(initialTab)
         }
-        val habitsVm = HabitsViewModel(app, habitsRepository, timeZoneProvider = { TimeZone.getTimeZone("UTC") })
-        val expenseVm = ExpenseViewModel(
-            application = app,
-            repository = expenseRepository,
-            todayIsoProvider = { "2026-12-01" }
-        )
+        val habitsVm = provider[HabitsViewModel::class.java]
+        val expenseVm = provider[ExpenseViewModel::class.java]
         return Triple(notesVm, habitsVm, expenseVm)
     }
 
@@ -135,6 +189,8 @@ class SystemInsetsUiTest {
         navBarDp: Int,
         imeDp: Int = 0
     ) {
+        // Ensure initial composition and WindowInsetsHolder listeners are attached before dispatching.
+        composeTestRule.waitForIdle()
         composeTestRule.runOnUiThread {
             val density = composeTestRule.activity.resources.displayMetrics.density
             val statusPx = (statusBarDp * density).toInt()
@@ -145,6 +201,7 @@ class SystemInsetsUiTest {
                 .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, navPx))
                 .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, imePx))
                 .build()
+            simulatedInsets = insets
             val decor = composeTestRule.activity.window.decorView
             ViewCompat.dispatchApplyWindowInsets(decor, insets)
         }

@@ -301,3 +301,32 @@
   - Physical-device verification on Xiaomi Redmi A5 (3GB RAM) is required for actual GLES 2.0 Building/Area rendering, overlay picking accuracy, touch panning/orbiting, and multi-level GL teardown/restore.
   - Export/push changes to GitHub via AI Studio settings to run CI and preserve v13 schemas (`4.json`–`13.json`).
 
+## Entry 007-007
+- **Timestamp**: `2026-12-25T10:17:00Z`
+- **Summary of Request**: Diagnose and repair CI #51747182930 failure in `SystemInsetsUiTest.insets_02_noteViewerAndEditorClearStatusBarNavBarAndImeWithoutDoublePadding` (commit `6d9c11a37591f01089e460c190fe2b7b76fd4546`) with the smallest justified change, run full unit tests / lint / debug APK build, and update docs.
+- **Exact Files Touched**:
+  - `app/src/test/java/com/example/SystemInsetsUiTest.kt`
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Verified workspace parity against GitHub `schuylervianilewis-hash/Vian-map-all` `main` HEAD `6d9c11a37591f01089e460c190fe2b7b76fd4546` (tree `d0c3013d5c394c7629e616ec5b4f9fecc003ff19`): `202/202` tracked blobs identical (`0` missing, `0` extra, `0` modified).
+  - Inspected `NoteViewerEditorScreen.kt` (header `windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(Top + Horizontal))` and edit bottom bar `windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(Bottom + Horizontal))`), `NotesHostScreen.kt`, and `SystemInsetsUiTest.kt`. Production inset modifiers were intact; the failure was in `SystemInsetsUiTest.kt`:
+    1. Running `SystemInsetsUiTest` as a class failed `insets_02` immediately with `UncaughtExceptionsBeforeTest at TestScope.kt:238` caused by `IllegalStateException: attempt to re-open an already-closed object: SQLiteDatabase: :memory:` inside `NotesViewModel$2.invokeSuspend(NotesViewModel.kt:189)` after `insets_01` `tearDown()` called `db.close()` before `composeTestRule` disposed `WindowRecomposer` and without clearing `ViewModel` instances (`ViewModelStore`).
+    2. `dispatchSimulatedInsets` dispatched `ViewCompat.dispatchApplyWindowInsets(decor, insets)` without waiting for initial `setContent` composition / `WindowInsetsHolder` listener attachment and without retaining simulated insets on `decorView` against subsequent `requestApplyInsets()` passes (explaining line 233 `headerBackBounds.top >= 32.dp - 1.dp` failures when insets reset to `0dp`).
+  - Updated `SystemInsetsUiTest.kt` only: wrapped `composeTestRule` in `RuleChain.outerRule(dbCleanupRule).around(composeTestRule)` moving `db.close()` after Compose disposal, managed `NotesViewModel`/`HabitsViewModel`/`ExpenseViewModel` in tracked `ViewModelStore`s cleared before `db.close()`, added `composeTestRule.waitForIdle()` before dispatching simulated insets, and retained `simulatedInsets` via `ViewCompat.setOnApplyWindowInsetsListener(window.decorView)`.
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical device, NO GitHub Actions CI run from container)**:
+    1. Baseline reproduction before fix: `./gradlew :app:testDebugUnitTest --tests com.example.SystemInsetsUiTest` -> 5 completed, 1 failed (`insets_02` failed with `UncaughtExceptionsBeforeTest` at `TestScope.kt:238` from `NotesViewModel$2` / closed `SQLiteDatabase`).
+    2. Focused post-fix test: `./gradlew :app:testDebugUnitTest --tests com.example.SystemInsetsUiTest.insets_02_noteViewerAndEditorClearStatusBarNavBarAndImeWithoutDoublePadding --console=plain` -> `BUILD SUCCESSFUL`.
+    3. Class rerun: `./gradlew :app:testDebugUnitTest --tests com.example.SystemInsetsUiTest --rerun-tasks --console=plain` -> 5/5 tests passed (`BUILD SUCCESSFUL`).
+    4. Full suite (run 1): `./gradlew :app:testDebugUnitTest --console=plain` -> 309 completed, 1 unrelated failure (`HabitsFunctionalTest.functional_09` matched `"55.0"` in wall-clock log timestamp `10:03:55.0xx`; `SystemInsetsUiTest` 5/5 passed).
+    5. Full suite (run 2): `./gradlew :app:testDebugUnitTest --console=plain` -> **24/24 suites, 309/309 tests passed**, `0` failures, `0` errors, `0` skipped (`BUILD SUCCESSFUL`).
+    6. `./gradlew :app:lintDebug --console=plain` -> `BUILD SUCCESSFUL` (**0 errors**, **73** pre-existing warnings, **0** mentions of `SystemInsetsUiTest`).
+    7. `./gradlew :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL` (`app/build/outputs/apk/debug/app-debug.apk`, `77,962,891` bytes).
+- **Deviations & Why**:
+  - Container has no `.git` directory or GitHub push credentials, so changes remain local-only and GitHub Actions CI re-verification awaits user export/push.
+  - Observed pre-existing time-sensitive `"55.0"` substring check in `HabitsFunctionalTest.functional_09`; left untouched per strict scope constraint.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio settings so GitHub Actions CI re-runs on the repaired `SystemInsetsUiTest.kt`.
+  - Pre-existing timing sensitivity in `HabitsFunctionalTest.functional_09` (`exportReport.contains("55.0")` when wall-clock hits `:55.0xx`) remains out of scope for future cleanup if desired.
+
