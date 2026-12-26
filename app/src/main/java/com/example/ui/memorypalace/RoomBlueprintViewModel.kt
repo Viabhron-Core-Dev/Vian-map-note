@@ -168,10 +168,20 @@ class RoomBlueprintViewModel(
         val visitedCells: MutableSet<BlueprintGridPoint> = mutableSetOf()
     )
 
+    private data class ViewportMetrics(
+        val widthPx: Float,
+        val heightPx: Float,
+        val paddingPx: Float
+    )
+
     private val operationMutex = Mutex()
     private val undoStack = ArrayDeque<RoomBlueprint>()
     private val redoStack = ArrayDeque<RoomBlueprint>()
+    private var loadJob: Job? = null
     private var observeJob: Job? = null
+    private var activeRequestRoomId: String? = null
+    private var loadGeneration: Long = 0L
+    private var viewportMetrics: ViewportMetrics? = null
     private var activeOpeningDrag: ActiveOpeningDragSession? = null
     private var activeFurniturePaintStroke: ActiveFurniturePaintStroke? = null
 
@@ -198,7 +208,7 @@ class RoomBlueprintViewModel(
     // LOADING & OBSERVATION
     // -------------------------------------------------------------------------
 
-    fun loadRoom(roomId: String) {
+    fun loadRoom(roomId: String, forceReload: Boolean = false) {
         val trimmedId = roomId.trim()
         if (trimmedId.isEmpty()) {
             DiagnosticRepository.log(
@@ -216,19 +226,44 @@ class RoomBlueprintViewModel(
             return
         }
 
+        val currentState = _uiState.value
+        if (!forceReload) {
+            val alreadyLoadedSameRoom = currentState.roomId == trimmedId &&
+                currentState.blueprint != null &&
+                currentState.loadError == null &&
+                !currentState.isLoading
+            if (alreadyLoadedSameRoom) {
+                if (observeJob?.isActive != true) {
+                    startObservingBlueprint(trimmedId, loadGeneration)
+                }
+                return
+            }
+            val alreadyLoadingSameRoom = activeRequestRoomId == trimmedId &&
+                loadJob?.isActive == true
+            if (alreadyLoadingSameRoom) {
+                return
+            }
+        }
+
+        loadJob?.cancel()
         observeJob?.cancel()
         activeOpeningDrag = null
         activeFurniturePaintStroke = null
         undoStack.clear()
         redoStack.clear()
+        val requestGeneration = ++loadGeneration
+        activeRequestRoomId = trimmedId
         _uiState.value = RoomBlueprintUiState(
             roomId = trimmedId,
             isLoading = true
         )
 
-        viewModelScope.launch {
+        loadJob = viewModelScope.launch {
             val initResult = withContext(ioDispatcher) {
                 repository.ensureBlueprintForRoom(trimmedId)
+            }
+            if (requestGeneration != loadGeneration || activeRequestRoomId != trimmedId) {
+                return@launch
             }
             initResult.fold(
                 onSuccess = { loaded ->
@@ -239,16 +274,27 @@ class RoomBlueprintViewModel(
                         stage = "ROOM_LOADED"
                     )
                     _uiState.update { state ->
+                        if (requestGeneration != loadGeneration || activeRequestRoomId != trimmedId) {
+                            return@update state
+                        }
+                        val (clampedPanX, clampedPanY) = clampPanForState(
+                            panX = state.viewportPanX,
+                            panY = state.viewportPanY,
+                            zoom = state.viewportZoom,
+                            blueprint = loaded
+                        )
                         state.copy(
                             roomId = trimmedId,
                             blueprint = loaded,
                             isLoading = false,
                             loadError = null,
                             canUndo = false,
-                            canRedo = false
+                            canRedo = false,
+                            viewportPanX = clampedPanX,
+                            viewportPanY = clampedPanY
                         )
                     }
-                    startObservingBlueprint(trimmedId)
+                    startObservingBlueprint(trimmedId, requestGeneration)
                 },
                 onFailure = { error ->
                     val message = error.message ?: "Unable to load room blueprint."
@@ -260,6 +306,9 @@ class RoomBlueprintViewModel(
                         throwable = error
                     )
                     _uiState.update { state ->
+                        if (requestGeneration != loadGeneration || activeRequestRoomId != trimmedId) {
+                            return@update state
+                        }
                         state.copy(
                             isLoading = false,
                             loadError = message
@@ -271,15 +320,18 @@ class RoomBlueprintViewModel(
     }
 
     fun retryLoad() {
-        val currentRoomId = _uiState.value.roomId ?: return
-        loadRoom(currentRoomId)
+        val currentRoomId = _uiState.value.roomId ?: activeRequestRoomId ?: return
+        loadRoom(currentRoomId, forceReload = true)
     }
 
-    private fun startObservingBlueprint(roomId: String) {
+    private fun startObservingBlueprint(roomId: String, requestGeneration: Long) {
         observeJob?.cancel()
         observeJob = viewModelScope.launch {
             repository.observeBlueprint(roomId)
                 .catch { error ->
+                    if (requestGeneration != loadGeneration || activeRequestRoomId != roomId) {
+                        return@catch
+                    }
                     _uiState.update { state ->
                         state.copy(
                             errorMessage = error.message ?: "Error observing blueprint updates."
@@ -287,8 +339,14 @@ class RoomBlueprintViewModel(
                     }
                 }
                 .collect { updated ->
+                    if (requestGeneration != loadGeneration || activeRequestRoomId != roomId) {
+                        return@collect
+                    }
                     if (updated != null) {
                         _uiState.update { state ->
+                            if (requestGeneration != loadGeneration || activeRequestRoomId != roomId) {
+                                return@update state
+                            }
                             val validSelectedWall = state.selectedWallId?.takeIf { id ->
                                 updated.wallById(id) != null
                             }
@@ -314,6 +372,12 @@ class RoomBlueprintViewModel(
                                     )
                                 }
                             }
+                            val (clampedPanX, clampedPanY) = clampPanForState(
+                                panX = state.viewportPanX,
+                                panY = state.viewportPanY,
+                                zoom = state.viewportZoom,
+                                blueprint = updated
+                            )
                             state.copy(
                                 blueprint = updated,
                                 isLoading = false,
@@ -321,7 +385,9 @@ class RoomBlueprintViewModel(
                                 selectedWallId = validSelectedWall,
                                 selectedOpeningId = validSelectedOpening,
                                 selectedFurnitureId = validSelectedFurniture,
-                                furnitureDraft = refreshedDraft
+                                furnitureDraft = refreshedDraft,
+                                viewportPanX = clampedPanX,
+                                viewportPanY = clampedPanY
                             )
                         }
                     }
@@ -383,22 +449,62 @@ class RoomBlueprintViewModel(
         _uiState.update { it.copy(statusMessage = null) }
     }
 
+    fun updateViewportMetrics(widthPx: Float, heightPx: Float, paddingPx: Float) {
+        if (!widthPx.isFinite() || !heightPx.isFinite() || !paddingPx.isFinite()) return
+        if (widthPx <= 0f || heightPx <= 0f || paddingPx < 0f) return
+        val next = ViewportMetrics(widthPx = widthPx, heightPx = heightPx, paddingPx = paddingPx)
+        if (viewportMetrics == next) return
+        viewportMetrics = next
+        _uiState.update { state ->
+            val (clampedPanX, clampedPanY) = clampPanForState(
+                panX = state.viewportPanX,
+                panY = state.viewportPanY,
+                zoom = state.viewportZoom,
+                blueprint = state.blueprint
+            )
+            if (clampedPanX == state.viewportPanX && clampedPanY == state.viewportPanY) {
+                state
+            } else {
+                state.copy(
+                    viewportPanX = clampedPanX,
+                    viewportPanY = clampedPanY
+                )
+            }
+        }
+    }
+
     fun updateViewport(zoom: Float, panX: Float, panY: Float) {
         if (!zoom.isFinite() || !panX.isFinite() || !panY.isFinite()) return
-        _uiState.update {
-            it.copy(
-                viewportZoom = zoom.coerceIn(MIN_VIEWPORT_ZOOM, MAX_VIEWPORT_ZOOM),
-                viewportPanX = panX,
-                viewportPanY = panY
+        val clampedZoom = zoom.coerceIn(MIN_VIEWPORT_ZOOM, MAX_VIEWPORT_ZOOM)
+        _uiState.update { state ->
+            val (clampedPanX, clampedPanY) = clampPanForState(
+                panX = panX,
+                panY = panY,
+                zoom = clampedZoom,
+                blueprint = state.blueprint
+            )
+            state.copy(
+                viewportZoom = clampedZoom,
+                viewportPanX = clampedPanX,
+                viewportPanY = clampedPanY
             )
         }
     }
 
     fun zoomBy(factor: Float) {
         if (!factor.isFinite() || factor <= 0f) return
-        _uiState.update {
-            it.copy(
-                viewportZoom = (it.viewportZoom * factor).coerceIn(MIN_VIEWPORT_ZOOM, MAX_VIEWPORT_ZOOM)
+        _uiState.update { state ->
+            val nextZoom = (state.viewportZoom * factor).coerceIn(MIN_VIEWPORT_ZOOM, MAX_VIEWPORT_ZOOM)
+            val (clampedPanX, clampedPanY) = clampPanForState(
+                panX = state.viewportPanX,
+                panY = state.viewportPanY,
+                zoom = nextZoom,
+                blueprint = state.blueprint
+            )
+            state.copy(
+                viewportZoom = nextZoom,
+                viewportPanX = clampedPanX,
+                viewportPanY = clampedPanY
             )
         }
     }
@@ -411,6 +517,25 @@ class RoomBlueprintViewModel(
                 viewportPanY = 0f
             )
         }
+    }
+
+    private fun clampPanForState(
+        panX: Float,
+        panY: Float,
+        zoom: Float,
+        blueprint: RoomBlueprint?
+    ): Pair<Float, Float> {
+        val metrics = viewportMetrics ?: return panX to panY
+        val dims = blueprint?.dimensions ?: return panX to panY
+        return MemoryPalaceBlueprintGeometry.clampViewportPan(
+            panX = panX,
+            panY = panY,
+            canvasWidthPx = metrics.widthPx,
+            canvasHeightPx = metrics.heightPx,
+            canvasPaddingPx = metrics.paddingPx,
+            dimensions = dims,
+            viewportZoom = zoom
+        )
     }
 
     fun clearSelection() {
@@ -2038,14 +2163,21 @@ class RoomBlueprintViewModel(
     ) {
         viewModelScope.launch {
             operationMutex.withLock {
+                val requestGeneration = loadGeneration
                 val beforeSnapshot = _uiState.value.blueprint ?: return@withLock
                 _uiState.update { it.copy(isSaving = true, errorMessage = null, statusMessage = null) }
 
                 val result = withContext(ioDispatcher) { action() }
+                if (requestGeneration != loadGeneration || activeRequestRoomId != beforeSnapshot.roomId) {
+                    return@withLock
+                }
                 result.fold(
                     onSuccess = { value ->
                         val refreshed = withContext(ioDispatcher) {
                             repository.loadBlueprint(beforeSnapshot.roomId).getOrNull()
+                        }
+                        if (requestGeneration != loadGeneration || activeRequestRoomId != beforeSnapshot.roomId) {
+                            return@withLock
                         }
                         pushBounded(undoStack, beforeSnapshot)
                         redoStack.clear()
@@ -2063,13 +2195,22 @@ class RoomBlueprintViewModel(
                             stage = "BLUEPRINT_SAVE_SUCCESS"
                         )
                         _uiState.update { state ->
+                            val nextBlueprint = refreshed ?: state.blueprint
+                            val (clampedPanX, clampedPanY) = clampPanForState(
+                                panX = state.viewportPanX,
+                                panY = state.viewportPanY,
+                                zoom = state.viewportZoom,
+                                blueprint = nextBlueprint
+                            )
                             val base = state.copy(
-                                blueprint = refreshed ?: state.blueprint,
+                                blueprint = nextBlueprint,
                                 isSaving = false,
                                 errorMessage = null,
                                 statusMessage = statusOnSuccess(value),
                                 canUndo = undoStack.isNotEmpty(),
-                                canRedo = redoStack.isNotEmpty()
+                                canRedo = redoStack.isNotEmpty(),
+                                viewportPanX = clampedPanX,
+                                viewportPanY = clampedPanY
                             )
                             onSuccessState(base, value)
                         }

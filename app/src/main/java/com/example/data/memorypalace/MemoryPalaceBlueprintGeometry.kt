@@ -35,6 +35,38 @@ enum class BlueprintSegmentRelation {
     CROSSING_OR_INTERIOR_TOUCH
 }
 
+data class BlueprintViewportPanBounds(
+    val minPanX: Float,
+    val maxPanX: Float,
+    val minPanY: Float,
+    val maxPanY: Float
+) {
+    init {
+        require(minPanX.isFinite() && maxPanX.isFinite() && minPanX <= maxPanX) {
+            "Horizontal pan bounds must be finite and ordered."
+        }
+        require(minPanY.isFinite() && maxPanY.isFinite() && minPanY <= maxPanY) {
+            "Vertical pan bounds must be finite and ordered."
+        }
+    }
+
+    fun clamp(panX: Float, panY: Float): Pair<Float, Float> {
+        val safeX = if (panX.isFinite()) panX.coerceIn(minPanX, maxPanX) else 0f
+        val safeY = if (panY.isFinite()) panY.coerceIn(minPanY, maxPanY) else 0f
+        return safeX to safeY
+    }
+}
+
+private data class ViewportRoomMetrics(
+    val safeWidth: Float,
+    val safeHeight: Float,
+    val availableWidth: Float,
+    val availableHeight: Float,
+    val pixelsPerGridUnit: Float,
+    val roomPixelWidth: Float,
+    val roomPixelHeight: Float
+)
+
 /**
  * Pure, UI-independent 2D geometry calculations and validation rules for Room Blueprints.
  */
@@ -218,6 +250,103 @@ object MemoryPalaceBlueprintGeometry {
         return BlueprintGridPoint(cellX, cellY)
     }
 
+    private fun computeViewportRoomMetrics(
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        canvasPaddingPx: Float,
+        dimensions: BlueprintRoomDimensions,
+        viewportZoom: Float
+    ): ViewportRoomMetrics {
+        val safeWidth = if (canvasWidthPx.isFinite()) canvasWidthPx.coerceAtLeast(1f) else 1f
+        val safeHeight = if (canvasHeightPx.isFinite()) canvasHeightPx.coerceAtLeast(1f) else 1f
+        val safePadding = if (canvasPaddingPx.isFinite()) canvasPaddingPx.coerceAtLeast(0f) else 0f
+        val safeZoom = if (viewportZoom.isFinite() && viewportZoom > 0f) viewportZoom else 1f
+        val availableWidth = (safeWidth - safePadding * 2f).coerceAtLeast(48f)
+        val availableHeight = (safeHeight - safePadding * 2f).coerceAtLeast(48f)
+        val basePixelsPerGridUnit = min(
+            availableWidth / dimensions.widthGridUnits.toFloat(),
+            availableHeight / dimensions.heightGridUnits.toFloat()
+        ).coerceAtLeast(4f)
+        val pixelsPerGridUnit = basePixelsPerGridUnit * safeZoom
+        return ViewportRoomMetrics(
+            safeWidth = safeWidth,
+            safeHeight = safeHeight,
+            availableWidth = availableWidth,
+            availableHeight = availableHeight,
+            pixelsPerGridUnit = pixelsPerGridUnit,
+            roomPixelWidth = dimensions.widthGridUnits * pixelsPerGridUnit,
+            roomPixelHeight = dimensions.heightGridUnits * pixelsPerGridUnit
+        )
+    }
+
+    /**
+     * Derives symmetric horizontal and vertical pan bounds from the actual canvas size,
+     * room dimensions, padding margin, and zoom level:
+     * - When the scaled room overflows the padded viewport on an axis, the user can pan
+     *   just far enough to bring either outer room edge inside the padding margin.
+     * - When the scaled room fits inside the padded viewport on an axis, pan is gently
+     *   bounded to the derived padding margin (capped at 25% of the viewport dimension)
+     *   so small rooms remain sensibly near center while allowing slight natural panning.
+     */
+    fun computeViewportPanBounds(
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        canvasPaddingPx: Float,
+        dimensions: BlueprintRoomDimensions,
+        viewportZoom: Float
+    ): BlueprintViewportPanBounds {
+        val m = computeViewportRoomMetrics(
+            canvasWidthPx = canvasWidthPx,
+            canvasHeightPx = canvasHeightPx,
+            canvasPaddingPx = canvasPaddingPx,
+            dimensions = dimensions,
+            viewportZoom = viewportZoom
+        )
+        val maxPanX = computeAxisMaxPan(
+            viewportSize = m.safeWidth,
+            availableSize = m.availableWidth,
+            roomSize = m.roomPixelWidth
+        )
+        val maxPanY = computeAxisMaxPan(
+            viewportSize = m.safeHeight,
+            availableSize = m.availableHeight,
+            roomSize = m.roomPixelHeight
+        )
+        return BlueprintViewportPanBounds(
+            minPanX = -maxPanX,
+            maxPanX = maxPanX,
+            minPanY = -maxPanY,
+            maxPanY = maxPanY
+        )
+    }
+
+    private fun computeAxisMaxPan(
+        viewportSize: Float,
+        availableSize: Float,
+        roomSize: Float
+    ): Float {
+        val visibleMargin = ((viewportSize - availableSize) / 2f).coerceAtLeast(0f)
+        val effectiveMargin = visibleMargin.coerceAtMost(viewportSize * 0.25f)
+        val overflowHalf = (roomSize - availableSize) / 2f
+        return max(effectiveMargin, overflowHalf).coerceAtLeast(0f)
+    }
+
+    fun clampViewportPan(
+        panX: Float,
+        panY: Float,
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        canvasPaddingPx: Float,
+        dimensions: BlueprintRoomDimensions,
+        viewportZoom: Float
+    ): Pair<Float, Float> = computeViewportPanBounds(
+        canvasWidthPx = canvasWidthPx,
+        canvasHeightPx = canvasHeightPx,
+        canvasPaddingPx = canvasPaddingPx,
+        dimensions = dimensions,
+        viewportZoom = viewportZoom
+    ).clamp(panX, panY)
+
     fun computeViewportTransform(
         canvasWidthPx: Float,
         canvasHeightPx: Float,
@@ -227,23 +356,19 @@ object MemoryPalaceBlueprintGeometry {
         viewportPanX: Float,
         viewportPanY: Float
     ): BlueprintViewportTransform {
-        val safeWidth = canvasWidthPx.coerceAtLeast(1f)
-        val safeHeight = canvasHeightPx.coerceAtLeast(1f)
-        val availableWidth = (safeWidth - canvasPaddingPx * 2f).coerceAtLeast(48f)
-        val availableHeight = (safeHeight - canvasPaddingPx * 2f).coerceAtLeast(48f)
-        val basePixelsPerGridUnit = min(
-            availableWidth / dimensions.widthGridUnits.toFloat(),
-            availableHeight / dimensions.heightGridUnits.toFloat()
-        ).coerceAtLeast(4f)
-        val pixelsPerGridUnit = basePixelsPerGridUnit * viewportZoom
-        val roomPixelWidth = dimensions.widthGridUnits * pixelsPerGridUnit
-        val roomPixelHeight = dimensions.heightGridUnits * pixelsPerGridUnit
-        val originX = (safeWidth - roomPixelWidth) / 2f + viewportPanX
-        val originY = (safeHeight - roomPixelHeight) / 2f + viewportPanY
+        val m = computeViewportRoomMetrics(
+            canvasWidthPx = canvasWidthPx,
+            canvasHeightPx = canvasHeightPx,
+            canvasPaddingPx = canvasPaddingPx,
+            dimensions = dimensions,
+            viewportZoom = viewportZoom
+        )
+        val originX = (m.safeWidth - m.roomPixelWidth) / 2f + viewportPanX
+        val originY = (m.safeHeight - m.roomPixelHeight) / 2f + viewportPanY
         return BlueprintViewportTransform(
             originScreenX = originX,
             originScreenY = originY,
-            pixelsPerGridUnit = pixelsPerGridUnit
+            pixelsPerGridUnit = m.pixelsPerGridUnit
         )
     }
 

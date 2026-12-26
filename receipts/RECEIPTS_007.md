@@ -330,3 +330,34 @@
   - Export/push via AI Studio settings so GitHub Actions CI re-runs on the repaired `SystemInsetsUiTest.kt`.
   - Pre-existing timing sensitivity in `HabitsFunctionalTest.functional_09` (`exportReport.contains("55.0")` when wall-clock hits `:55.0xx`) remains out of scope for future cleanup if desired.
 
+## Entry 007-008
+- **Timestamp**: `2026-12-26T22:36:00Z`
+- **Summary of Request**: Implement Vian Maps Stage 1A — Memory Palace Blueprint Stability (viewport pan boundaries + idempotent `loadRoom`), baseline `38ac17d4e0e96d58e52c7bbce79e0b7d52b18f0a`, DB v13 unchanged; stop after Stage 1A.
+- **Exact Files Touched**:
+  - `app/src/main/java/com/example/data/memorypalace/MemoryPalaceBlueprintGeometry.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintViewModel.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt`
+  - `app/src/test/java/com/example/MemoryPalaceStage1ABlueprintStabilityTest.kt` (new)
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Added `BlueprintViewportPanBounds`, shared `computeViewportRoomMetrics(...)`, `computeViewportPanBounds(...)`, and `clampViewportPan(...)` in `MemoryPalaceBlueprintGeometry.kt`, computing per-axis pan bounds strictly from actual viewport size, room dimensions, padding margin, and zoom level (non-finite inputs safely return `0f`).
+  - Added `updateViewportMetrics(widthPx, heightPx, paddingPx)` and pan clamping in `RoomBlueprintViewModel.kt` (`updateViewport`, `zoomBy`, load success, observer emissions, and mutation updates).
+  - Updated `BlueprintInteractiveCanvas` in `RoomBlueprintEditorScreen.kt` to report live canvas size/padding via `LaunchedEffect`, read updated canvas dimensions via `rememberUpdatedState` inside `pointerInput`, and clamp pan inside both `MULTI_TOUCH` and `CANVAS_PAN` branches.
+  - Updated `RoomBlueprintViewModel.loadRoom(roomId, forceReload = false)` to be idempotent for already-loaded same room (restarting observer only if inactive) and in-flight same-room loads, cancel prior `loadJob`/`observeJob` and reset state on room switches, guard load/observer/mutation callbacks with `loadGeneration` + `activeRequestRoomId`, and route `retryLoad()` through `forceReload = true`.
+  - Added 9 Robolectric/Compose tests in `MemoryPalaceStage1ABlueprintStabilityTest.kt`; during test verification fixed test-only DAO proxy method names (`getActiveRoomById`, `getBlueprintByRoomId`), increased `zoomBy(0.8f)` repeat count from 10 to 12 to reach `0.5f`, reversed resize direction in `viewport_04` so `maxPanX` actually tightens (`360x640 -> 800x400`), and released `roomAGate` in `load_05` after confirming room B superseded room A so repository `writeMutex` could unblock room B.
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical device, NO GitHub Actions CI run from container)**:
+    1. First focused run (`Stage1A`, `Phase2Geometry`, `Phase2ViewModelAndUi`, `Phase3BOpeningMovement`, `Phase3CFurniture`): 38 completed, 4 failed (all in new `Stage1A` test file; 29/29 existing Blueprint tests passed).
+    2. Fixed `Stage1A` test file and reran `MemoryPalaceStage1ABlueprintStabilityTest`: **9/9 passed** (`BUILD SUCCESSFUL`).
+    3. Remaining 9 Memory Palace suites (`Phase1`, `Phase2RepositoryAndMigration`, `Phase3Workspace`, `SingleRoom3dCompletion`, `V12Foundation`, `InformationUi`, `Floor3dSceneAndViewer`, `BuildingArea3dAndOverlays`, `Room3dSceneBuilder`): **61/61 passed** (`BUILD SUCCESSFUL`, 0 failures, 0 errors, 0 skipped). Total Memory Palace suites verified this turn: **14 suites, 99/99 passed**.
+    4. `./gradlew :app:lintDebug --console=plain`: `BUILD SUCCESSFUL` (**0 errors**, **73** pre-existing warnings, **0** mentions of touched/new Stage 1A files).
+    5. `compile_applet`: `Build succeeded - the applet is compiled` (`app/build/outputs/apk/debug/app-debug.apk`, `79,007,082` bytes).
+    6. Confirmed `app/schemas/com.example.data.db.AppDatabase/` retains exact `4.json`–`13.json` (zero schema changes); secret scan grep on all 4 touched/new code files returned clean (no matches).
+- **Deviations & Why**:
+  - Container lacks `.git`, so `git status` / commit-level comparison against `38ac17d4e0e96d58e52c7bbce79e0b7d52b18f0a` could not be performed directly in shell; changes remain local-only pending export/push.
+  - Only Memory Palace test suites (14 suites, 99 tests) were run this turn; non-Memory-Palace suites (Notes, Habits, Expense, Map, Insets) were not modified or re-run.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio settings to run GitHub Actions CI and full suite.
+  - Physical-device touch/pinch/resize QA on Xiaomi Redmi A5 (3GB RAM) remains pending.
+  - Note: `MemoryPalaceBlueprintRepository.ensureBlueprintForRoom` holds `writeMutex` across the initial room read; rapid room switching still behaves safely via `loadGeneration` guards, and leaving `MemoryPalaceBlueprintRepository.kt` untouched kept Stage 1A strictly minimal.

@@ -76,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -443,6 +444,9 @@ fun RoomBlueprintEditorScreen(
                         },
                         onViewportChange = { zoom, panX, panY ->
                             viewModel.updateViewport(zoom, panX, panY)
+                        },
+                        onViewportMetricsChange = { widthPx, heightPx, paddingPx ->
+                            viewModel.updateViewportMetrics(widthPx, heightPx, paddingPx)
                         },
                         onZoomIn = { viewModel.zoomBy(1.25f) },
                         onZoomOut = { viewModel.zoomBy(0.8f) },
@@ -923,6 +927,7 @@ private fun BlueprintInteractiveCanvas(
     onFurniturePaintEnd: (worldX: Double, worldY: Double) -> Unit,
     onFurniturePaintCancel: () -> Unit,
     onViewportChange: (zoom: Float, panX: Float, panY: Float) -> Unit,
+    onViewportMetricsChange: (widthPx: Float, heightPx: Float, paddingPx: Float) -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     modifier: Modifier = Modifier
@@ -971,6 +976,10 @@ private fun BlueprintInteractiveCanvas(
         val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
+        LaunchedEffect(canvasWidthPx, canvasHeightPx, canvasPaddingPx) {
+            onViewportMetricsChange(canvasWidthPx, canvasHeightPx, canvasPaddingPx)
+        }
+
         val dims = blueprint.dimensions
         val transform = MemoryPalaceBlueprintGeometry.computeViewportTransform(
             canvasWidthPx = canvasWidthPx,
@@ -987,6 +996,8 @@ private fun BlueprintInteractiveCanvas(
         val latestUiState by rememberUpdatedState(uiState)
         val latestDims by rememberUpdatedState(dims)
         val latestBaseTouchSlopPx by rememberUpdatedState(baseTouchSlopPx)
+        val latestCanvasWidthPx by rememberUpdatedState(canvasWidthPx)
+        val latestCanvasHeightPx by rememberUpdatedState(canvasHeightPx)
 
         Canvas(
             modifier = Modifier
@@ -1083,12 +1094,21 @@ private fun BlueprintInteractiveCanvas(
                                     } else {
                                         1f
                                     }
-                                    val centerOffsetX = centroid.x - canvasWidthPx / 2f
-                                    val centerOffsetY = centroid.y - canvasHeightPx / 2f
-                                    val nextPanX = (gesturePanX - centerOffsetX) * appliedFactor +
+                                    val centerOffsetX = centroid.x - latestCanvasWidthPx / 2f
+                                    val centerOffsetY = centroid.y - latestCanvasHeightPx / 2f
+                                    val rawPanX = (gesturePanX - centerOffsetX) * appliedFactor +
                                         centerOffsetX + panChange.x
-                                    val nextPanY = (gesturePanY - centerOffsetY) * appliedFactor +
+                                    val rawPanY = (gesturePanY - centerOffsetY) * appliedFactor +
                                         centerOffsetY + panChange.y
+                                    val (nextPanX, nextPanY) = MemoryPalaceBlueprintGeometry.clampViewportPan(
+                                        panX = rawPanX,
+                                        panY = rawPanY,
+                                        canvasWidthPx = latestCanvasWidthPx,
+                                        canvasHeightPx = latestCanvasHeightPx,
+                                        canvasPaddingPx = canvasPaddingPx,
+                                        dimensions = latestDims,
+                                        viewportZoom = nextZoom
+                                    )
                                     gestureZoom = nextZoom
                                     gesturePanX = nextPanX
                                     gesturePanY = nextPanY
@@ -1170,8 +1190,15 @@ private fun BlueprintInteractiveCanvas(
                                             gesturePanY = stateNow.viewportPanY
                                             hasViewportBaseline = true
                                         }
-                                        val nextPanX = gesturePanX + delta.x
-                                        val nextPanY = gesturePanY + delta.y
+                                        val (nextPanX, nextPanY) = MemoryPalaceBlueprintGeometry.clampViewportPan(
+                                            panX = gesturePanX + delta.x,
+                                            panY = gesturePanY + delta.y,
+                                            canvasWidthPx = latestCanvasWidthPx,
+                                            canvasHeightPx = latestCanvasHeightPx,
+                                            canvasPaddingPx = canvasPaddingPx,
+                                            dimensions = latestDims,
+                                            viewportZoom = gestureZoom
+                                        )
                                         gesturePanX = nextPanX
                                         gesturePanY = nextPanY
                                         onViewportChange(gestureZoom, nextPanX, nextPanY)
