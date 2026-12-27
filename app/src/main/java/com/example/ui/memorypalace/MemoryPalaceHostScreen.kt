@@ -66,6 +66,17 @@ private data class PendingNewNoteLink(
     val noteId: String
 )
 
+private enum class Room3dReturnTarget {
+    WORKSPACE,
+    BLUEPRINT,
+    FLOOR_3D
+}
+
+private enum class BlueprintReturnTarget {
+    WORKSPACE,
+    ROOM_3D
+}
+
 /**
  * Standalone top-level Memory Palace workspace hosted inside [com.example.host.AppHostShell].
  *
@@ -173,6 +184,8 @@ fun MemoryPalaceHostScreen(
     var active3dBuildingName by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dAreaId by rememberSaveable { mutableStateOf<String?>(null) }
     var active3dAreaName by rememberSaveable { mutableStateOf<String?>(null) }
+    var room3dReturnTarget by rememberSaveable { mutableStateOf(Room3dReturnTarget.WORKSPACE) }
+    var blueprintReturnTarget by rememberSaveable { mutableStateOf(BlueprintReturnTarget.WORKSPACE) }
 
     val informationViewModel: MemoryPalaceInformationViewModel = viewModel(
         key = "mp_information_owner",
@@ -322,7 +335,27 @@ fun MemoryPalaceHostScreen(
             }
             RoomBlueprintEditorScreen(
                 viewModel = editorViewModel,
-                onNavigateBack = { activeBlueprintRoomId = null }
+                onNavigateBack = {
+                    activeBlueprintRoomId = null
+                    blueprintReturnTarget = BlueprintReturnTarget.WORKSPACE
+                },
+                onOpen3dView = {
+                    if (blueprintReturnTarget == BlueprintReturnTarget.ROOM_3D && active3dRoomId == selectedRoom) {
+                        activeBlueprintRoomId = null
+                        blueprintReturnTarget = BlueprintReturnTarget.WORKSPACE
+                    } else {
+                        val roomName = editorViewModel.uiState.value.blueprint?.roomName.orEmpty()
+                        saved3dCameraSnapshot = null
+                        saved3dSelectedElement = null
+                        saved3dShowCeiling = true
+                        saved3dCutawayPreview = false
+                        active3dRoomId = selectedRoom
+                        active3dRoomName = roomName
+                        room3dReturnTarget = Room3dReturnTarget.BLUEPRINT
+                        blueprintReturnTarget = BlueprintReturnTarget.WORKSPACE
+                        activeBlueprintRoomId = null
+                    }
+                }
             )
         }
         return
@@ -370,7 +403,13 @@ fun MemoryPalaceHostScreen(
                     elementTitle = elementTitle
                 )
             },
+            onOpenBlueprint = {
+                blueprintReturnTarget = BlueprintReturnTarget.ROOM_3D
+                activeBlueprintRoomId = selected3dRoomId
+            },
             onNavigateBack = {
+                val exitedRoomId = selected3dRoomId
+                val returnTo = room3dReturnTarget
                 active3dRoomId = null
                 active3dRoomName = null
                 saved3dCameraSnapshot = null
@@ -379,6 +418,11 @@ fun MemoryPalaceHostScreen(
                 saved3dCutawayPreview = false
                 activeInformationTarget = null
                 informationViewModel.clearSession()
+                room3dReturnTarget = Room3dReturnTarget.WORKSPACE
+                if (returnTo == Room3dReturnTarget.BLUEPRINT) {
+                    blueprintReturnTarget = BlueprintReturnTarget.WORKSPACE
+                    activeBlueprintRoomId = exitedRoomId
+                }
             },
             modifier = modifier
         )
@@ -400,6 +444,15 @@ fun MemoryPalaceHostScreen(
                 savedFloor3dCameraSnapshot = cam
                 savedFloor3dShowCeiling = ceiling
                 savedFloor3dCutawayPreview = cutaway
+            },
+            onOpenRoom3d = { roomId, roomName ->
+                saved3dCameraSnapshot = null
+                saved3dSelectedElement = null
+                saved3dShowCeiling = true
+                saved3dCutawayPreview = false
+                active3dRoomId = roomId
+                active3dRoomName = roomName
+                room3dReturnTarget = Room3dReturnTarget.FLOOR_3D
             },
             onNavigateBack = {
                 active3dFloorId = null
@@ -535,8 +588,12 @@ fun MemoryPalaceHostScreen(
                         onToggleBuilding = { workspaceViewModel.toggleBuildingExpanded(it) },
                         onToggleFloor = { workspaceViewModel.toggleFloorExpanded(it) },
                         onFocusScope = { workspaceViewModel.setFocusedScope(it) },
-                        onOpenRoomBlueprint = { activeBlueprintRoomId = it },
+                        onOpenRoomBlueprint = {
+                            blueprintReturnTarget = BlueprintReturnTarget.WORKSPACE
+                            activeBlueprintRoomId = it
+                        },
                         onOpen3dView = { roomId, roomName ->
+                            room3dReturnTarget = Room3dReturnTarget.WORKSPACE
                             active3dRoomId = roomId
                             active3dRoomName = roomName
                         },
@@ -563,6 +620,7 @@ fun MemoryPalaceHostScreen(
                             notesViewModel.openExistingNote(noteId)
                         },
                         onOpenRoom3dView = { roomId, roomName ->
+                            room3dReturnTarget = Room3dReturnTarget.WORKSPACE
                             active3dRoomId = roomId
                             active3dRoomName = roomName
                         },
@@ -573,8 +631,12 @@ fun MemoryPalaceHostScreen(
                     MemoryPalaceSearchContent(
                         uiState = uiState,
                         onQueryChange = { workspaceViewModel.updateSearchQuery(it) },
-                        onOpenRoomBlueprint = { activeBlueprintRoomId = it },
+                        onOpenRoomBlueprint = {
+                            blueprintReturnTarget = BlueprintReturnTarget.WORKSPACE
+                            activeBlueprintRoomId = it
+                        },
                         onOpen3dView = { roomId, roomName ->
+                            room3dReturnTarget = Room3dReturnTarget.WORKSPACE
                             active3dRoomId = roomId
                             active3dRoomName = roomName
                         },

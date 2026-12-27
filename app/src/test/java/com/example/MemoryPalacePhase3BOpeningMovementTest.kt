@@ -800,7 +800,9 @@ class MemoryPalacePhase3BOpeningMovementTest {
             ).pixelsPerGridUnit
         }
 
-        val compactRoom = repository.createRoomWithBlueprint("ScaleLabCompact", 12, 10).getOrThrow()
+        // 20x16 keeps zoom=1.0f in the 6.5..9.5 compact PPU band (~8.25) and zoom=2.0f >= 13.5 (~16.5)
+        // on the taller Stage 1B canvas (idle hint bar removed, live feedback overlaid).
+        val compactRoom = repository.createRoomWithBlueprint("ScaleLabCompact", 20, 16).getOrThrow()
         val compactWall = repository.addWall(compactRoom.roomId, BlueprintGridPoint(1, 5), BlueprintGridPoint(11, 5)).getOrThrow()
         val compactWindow = repository.addOpening(compactWall.id, BlueprintOpeningType.WINDOW, offsetInches = 72, widthInches = 36).getOrThrow()
 

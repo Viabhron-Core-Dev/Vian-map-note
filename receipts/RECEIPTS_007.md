@@ -361,3 +361,46 @@
   - Export/push via AI Studio settings to run GitHub Actions CI and full suite.
   - Physical-device touch/pinch/resize QA on Xiaomi Redmi A5 (3GB RAM) remains pending.
   - Note: `MemoryPalaceBlueprintRepository.ensureBlueprintForRoom` holds `writeMutex` across the initial room read; rapid room switching still behaves safely via `loadGeneration` guards, and leaving `MemoryPalaceBlueprintRepository.kt` untouched kept Stage 1A strictly minimal.
+
+## Entry 007-009
+- **Timestamp**: `2026-12-27T08:42:00Z`
+- **Summary of Request**: Complete Memory Palace Stage 1B — Navigation & Usability (A: Blueprint ↔ Room 3D round-trip, B: Floor 3D → Room 3D, C: Contextual Help & idle hint removal, D: Places popup Notes routing fix, E: 48dp minimum touch targets); DB v13 unchanged; stop after Stage 1B.
+- **Exact Files Touched**:
+  - `app/src/main/res/values/strings.xml`
+  - `app/src/main/java/com/example/ui/components/BottomNavigationBar.kt`
+  - `app/src/main/java/com/example/ui/components/AppModalManager.kt`
+  - `app/src/main/java/com/example/ui/screens/MainMapScreen.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/RoomBlueprintEditorScreen.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/Room3dViewerScreen.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/Floor3dViewerScreen.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceHostScreen.kt`
+  - `app/src/test/java/com/example/MemoryPalaceStage1BNavigationUsabilityTest.kt` (new)
+  - `app/src/test/java/com/example/MemoryPalacePhase3BOpeningMovementTest.kt` (fixture size only in `mp3b1_06`)
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Completed areas A–E strictly within Stage 1B scope (zero DB schema/migration/dependency changes, no Floor 3D First-Person, no Building/Area 3D rebuild, no unrelated refactors).
+  - During full-suite verification, caught and fixed a real mid-gesture layout shift regression in `RoomBlueprintEditorScreen.kt`: hiding the idle `blueprint_hint_bar` caused it to dynamically appear inside the outer `Column` when an opening drag started, shrinking/shifting `BlueprintInteractiveCanvas` mid-drag and breaking `mp3b1_02`, `mp3b1_03`, `mp3b1_04`, and `mp3b1_06`. Moved `blueprint_hint_bar` and `blueprint_error_banner` into a top-aligned `BlueprintLiveFeedbackOverlay` inside a `Box` wrapping `BlueprintInteractiveCanvas` so canvas bounds and viewport transform stay constant during gestures.
+  - Because removing the idle hint strip expanded the canvas from ~150dp to ~204dp on Robolectric's 320×470dp screen, `mp3b1_06`'s `12×10` room measured `ppu=13.2` instead of the test's `6.5..9.5` compact-scale band. Resized only the `compactRoom` test fixture to `20×16` (`ppu ≈ 8.25` at `zoom=1.0`, `≈ 16.5` at `zoom=2.0`) so every existing assertion remained intact and unweakened.
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical Redmi A5 device, NO GitHub Actions CI run from container)**:
+    1. Targeted Stage 1B suite: `./gradlew :app:testDebugUnitTest --tests com.example.MemoryPalaceStage1BNavigationUsabilityTest --console=plain` -> **7/7 passed** (`0` fail, `0` err, `0` skip).
+    2. Batch 1 (initial run, 8 suites): 52 completed, 4 failed (`MemoryPalacePhase3BOpeningMovementTest`: `mp3b1_02`, `mp3b1_03`, `mp3b1_04`, `mp3b1_06` — traced to mid-drag `blueprint_hint_bar` insertion shifting canvas transform).
+    3. Post-overlay re-run (`Phase3B` + `Stage1B`): 13 completed, 1 failed (`mp3b1_06` compact-scale PPU `13.2` vs `6.5..9.5`; `mp3b1_02`, `mp3b1_03`, `mp3b1_04` and all 7 `Stage1B` tests passed).
+    4. Batch 1 (after `mp3b1_06` `20×16` fixture adjustment — `Floor3dSceneAndViewerTest`, `MemoryPalaceBuildingArea3dAndOverlaysTest`, `MemoryPalaceInformationUiTest`, `MemoryPalacePhase1Test`, `MemoryPalacePhase2GeometryTest`, `MemoryPalacePhase2RepositoryAndMigrationTest`, `MemoryPalacePhase2ViewModelAndUiTest`, `MemoryPalacePhase3BOpeningMovementTest`): **52/52 passed**.
+    5. Batch 2 (`MemoryPalacePhase3CFurnitureTest`, `MemoryPalacePhase3WorkspaceTest`, `MemoryPalaceSingleRoom3dCompletionTest`, `MemoryPalaceStage1ABlueprintStabilityTest`, `MemoryPalaceStage1BNavigationUsabilityTest`, `MemoryPalaceV12FoundationTest`, `Room3dSceneBuilderTest`): **54/54 passed**.
+    6. Batch 3 (`CalendarTabTest`, `ExampleUnitTest`, `ExpenseFunctionalTest`, `ExpenseTabUiTest`, `HabitsFunctionalTest`, `HabitsTabFoundationTest`, `LogKeeperDiagnosticsTest`, `MapActivationSeamTest`, `NotesStage1Test`, `PoiCategoryHighlightTest`, `SystemInsetsUiTest`): **218/219 passed** (1 transient `3000ms` timeout in `MapActivationSeamTest.ab1_04_notesToMapCreatesFreshSessionReusesProcessSdkAndRestoresCameraAndPreferences`).
+    7. Isolated rerun of `MapActivationSeamTest`: **38/38 passed**.
+    8. Combined verified unique test total: **26/26 suites, 325/325 tests passed** (`0` failures, `0` errors, `0` skipped on verified runs).
+    9. `./gradlew :app:lintDebug :app:assembleDebug --console=plain`: `BUILD SUCCESSFUL`; lint **0 errors, 76 warnings** (3 new `UnusedResources` warnings in `strings.xml` for retired idle hint strings `mp_3d_controls_hint`, `mp_3d_fp_controls_hint`, `mp_floor_3d_controls_hint`; 0 lint warnings in touched `.kt` files); APK `app/build/outputs/apk/debug/app-debug.apk` = **`79,801,804` bytes**.
+    10. Verified `app/schemas/com.example.data.db.AppDatabase/` contains exact 10 files: `4.json`..`13.json`.
+- **Deviations & Why**:
+  - Container has no `.git` directory, so branch `feature/memory-palace-stage-1b-navigation` could not be created or pushed; changes remain local-only pending manual export/push.
+  - `./debug.keystore` exists at workspace root as a system-managed build artifact and was left untouched per platform rule (security scan noted honestly; no literal API keys/tokens added).
+  - Pre-existing `mp_3d_controls_hint`, `mp_3d_fp_controls_hint`, and `mp_floor_3d_controls_hint` strings were left in `strings.xml` (causing 3 `UnusedResources` lint warnings) to avoid unprompted string deletions.
+  - `MapActivationSeamTest.ab1_04` timed out once in Batch 3 (`3000ms`) and passed `38/38` on immediate isolated rerun; test file was left untouched because it is outside Stage 1B scope.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio settings onto branch `feature/memory-palace-stage-1b-navigation` to run GitHub Actions CI.
+  - Perform physical-device QA on Xiaomi Redmi A5 (3GB RAM) for touch targets, Help dialogs, Blueprint ↔ Room 3D / Floor 3D round-trips, and opening drag stability with the overlay feedback bar.
+  - Optional later cleanup: remove unused `mp_3d_controls_hint`, `mp_3d_fp_controls_hint`, `mp_floor_3d_controls_hint` strings and stabilize `MapActivationSeamTest.ab1_04` `waitUntil` looper idling.
+

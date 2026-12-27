@@ -127,11 +127,11 @@ private fun BottomBarIconButton(
 
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(RoundedCornerShape(12.dp))
             .combinedClickable(
                 interactionSource = interactionSource,
-                indication = ripple(bounded = false, radius = 22.dp),
+                indication = ripple(bounded = false, radius = 24.dp),
                 onClick = onClick,
                 onLongClick = onLongClick
             )

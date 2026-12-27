@@ -420,4 +420,28 @@
     <string name="mp_info_keep_editing_action">Keep Editing</string>
     <string name="mp_info_load_error_title">Could Not Load Information</string>
     <string name="mp_info_retry_action">Retry</string>
+
+    <!-- Memory Palace Stage 1B: Navigation & Contextual Help -->
+    <string name="blueprint_action_open_3d">3D</string>
+    <string name="blueprint_action_open_3d_cd">Open room in 3D view</string>
+    <string name="blueprint_action_help_cd">Blueprint editor help</string>
+    <string name="blueprint_help_title">Blueprint Editor Help</string>
+    <string name="blueprint_help_tools_heading">Tools</string>
+    <string name="blueprint_help_tools_body">• Select: Tap a wall, opening, or furniture to inspect or edit. Drag a selected opening along its wall to slide it (1 in snap).\n• Wall: Tap two grid intersections or drag between intersections to draw a wall.\n• Door: Tap an existing wall to place a 24 in (2 ft) door.\n• Window: Tap an existing wall to place a 36 in (3 ft) window.\n• Furniture: For single-tile categories, tap or drag a 1×1 tile. For multi-tile categories, tap or drag connected tiles (at least 2), then tap Save.</string>
+    <string name="blueprint_help_gestures_heading">Pan, Zoom &amp; View</string>
+    <string name="blueprint_help_gestures_body">• 1-finger drag on empty canvas (in Select mode) to pan.\n• 2-finger pinch to zoom.\n• Use floating + / − buttons to zoom, or Reset View in the top bar.\n• Use Undo / Redo to revert or reapply blueprint changes.\n• Tap 3D to view this same room in 3D.</string>
+    <string name="blueprint_help_close">Got it</string>
+
+    <string name="mp_3d_open_blueprint">Blueprint</string>
+    <string name="mp_3d_open_blueprint_cd">Open room in 2D Blueprint Editor</string>
+    <string name="mp_3d_help_cd">Room 3D viewer help</string>
+    <string name="mp_3d_help_title_overview">Room 3D Help — Overview</string>
+    <string name="mp_3d_help_title_fp">Room 3D Help — First-Person</string>
+    <string name="mp_3d_help_overview_body">• 1-finger drag: Orbit around the room.\n• 2-finger pinch: Zoom in or out.\n• 2-finger drag: Pan the camera.\n• Tap element: Open details card (wall, opening, furniture, floor, or ceiling).\n• Long-press element: Actions menu for Information, Note, or Task.\n• Top bar: Switch to First-Person, temporary ceiling/cutaway visibility toggles, Room Info, and Reset Camera.\n• Tap Blueprint to edit this same room in 2D.</string>
+    <string name="mp_3d_help_fp_body">• 1-finger drag: Look around.\n• On-screen arrows: Step forward, back, left, or right (1 ft per tap). Doorways are passable; walls, windows, and furniture block movement.\n• Tap element: Open details card.\n• Long-press element: Actions menu for Information, Note, or Task.\n• Pinch zoom and 2-finger pan are disabled in First-Person mode.\n• Tap the globe icon in the top bar to return to Overview, or tap Blueprint to edit this room in 2D.</string>
+
+    <string name="mp_floor_3d_help_cd">Floor 3D viewer help</string>
+    <string name="mp_floor_3d_help_title">Floor 3D Help — Overview</string>
+    <string name="mp_floor_3d_help_body">Floor 3D uses Overview mode only.\n\n• 1-finger drag: Orbit around the floor.\n• 2-finger pinch: Zoom in or out.\n• 2-finger drag: Pan the camera.\n• Tap a wall, opening, or furniture: Inspect read-only details.\n• Tap a room surface: Inspect room details and tap Open Room 3D.\n• Long-press empty space or tap Info: View placed rooms and open any room in 3D.\n• Visibility menu: Temporary ceiling/roof and 50% wall cutaway toggles.\n• Reset Camera: Recenter the floor view.</string>
+    <string name="mp_floor_3d_open_room_3d">Open Room 3D</string>
 </resources>

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.filled.LocalFlorist
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.TableRestaurant
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material.icons.filled.Window
 import androidx.compose.material3.AlertDialog
@@ -75,6 +78,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -199,11 +203,19 @@ private fun furnitureCategoryIcon(category: BlueprintFurnitureCategory): ImageVe
 fun RoomBlueprintEditorScreen(
     viewModel: RoomBlueprintViewModel,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpen3dView: (() -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    var showHelpDialog by remember { mutableStateOf(false) }
 
-    BackHandler(onBack = onNavigateBack)
+    BackHandler {
+        if (showHelpDialog) {
+            showHelpDialog = false
+        } else {
+            onNavigateBack()
+        }
+    }
 
     Scaffold(
         modifier = modifier
@@ -390,70 +402,81 @@ fun RoomBlueprintEditorScreen(
                     val blueprint = uiState.blueprint!!
                     BlueprintToolbarStrip(
                         activeTool = uiState.activeTool,
-                        selectedOpening = uiState.selectedOpening,
-                        selectedFurniture = uiState.selectedFurniture,
                         selectedFurnitureCategory = uiState.selectedFurnitureCategory,
                         furnitureDraft = uiState.furnitureDraft,
-                        openingDragPreview = uiState.openingDragPreview,
                         pendingWallStart = uiState.pendingWallStart,
-                        previewWallEnd = uiState.previewWallEnd,
-                        previewValidation = uiState.previewWallValidation,
                         isSaving = uiState.isSaving,
-                        errorMessage = uiState.errorMessage,
-                        statusMessage = uiState.statusMessage,
                         onSelectTool = { viewModel.selectTool(it) },
                         onSelectFurnitureCategory = { viewModel.selectFurnitureCategory(it) },
                         onSaveFurnitureDraft = { viewModel.saveFurnitureDraft() },
                         onCancelFurnitureDraft = { viewModel.cancelFurnitureDraft() },
                         onCancelPendingWall = { viewModel.cancelPendingWall() },
-                        onDismissError = { viewModel.dismissError() }
+                        onOpen3dView = onOpen3dView,
+                        onOpenHelp = { showHelpDialog = true }
                     )
 
-                    BlueprintInteractiveCanvas(
-                        blueprint = blueprint,
-                        uiState = uiState,
-                        onCanvasTap = { wx, wy, snapped, threshold ->
-                            viewModel.onCanvasTap(wx, wy, snapped, threshold)
-                        },
-                        onWallDragStart = { viewModel.onWallDragStart(it) },
-                        onWallDragMove = { viewModel.onWallDragMove(it) },
-                        onWallDragEnd = { viewModel.onWallDragEnd(it) },
-                        onOpeningDragStart = { openingId, downWx, downWy ->
-                            viewModel.onOpeningDragStart(openingId, downWx, downWy)
-                        },
-                        onOpeningDragMove = { wx, wy ->
-                            viewModel.onOpeningDragMove(wx, wy)
-                        },
-                        onOpeningDragEnd = { wx, wy ->
-                            viewModel.onOpeningDragEnd(wx, wy)
-                        },
-                        onOpeningDragCancel = {
-                            viewModel.onOpeningDragCancel()
-                        },
-                        onFurniturePaintStart = { wx, wy ->
-                            viewModel.onFurniturePaintStart(wx, wy)
-                        },
-                        onFurniturePaintMove = { wx, wy ->
-                            viewModel.onFurniturePaintMove(wx, wy)
-                        },
-                        onFurniturePaintEnd = { wx, wy ->
-                            viewModel.onFurniturePaintEnd(wx, wy)
-                        },
-                        onFurniturePaintCancel = {
-                            viewModel.onFurniturePaintCancel()
-                        },
-                        onViewportChange = { zoom, panX, panY ->
-                            viewModel.updateViewport(zoom, panX, panY)
-                        },
-                        onViewportMetricsChange = { widthPx, heightPx, paddingPx ->
-                            viewModel.updateViewportMetrics(widthPx, heightPx, paddingPx)
-                        },
-                        onZoomIn = { viewModel.zoomBy(1.25f) },
-                        onZoomOut = { viewModel.zoomBy(0.8f) },
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                    )
+                    ) {
+                        BlueprintInteractiveCanvas(
+                            blueprint = blueprint,
+                            uiState = uiState,
+                            onCanvasTap = { wx, wy, snapped, threshold ->
+                                viewModel.onCanvasTap(wx, wy, snapped, threshold)
+                            },
+                            onWallDragStart = { viewModel.onWallDragStart(it) },
+                            onWallDragMove = { viewModel.onWallDragMove(it) },
+                            onWallDragEnd = { viewModel.onWallDragEnd(it) },
+                            onOpeningDragStart = { openingId, downWx, downWy ->
+                                viewModel.onOpeningDragStart(openingId, downWx, downWy)
+                            },
+                            onOpeningDragMove = { wx, wy ->
+                                viewModel.onOpeningDragMove(wx, wy)
+                            },
+                            onOpeningDragEnd = { wx, wy ->
+                                viewModel.onOpeningDragEnd(wx, wy)
+                            },
+                            onOpeningDragCancel = {
+                                viewModel.onOpeningDragCancel()
+                            },
+                            onFurniturePaintStart = { wx, wy ->
+                                viewModel.onFurniturePaintStart(wx, wy)
+                            },
+                            onFurniturePaintMove = { wx, wy ->
+                                viewModel.onFurniturePaintMove(wx, wy)
+                            },
+                            onFurniturePaintEnd = { wx, wy ->
+                                viewModel.onFurniturePaintEnd(wx, wy)
+                            },
+                            onFurniturePaintCancel = {
+                                viewModel.onFurniturePaintCancel()
+                            },
+                            onViewportChange = { zoom, panX, panY ->
+                                viewModel.updateViewport(zoom, panX, panY)
+                            },
+                            onViewportMetricsChange = { widthPx, heightPx, paddingPx ->
+                                viewModel.updateViewportMetrics(widthPx, heightPx, paddingPx)
+                            },
+                            onZoomIn = { viewModel.zoomBy(1.25f) },
+                            onZoomOut = { viewModel.zoomBy(0.8f) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        BlueprintLiveFeedbackOverlay(
+                            furnitureDraft = uiState.furnitureDraft,
+                            openingDragPreview = uiState.openingDragPreview,
+                            pendingWallStart = uiState.pendingWallStart,
+                            previewWallEnd = uiState.previewWallEnd,
+                            previewValidation = uiState.previewWallValidation,
+                            isSaving = uiState.isSaving,
+                            errorMessage = uiState.errorMessage,
+                            statusMessage = uiState.statusMessage,
+                            onDismissError = { viewModel.dismissError() },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
                 }
             }
         }
@@ -519,28 +542,26 @@ fun RoomBlueprintEditorScreen(
             onConfirm = { viewModel.confirmDeleteWallWithOpenings() }
         )
     }
+
+    if (showHelpDialog) {
+        BlueprintHelpDialog(onDismiss = { showHelpDialog = false })
+    }
 }
 
 @Composable
 private fun BlueprintToolbarStrip(
     activeTool: BlueprintEditorTool,
-    selectedOpening: BlueprintWallOpening?,
-    selectedFurniture: BlueprintFurnitureItem?,
     selectedFurnitureCategory: BlueprintFurnitureCategory,
     furnitureDraft: FurnitureDraftState?,
-    openingDragPreview: OpeningDragPreviewState?,
     pendingWallStart: BlueprintGridPoint?,
-    previewWallEnd: BlueprintGridPoint?,
-    previewValidation: BlueprintValidationResult?,
     isSaving: Boolean,
-    errorMessage: String?,
-    statusMessage: String?,
     onSelectTool: (BlueprintEditorTool) -> Unit,
     onSelectFurnitureCategory: (BlueprintFurnitureCategory) -> Unit,
     onSaveFurnitureDraft: () -> Unit,
     onCancelFurnitureDraft: () -> Unit,
     onCancelPendingWall: () -> Unit,
-    onDismissError: () -> Unit
+    onOpen3dView: (() -> Unit)? = null,
+    onOpenHelp: () -> Unit = {}
 ) {
     Surface(
         color = SurfaceWhite,
@@ -553,53 +574,107 @@ private fun BlueprintToolbarStrip(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ToolModeChip(
-                    label = BlueprintEditorTool.SELECT.label,
-                    icon = Icons.Filled.NearMe,
-                    selected = activeTool == BlueprintEditorTool.SELECT,
-                    tag = "blueprint_tool_select",
-                    onClick = { onSelectTool(BlueprintEditorTool.SELECT) }
-                )
-                ToolModeChip(
-                    label = BlueprintEditorTool.WALL.label,
-                    icon = Icons.Filled.HorizontalRule,
-                    selected = activeTool == BlueprintEditorTool.WALL,
-                    tag = "blueprint_tool_wall",
-                    onClick = { onSelectTool(BlueprintEditorTool.WALL) }
-                )
-                ToolModeChip(
-                    label = BlueprintEditorTool.DOOR.label,
-                    icon = Icons.Filled.DoorFront,
-                    selected = activeTool == BlueprintEditorTool.DOOR,
-                    tag = "blueprint_tool_door",
-                    onClick = { onSelectTool(BlueprintEditorTool.DOOR) }
-                )
-                ToolModeChip(
-                    label = BlueprintEditorTool.WINDOW.label,
-                    icon = Icons.Filled.Window,
-                    selected = activeTool == BlueprintEditorTool.WINDOW,
-                    tag = "blueprint_tool_window",
-                    onClick = { onSelectTool(BlueprintEditorTool.WINDOW) }
-                )
-                ToolModeChip(
-                    label = BlueprintEditorTool.FURNITURE.label,
-                    icon = Icons.Filled.Weekend,
-                    selected = activeTool == BlueprintEditorTool.FURNITURE,
-                    tag = "blueprint_tool_furniture",
-                    onClick = { onSelectTool(BlueprintEditorTool.FURNITURE) }
-                )
-                if (pendingWallStart != null) {
-                    TextButton(
-                        onClick = onCancelPendingWall,
-                        modifier = Modifier.testTag("blueprint_cancel_pending_wall")
-                    ) {
-                        Text("Cancel Wall", fontSize = 12.sp, color = TextDarkSecondary)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ToolModeChip(
+                        label = BlueprintEditorTool.SELECT.label,
+                        icon = Icons.Filled.NearMe,
+                        selected = activeTool == BlueprintEditorTool.SELECT,
+                        tag = "blueprint_tool_select",
+                        onClick = { onSelectTool(BlueprintEditorTool.SELECT) }
+                    )
+                    ToolModeChip(
+                        label = BlueprintEditorTool.WALL.label,
+                        icon = Icons.Filled.HorizontalRule,
+                        selected = activeTool == BlueprintEditorTool.WALL,
+                        tag = "blueprint_tool_wall",
+                        onClick = { onSelectTool(BlueprintEditorTool.WALL) }
+                    )
+                    ToolModeChip(
+                        label = BlueprintEditorTool.DOOR.label,
+                        icon = Icons.Filled.DoorFront,
+                        selected = activeTool == BlueprintEditorTool.DOOR,
+                        tag = "blueprint_tool_door",
+                        onClick = { onSelectTool(BlueprintEditorTool.DOOR) }
+                    )
+                    ToolModeChip(
+                        label = BlueprintEditorTool.WINDOW.label,
+                        icon = Icons.Filled.Window,
+                        selected = activeTool == BlueprintEditorTool.WINDOW,
+                        tag = "blueprint_tool_window",
+                        onClick = { onSelectTool(BlueprintEditorTool.WINDOW) }
+                    )
+                    ToolModeChip(
+                        label = BlueprintEditorTool.FURNITURE.label,
+                        icon = Icons.Filled.Weekend,
+                        selected = activeTool == BlueprintEditorTool.FURNITURE,
+                        tag = "blueprint_tool_furniture",
+                        onClick = { onSelectTool(BlueprintEditorTool.FURNITURE) }
+                    )
+                    if (pendingWallStart != null) {
+                        TextButton(
+                            onClick = onCancelPendingWall,
+                            modifier = Modifier
+                                .testTag("blueprint_cancel_pending_wall")
+                                .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
+                        ) {
+                            Text("Cancel Wall", fontSize = 12.sp, color = TextDarkSecondary)
+                        }
                     }
+                }
+                VerticalDivider(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .height(28.dp),
+                    color = SurfaceBorderLight
+                )
+                if (onOpen3dView != null) {
+                    OutlinedButton(
+                        onClick = onOpen3dView,
+                        enabled = !isSaving,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        border = BorderStroke(1.dp, SkyBlueBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SkyBlueDim),
+                        modifier = Modifier
+                            .testTag("blueprint_action_open_3d")
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ViewInAr,
+                            contentDescription = stringResource(R.string.blueprint_action_open_3d_cd),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = stringResource(R.string.blueprint_action_open_3d),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenHelp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("blueprint_action_help")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                        contentDescription = stringResource(R.string.blueprint_action_help_cd),
+                        tint = TextDarkSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
@@ -634,8 +709,9 @@ private fun BlueprintToolbarStrip(
                                 selected = isCatSelected,
                                 onClick = { onSelectFurnitureCategory(category) },
                                 modifier = Modifier
-                                    .heightIn(min = 34.dp)
                                     .testTag("blueprint_furniture_cat_${category.storageKey.lowercase()}")
+                                    .widthIn(min = 48.dp)
+                                    .heightIn(min = 48.dp)
                                     .semantics { this.selected = isCatSelected },
                                 label = {
                                     Text(
@@ -676,8 +752,9 @@ private fun BlueprintToolbarStrip(
                             enabled = !isSaving,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .heightIn(min = 34.dp)
                                 .testTag("blueprint_furniture_cancel")
+                                .widthIn(min = 48.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("Cancel", fontSize = 11.sp, maxLines = 1)
                         }
@@ -689,8 +766,9 @@ private fun BlueprintToolbarStrip(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = SkyBluePrimary),
                             modifier = Modifier
-                                .heightIn(min = 34.dp)
                                 .testTag("blueprint_furniture_save")
+                                .widthIn(min = 48.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Check,
@@ -704,152 +782,170 @@ private fun BlueprintToolbarStrip(
                 }
             }
 
-            // Guidance / Live preview length, opening move, & furniture feedback strip
-            val furnitureInvalid = furnitureDraft?.validation as? BlueprintValidationResult.Invalid
-            val isInvalidHint = previewValidation is BlueprintValidationResult.Invalid ||
-                openingDragPreview?.validation is BlueprintValidationResult.Invalid ||
-                furnitureInvalid != null
-            val hintText = when {
-                furnitureDraft != null -> {
-                    val cat = furnitureDraft.category
-                    if (cat.isSingleTileFixed) {
-                        when {
-                            furnitureInvalid != null -> "Cannot place ${cat.displayLabel}: ${furnitureInvalid.message}"
-                            furnitureDraft.cells.isNotEmpty() -> {
-                                val cell = furnitureDraft.cells.first()
-                                "${cat.displayLabel} at (${cell.x}, ${cell.y}) — release to place"
-                            }
-                            else -> "Tap or drag a 1×1 tile to place ${cat.displayLabel}."
-                        }
-                    } else {
-                        when {
-                            furnitureInvalid != null -> "${cat.displayLabel} (${furnitureDraft.cells.size} tile(s)) · ${furnitureInvalid.message}"
-                            else -> "${cat.displayLabel}: ${furnitureDraft.cells.size} connected tile(s) ready — tap Save"
-                        }
+            HorizontalDivider(color = SurfaceBorderLight)
+        }
+    }
+}
+
+@Composable
+private fun BlueprintLiveFeedbackOverlay(
+    furnitureDraft: FurnitureDraftState?,
+    openingDragPreview: OpeningDragPreviewState?,
+    pendingWallStart: BlueprintGridPoint?,
+    previewWallEnd: BlueprintGridPoint?,
+    previewValidation: BlueprintValidationResult?,
+    isSaving: Boolean,
+    errorMessage: String?,
+    statusMessage: String?,
+    onDismissError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // Live preview length, opening move, furniture feedback, saving & status strip (idle hints moved to Help)
+    // Rendered as an overlay inside the canvas Box so starting a drag/preview never shifts canvas coordinates.
+    val furnitureInvalid = furnitureDraft?.validation as? BlueprintValidationResult.Invalid
+    val isInvalidHint = previewValidation is BlueprintValidationResult.Invalid ||
+        openingDragPreview?.validation is BlueprintValidationResult.Invalid ||
+        furnitureInvalid != null
+    val liveFeedbackText: String? = when {
+        furnitureDraft != null -> {
+            val cat = furnitureDraft.category
+            if (cat.isSingleTileFixed) {
+                when {
+                    furnitureInvalid != null -> "Cannot place ${cat.displayLabel}: ${furnitureInvalid.message}"
+                    furnitureDraft.cells.isNotEmpty() -> {
+                        val cell = furnitureDraft.cells.first()
+                        "${cat.displayLabel} at (${cell.x}, ${cell.y}) — release to place"
                     }
+                    else -> "Tap or drag a 1×1 tile to place ${cat.displayLabel}."
                 }
-                openingDragPreview != null -> {
-                    val dragInvalid = openingDragPreview.validation as? BlueprintValidationResult.Invalid
-                    if (dragInvalid != null) {
-                        "Invalid move (${openingDragPreview.candidateOffsetInches} in) · ${dragInvalid.message}"
-                    } else {
-                        "Moving ${openingDragPreview.openingType.displayLabel} · Offset ${openingDragPreview.candidateOffsetInches} in (was ${openingDragPreview.originalOffsetInches} in)"
-                    }
-                }
-                pendingWallStart != null && previewWallEnd != null && pendingWallStart != previewWallEnd -> {
-                    val len = MemoryPalaceBlueprintGeometry.wallLengthFeet(pendingWallStart, previewWallEnd)
-                    val lenLabel = MemoryPalaceBlueprintGeometry.formatLengthFeet(len)
-                    val invalidSuffix = (previewValidation as? BlueprintValidationResult.Invalid)?.let {
-                        " · Invalid: ${it.message}"
-                    } ?: ""
-                    "Preview (${pendingWallStart.x},${pendingWallStart.y}) → (${previewWallEnd.x},${previewWallEnd.y}) · $lenLabel$invalidSuffix"
-                }
-                pendingWallStart != null -> {
-                    "Wall start (${pendingWallStart.x}, ${pendingWallStart.y}) — tap or drag to another grid intersection"
-                }
-                activeTool == BlueprintEditorTool.SELECT && selectedOpening != null -> {
-                    "Drag selected ${selectedOpening.type.displayLabel.lowercase()} along its wall to move; drag empty canvas to pan; pinch to zoom."
-                }
-                activeTool == BlueprintEditorTool.SELECT && selectedFurniture != null -> {
-                    "Selected ${selectedFurniture.category.displayLabel} (${selectedFurniture.tileCount} tile(s)) · use ${if (selectedFurniture.category.isSingleTileFixed) "Move" else "Edit Shape"} or Delete below."
-                }
-                else -> when (activeTool) {
-                    BlueprintEditorTool.SELECT -> "Tap a wall, opening, or furniture to inspect/edit; drag canvas to pan; pinch to zoom."
-                    BlueprintEditorTool.WALL -> "Tap two grid intersections or drag between intersections to draw a wall."
-                    BlueprintEditorTool.DOOR -> "Tap an existing wall to place a ${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(BlueprintCoordinateConvention.DEFAULT_DOOR_WIDTH_INCHES)} Door."
-                    BlueprintEditorTool.WINDOW -> "Tap an existing wall to place a ${MemoryPalaceBlueprintGeometry.formatOpeningWidthSummary(BlueprintCoordinateConvention.DEFAULT_WINDOW_WIDTH_INCHES)} Window."
-                    BlueprintEditorTool.FURNITURE -> if (selectedFurnitureCategory.isSingleTileFixed) {
-                        "Tap or drag a 1×1 grid tile to place ${selectedFurnitureCategory.displayLabel}; pinch to zoom."
-                    } else {
-                        "Tap or drag tiles to shape ${selectedFurnitureCategory.displayLabel} (≥ 2 connected tiles), then Save."
-                    }
+            } else {
+                when {
+                    furnitureInvalid != null -> "${cat.displayLabel} (${furnitureDraft.cells.size} tile(s)) · ${furnitureInvalid.message}"
+                    else -> "${cat.displayLabel}: ${furnitureDraft.cells.size} connected tile(s) ready — tap Save"
                 }
             }
+        }
+        openingDragPreview != null -> {
+            val dragInvalid = openingDragPreview.validation as? BlueprintValidationResult.Invalid
+            if (dragInvalid != null) {
+                "Invalid move (${openingDragPreview.candidateOffsetInches} in) · ${dragInvalid.message}"
+            } else {
+                "Moving ${openingDragPreview.openingType.displayLabel} · Offset ${openingDragPreview.candidateOffsetInches} in (was ${openingDragPreview.originalOffsetInches} in)"
+            }
+        }
+        pendingWallStart != null && previewWallEnd != null && pendingWallStart != previewWallEnd -> {
+            val len = MemoryPalaceBlueprintGeometry.wallLengthFeet(pendingWallStart, previewWallEnd)
+            val lenLabel = MemoryPalaceBlueprintGeometry.formatLengthFeet(len)
+            val invalidSuffix = (previewValidation as? BlueprintValidationResult.Invalid)?.let {
+                " · Invalid: ${it.message}"
+            } ?: ""
+            "Preview (${pendingWallStart.x},${pendingWallStart.y}) → (${previewWallEnd.x},${previewWallEnd.y}) · $lenLabel$invalidSuffix"
+        }
+        pendingWallStart != null -> {
+            "Wall start (${pendingWallStart.x}, ${pendingWallStart.y}) — tap or drag to another grid intersection"
+        }
+        else -> null
+    }
+    val showStatusRow = liveFeedbackText != null || isSaving || (statusMessage != null && errorMessage == null)
+    if (!showStatusRow && errorMessage == null) return
 
-            Row(
+    Column(modifier = modifier.fillMaxWidth()) {
+        if (showStatusRow) {
+            Surface(
+                color = SurfaceWhite.copy(alpha = 0.92f),
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SurfaceOffWhite)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                    .testTag("blueprint_hint_bar"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .testTag("blueprint_hint_bar")
             ) {
-                Text(
-                    text = hintText,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    letterSpacing = 0.sp,
-                    color = if (isInvalidHint) IndicatorAlert else TextDarkSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (isSaving) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Saving…",
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        letterSpacing = 0.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SkyBluePrimary,
-                        modifier = Modifier.testTag("blueprint_saving_indicator")
-                    )
-                } else if (statusMessage != null && errorMessage == null) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = statusMessage,
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        letterSpacing = 0.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = SkyBlueDim,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("blueprint_status_banner")
-                    )
-                }
-            }
-
-            if (errorMessage != null) {
-                Surface(
-                    color = Color(0xFFFFF1F2),
-                    border = BorderStroke(1.dp, Color(0xFFFDA4AF)),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("blueprint_error_banner"),
-                    shape = RoundedCornerShape(8.dp)
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    if (liveFeedbackText != null) {
                         Text(
-                            text = errorMessage,
-                            fontSize = 12.sp,
-                            color = Color(0xFF9F1239),
+                            text = liveFeedbackText,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.sp,
+                            color = if (isInvalidHint) IndicatorAlert else TextDarkSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(
-                            onClick = onDismissError,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.blueprint_dismiss_error_cd),
-                                tint = Color(0xFF9F1239),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    if (isSaving) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Saving…",
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SkyBluePrimary,
+                            modifier = Modifier.testTag("blueprint_saving_indicator")
+                        )
+                    } else if (statusMessage != null && errorMessage == null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = statusMessage,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            letterSpacing = 0.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SkyBlueDim,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("blueprint_status_banner")
+                        )
                     }
                 }
             }
+        }
 
-            HorizontalDivider(color = SurfaceBorderLight)
+        if (errorMessage != null) {
+            Surface(
+                color = Color(0xFFFFF1F2).copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, Color(0xFFFDA4AF)),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("blueprint_error_banner"),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = errorMessage,
+                        fontSize = 12.sp,
+                        color = Color(0xFF9F1239),
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onDismissError,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("blueprint_dismiss_error")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.blueprint_dismiss_error_cd),
+                            tint = Color(0xFF9F1239),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -866,8 +962,9 @@ private fun ToolModeChip(
         selected = selected,
         onClick = onClick,
         modifier = Modifier
-            .heightIn(min = 40.dp)
             .testTag(tag)
+            .widthIn(min = 48.dp)
+            .heightIn(min = 48.dp)
             .semantics { this.selected = selected },
         label = {
             Text(
@@ -1299,7 +1396,7 @@ private fun BlueprintInteractiveCanvas(
                 IconButton(
                     onClick = onZoomIn,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("blueprint_zoom_in")
                 ) {
                     Icon(
@@ -1312,7 +1409,7 @@ private fun BlueprintInteractiveCanvas(
                 IconButton(
                     onClick = onZoomOut,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("blueprint_zoom_out")
                 ) {
                     Icon(
@@ -1925,8 +2022,8 @@ private fun BlueprintBottomInspectorBar(
                                 onClick = { onEditWall(selectedWall) },
                                 enabled = !isSaving,
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_wall_edit")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -1936,8 +2033,8 @@ private fun BlueprintBottomInspectorBar(
                                 onClick = { onAddDoorToWall(selectedWall) },
                                 enabled = !isSaving,
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_wall_add_door")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.DoorFront, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -1947,8 +2044,8 @@ private fun BlueprintBottomInspectorBar(
                                 onClick = { onAddWindowToWall(selectedWall) },
                                 enabled = !isSaving,
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_wall_add_window")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Window, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -1960,8 +2057,8 @@ private fun BlueprintBottomInspectorBar(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = IndicatorAlert),
                                 border = BorderStroke(1.dp, IndicatorAlert.copy(alpha = 0.5f)),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_wall_delete")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -2021,8 +2118,8 @@ private fun BlueprintBottomInspectorBar(
                                 onClick = { onResizeOpening(selectedOpening, -step) },
                                 enabled = !isSaving && selectedOpening.widthInches > BlueprintCoordinateConvention.MIN_OPENING_WIDTH_INCHES,
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_opening_shrink")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(2.dp))
@@ -2032,8 +2129,8 @@ private fun BlueprintBottomInspectorBar(
                                 onClick = { onResizeOpening(selectedOpening, step) },
                                 enabled = !isSaving,
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_opening_grow")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(2.dp))
@@ -2043,8 +2140,8 @@ private fun BlueprintBottomInspectorBar(
                                 onClick = { onEditOpening(selectedOpening) },
                                 enabled = !isSaving,
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_opening_edit")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -2056,8 +2153,8 @@ private fun BlueprintBottomInspectorBar(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = IndicatorAlert),
                                 border = BorderStroke(1.dp, IndicatorAlert.copy(alpha = 0.5f)),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_opening_delete")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -2095,8 +2192,8 @@ private fun BlueprintBottomInspectorBar(
                                 onClick = { onEditFurniture(selectedFurniture) },
                                 enabled = !isSaving,
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_furniture_edit")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -2108,8 +2205,8 @@ private fun BlueprintBottomInspectorBar(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = IndicatorAlert),
                                 border = BorderStroke(1.dp, IndicatorAlert.copy(alpha = 0.5f)),
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
                                     .testTag("blueprint_selected_furniture_delete")
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -2482,8 +2579,8 @@ private fun OpeningEditDialog(
                         enabled = (parsedWidth ?: state.widthInches) > minWidth,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 38.dp)
                             .testTag("blueprint_opening_width_decrease")
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Filled.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -2498,8 +2595,8 @@ private fun OpeningEditDialog(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 38.dp)
                             .testTag("blueprint_opening_width_increase")
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -2516,8 +2613,8 @@ private fun OpeningEditDialog(
                             contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 34.dp)
                                 .testTag("blueprint_opening_width_preset_$preset")
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("${preset}\"", fontSize = 11.sp, maxLines = 1)
                         }
@@ -2611,3 +2708,66 @@ private fun WallDeleteConfirmDialog(
         }
     )
 }
+
+@Composable
+private fun BlueprintHelpDialog(
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        modifier = Modifier.testTag("blueprint_help_dialog"),
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceWhite,
+        title = {
+            Text(
+                text = stringResource(R.string.blueprint_help_title),
+                fontWeight = FontWeight.Bold,
+                color = TextDarkPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.blueprint_help_tools_heading),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextDarkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.blueprint_help_tools_body),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = TextDarkSecondary
+                )
+                HorizontalDivider(color = SurfaceBorderLight)
+                Text(
+                    text = stringResource(R.string.blueprint_help_gestures_heading),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextDarkPrimary
+                )
+                Text(
+                    text = stringResource(R.string.blueprint_help_gestures_body),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = TextDarkSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("blueprint_help_dismiss")
+            ) {
+                Text(stringResource(R.string.blueprint_help_close))
+            }
+        }
+    )
+}
+

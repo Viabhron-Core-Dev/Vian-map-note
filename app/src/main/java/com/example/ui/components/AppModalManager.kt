@@ -121,6 +121,7 @@ fun AppModalManager(
     onOpenBackupRestore: () -> Unit,
     onOpenTool: (name: String, desc: String) -> Unit,
     onOpenMemoryPalace: () -> Unit,
+    onOpenNotes: () -> Unit = {},
     onOpenLogKeeper: () -> Unit,
     onOpenPoiSearch: () -> Unit,
     onOpenPoiHighlight: () -> Unit,
@@ -234,6 +235,10 @@ fun AppModalManager(
                     onOpenMemoryPalace = {
                         onDismissModal()
                         onOpenMemoryPalace()
+                    },
+                    onOpenNotes = {
+                        onDismissModal()
+                        onOpenNotes()
                     },
                     onClose = onDismissModal
                 )
@@ -731,6 +736,7 @@ fun PlacesPopupContent(
     onOpenRoutes: () -> Unit,
     onOpenSavedAreas: () -> Unit,
     onOpenMemoryPalace: () -> Unit,
+    onOpenNotes: () -> Unit = {},
     onClose: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -756,7 +762,7 @@ fun PlacesPopupContent(
         Spacer(modifier = Modifier.height(2.dp))
         PlaceItemRow(title = "Routes", icon = Icons.Default.Route, subtitle = routeLabel, onClick = onOpenRoutes)
         Spacer(modifier = Modifier.height(2.dp))
-        PlaceItemRow(title = "Notes", icon = Icons.Default.Description, subtitle = "Spatial map notes", onClick = onOpenMemoryPalace)
+        PlaceItemRow(title = "Notes", icon = Icons.Default.Description, subtitle = "Spatial map notes", onClick = onOpenNotes)
 
         Spacer(modifier = Modifier.height(4.dp))
         Button(

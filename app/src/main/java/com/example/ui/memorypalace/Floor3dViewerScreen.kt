@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.CenterFocusWeak
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
@@ -148,7 +149,8 @@ fun Floor3dViewerScreen(
         camera: Room3dCameraSnapshot?,
         showCeiling: Boolean,
         cutawayPreview: Boolean
-    ) -> Unit = { _, _, _ -> }
+    ) -> Unit = { _, _, _ -> },
+    onOpenRoom3d: ((roomId: String, roomName: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -164,6 +166,7 @@ fun Floor3dViewerScreen(
     var cutawayPreview by remember(floorId) { mutableStateOf(initialCutawayPreview) }
     var showVisibilityMenu by remember { mutableStateOf(false) }
     var showFloorInfoDialog by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
     var selectedTarget by remember(floorId) { mutableStateOf<Room3dPickTarget?>(null) }
 
     fun publishStateNow() {
@@ -174,6 +177,7 @@ fun Floor3dViewerScreen(
 
     BackHandler {
         when {
+            showHelpDialog -> showHelpDialog = false
             showFloorInfoDialog -> showFloorInfoDialog = false
             selectedTarget != null -> {
                 selectedTarget = null
@@ -419,6 +423,19 @@ fun Floor3dViewerScreen(
                                 tint = TextDarkPrimary
                             )
                         }
+
+                        IconButton(
+                            onClick = { showHelpDialog = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("mp_floor_3d_help_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                contentDescription = stringResource(id = R.string.mp_floor_3d_help_cd),
+                                tint = TextDarkSecondary
+                            )
+                        }
                     }
                 }
             )
@@ -582,33 +599,18 @@ fun Floor3dViewerScreen(
                                 Floor3dElementReadOnlyCard(
                                     scene = state.scene,
                                     target = sel,
+                                    onOpenRoom3d = onOpenRoom3d?.let { cb ->
+                                        { roomId, roomName ->
+                                            publishStateNow()
+                                            cb(roomId, roomName)
+                                        }
+                                    },
                                     onDismiss = {
                                         selectedTarget = null
                                         activeGlView?.setSelectedElement(null, null)
                                     },
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
-                            } else {
-                                Surface(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                                        .widthIn(max = 460.dp)
-                                        .testTag("mp_floor_3d_controls_hint"),
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                    tonalElevation = 2.dp,
-                                    shadowElevation = 2.dp,
-                                    border = BorderStroke(0.75.dp, SurfaceBorderLight)
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.mp_floor_3d_controls_hint),
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                        fontSize = 12.sp,
-                                        color = TextDarkSecondary,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
                             }
                         }
                     }
@@ -616,6 +618,13 @@ fun Floor3dViewerScreen(
                     if (showFloorInfoDialog) {
                         Floor3dSummaryDialog(
                             ready = state,
+                            onOpenRoom3d = onOpenRoom3d?.let { cb ->
+                                { roomId, roomName ->
+                                    showFloorInfoDialog = false
+                                    publishStateNow()
+                                    cb(roomId, roomName)
+                                }
+                            },
                             onDismiss = { showFloorInfoDialog = false }
                         )
                     }
@@ -623,12 +632,17 @@ fun Floor3dViewerScreen(
             }
         }
     }
+
+    if (showHelpDialog) {
+        Floor3dHelpDialog(onDismiss = { showHelpDialog = false })
+    }
 }
 
 @Composable
 private fun Floor3dElementReadOnlyCard(
     scene: Room3dScene,
     target: Room3dPickTarget,
+    onOpenRoom3d: ((roomId: String, roomName: String) -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -742,6 +756,25 @@ private fun Floor3dElementReadOnlyCard(
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }
+            if (target.elementType == SpatialElementType.ROOM && onOpenRoom3d != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = { onOpenRoom3d(target.elementId, ownerRoomName.ifBlank { "Room" }) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("mp_floor_3d_open_room_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewInAr,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(id = R.string.mp_floor_3d_open_room_3d))
+                }
+            }
         }
     }
 }
@@ -749,6 +782,7 @@ private fun Floor3dElementReadOnlyCard(
 @Composable
 private fun Floor3dSummaryDialog(
     ready: Floor3dViewerState.Ready,
+    onOpenRoom3d: ((roomId: String, roomName: String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -771,15 +805,32 @@ private fun Floor3dSummaryDialog(
                 HorizontalDivider(color = SurfaceBorderLight)
                 Text("Placed Rooms", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextDarkPrimary)
                 ready.renderedRooms.forEach { r ->
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "• %s (%d×%d ft) at X %.1f ft, Y %.1f ft, Z %.1f ft, %.0f°",
-                            r.roomName, r.widthFeet, r.depthFeet, r.originXFeet, r.originZFeet, r.originYFeet, r.rotationDegrees
-                        ),
-                        fontSize = 12.sp,
-                        color = TextDarkSecondary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "• %s (%d×%d ft) at X %.1f ft, Y %.1f ft, Z %.1f ft, %.0f°",
+                                r.roomName, r.widthFeet, r.depthFeet, r.originXFeet, r.originZFeet, r.originYFeet, r.rotationDegrees
+                            ),
+                            fontSize = 12.sp,
+                            color = TextDarkSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onOpenRoom3d != null) {
+                            TextButton(
+                                onClick = { onOpenRoom3d(r.roomId, r.roomName) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("mp_floor_3d_choose_room_${r.roomId}")
+                            ) {
+                                Text("Open 3D", fontSize = 12.sp)
+                            }
+                        }
+                    }
                 }
                 if (ready.skippedRooms.isNotEmpty()) {
                     HorizontalDivider(color = SurfaceBorderLight)
@@ -797,6 +848,42 @@ private fun Floor3dSummaryDialog(
         confirmButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(id = R.string.mp_3d_close_cd))
+            }
+        }
+    )
+}
+
+@Composable
+private fun Floor3dHelpDialog(
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        modifier = Modifier.testTag("mp_floor_3d_help_dialog"),
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.mp_floor_3d_help_title),
+                fontWeight = FontWeight.Bold,
+                color = TextDarkPrimary
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.mp_floor_3d_help_body),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = TextDarkSecondary,
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("mp_floor_3d_help_dismiss")
+            ) {
+                Text(stringResource(R.string.blueprint_help_close))
             }
         }
     )

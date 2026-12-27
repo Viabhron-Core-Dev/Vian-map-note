@@ -13,15 +13,22 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.CenterFocusWeak
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -31,6 +38,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -38,6 +46,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +56,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -155,7 +165,8 @@ fun Room3dViewerScreen(
     ) -> Unit = { _, _, _, _ -> },
     onOpenExistingNote: (noteId: String) -> Unit = {},
     onCreateLinkedNote: (elementType: SpatialElementType, elementId: String, noteType: NoteType) -> Unit = { _, _, _ -> },
-    onOpenInformation: (ownerType: SpatialElementType, elementId: String?, elementTitle: String) -> Unit = { _, _, _ -> }
+    onOpenInformation: (ownerType: SpatialElementType, elementId: String?, elementTitle: String) -> Unit = { _, _, _ -> },
+    onOpenBlueprint: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -174,6 +185,7 @@ fun Room3dViewerScreen(
     var showCeilingRoof by remember(roomId) { mutableStateOf(initialShowCeilingRoof) }
     var cutawayPreview by remember(roomId) { mutableStateOf(initialCutawayPreview) }
     var showVisibilityMenu by remember { mutableStateOf(false) }
+    var showHelpDialog by remember { mutableStateOf(false) }
 
     var selectedTarget by remember(roomId) { mutableStateOf<Room3dPickTarget?>(null) }
     var longPressTarget by remember { mutableStateOf<Room3dPickTarget?>(null) }
@@ -199,6 +211,7 @@ fun Room3dViewerScreen(
 
     BackHandler {
         when {
+            showHelpDialog -> showHelpDialog = false
             taskLinkTarget != null -> taskLinkTarget = null
             noteLinkTarget != null -> noteLinkTarget = null
             editingTarget != null -> editingTarget = null
@@ -508,46 +521,120 @@ fun Room3dViewerScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
         ) {
-            when (val state = viewerState) {
-                is Room3dViewerState.Loading -> Room3dLoadingContent()
-                is Room3dViewerState.GlesUnavailable -> {
-                    Room3dStatusContent(
-                        tag = "mp_3d_gles_unavailable",
-                        icon = Icons.Filled.ErrorOutline,
-                        title = stringResource(id = R.string.mp_3d_unavailable_title),
-                        body = stringResource(id = R.string.mp_3d_unavailable_body),
-                        primaryActionLabel = stringResource(id = R.string.mp_3d_back_action),
-                        onPrimaryAction = onNavigateBack
-                    )
+            if (readyScene != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            if (onOpenBlueprint != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        publishStateNow()
+                                        onOpenBlueprint()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .testTag("mp_3d_open_blueprint_button")
+                                        .widthIn(min = 48.dp)
+                                        .heightIn(min = 48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AspectRatio,
+                                        contentDescription = stringResource(id = R.string.mp_3d_open_blueprint_cd),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(id = R.string.mp_3d_open_blueprint),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(1.dp))
+                            }
+                            IconButton(
+                                onClick = { showHelpDialog = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("mp_3d_help_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                    contentDescription = stringResource(id = R.string.mp_3d_help_cd),
+                                    tint = TextDarkSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = SurfaceBorderLight)
+                    }
                 }
-                is Room3dViewerState.EmptyOrInvalid -> {
-                    Room3dStatusContent(
-                        tag = "mp_3d_empty_state",
-                        icon = Icons.Filled.ViewInAr,
-                        title = stringResource(id = R.string.mp_3d_empty_title),
-                        body = state.reason,
-                        primaryActionLabel = stringResource(id = R.string.mp_3d_back_action),
-                        onPrimaryAction = onNavigateBack
-                    )
-                }
-                is Room3dViewerState.Error -> {
-                    Room3dStatusContent(
-                        tag = "mp_3d_error_state",
-                        icon = Icons.Filled.ErrorOutline,
-                        title = stringResource(id = R.string.mp_3d_error_title),
-                        body = state.message,
-                        primaryActionLabel = stringResource(id = R.string.blueprint_action_retry),
-                        onPrimaryAction = { retryNonce++ },
-                        secondaryActionLabel = stringResource(id = R.string.mp_3d_back_action),
-                        onSecondaryAction = onNavigateBack
-                    )
-                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (val state = viewerState) {
+                    is Room3dViewerState.Loading -> Room3dLoadingContent()
+                    is Room3dViewerState.GlesUnavailable -> {
+                        Room3dStatusContent(
+                            tag = "mp_3d_gles_unavailable",
+                            icon = Icons.Filled.ErrorOutline,
+                            title = stringResource(id = R.string.mp_3d_unavailable_title),
+                            body = stringResource(id = R.string.mp_3d_unavailable_body),
+                            primaryActionLabel = stringResource(id = R.string.mp_3d_back_action),
+                            onPrimaryAction = onNavigateBack
+                        )
+                    }
+                    is Room3dViewerState.EmptyOrInvalid -> {
+                        Room3dStatusContent(
+                            tag = "mp_3d_empty_state",
+                            icon = Icons.Filled.ViewInAr,
+                            title = stringResource(id = R.string.mp_3d_empty_title),
+                            body = state.reason,
+                            primaryActionLabel = stringResource(id = R.string.mp_3d_back_action),
+                            onPrimaryAction = onNavigateBack,
+                            secondaryActionLabel = if (onOpenBlueprint != null) {
+                                stringResource(id = R.string.mp_3d_open_blueprint)
+                            } else {
+                                null
+                            },
+                            onSecondaryAction = onOpenBlueprint?.let { cb ->
+                                {
+                                    publishStateNow()
+                                    cb()
+                                }
+                            }
+                        )
+                    }
+                    is Room3dViewerState.Error -> {
+                        Room3dStatusContent(
+                            tag = "mp_3d_error_state",
+                            icon = Icons.Filled.ErrorOutline,
+                            title = stringResource(id = R.string.mp_3d_error_title),
+                            body = state.message,
+                            primaryActionLabel = stringResource(id = R.string.blueprint_action_retry),
+                            onPrimaryAction = { retryNonce++ },
+                            secondaryActionLabel = stringResource(id = R.string.mp_3d_back_action),
+                            onSecondaryAction = onNavigateBack
+                        )
+                    }
                 is Room3dViewerState.Ready -> {
                     Box(modifier = Modifier.fillMaxSize()) {
                         key(roomId, sceneRevision) {
@@ -703,33 +790,6 @@ fun Room3dViewerScreen(
                                     },
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
-                            } else {
-                                Surface(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                                        .widthIn(max = 460.dp)
-                                        .testTag("mp_3d_controls_hint"),
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                    tonalElevation = 2.dp,
-                                    shadowElevation = 2.dp,
-                                    border = BorderStroke(0.75.dp, SurfaceBorderLight)
-                                ) {
-                                    Text(
-                                        text = stringResource(
-                                            if (activeViewMode == Room3dCamera.CameraViewMode.FIRST_PERSON) {
-                                                R.string.mp_3d_fp_controls_hint
-                                            } else {
-                                                R.string.mp_3d_controls_hint
-                                            }
-                                        ),
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                        fontSize = 12.sp,
-                                        color = TextDarkSecondary,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
                             }
                         }
                     }
@@ -933,8 +993,58 @@ fun Room3dViewerScreen(
                     }
                 }
             }
+            }
         }
     }
+
+    if (showHelpDialog) {
+        Room3dHelpDialog(
+            viewMode = activeViewMode,
+            onDismiss = { showHelpDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun Room3dHelpDialog(
+    viewMode: Room3dCamera.CameraViewMode,
+    onDismiss: () -> Unit
+) {
+    val isFirstPerson = viewMode == Room3dCamera.CameraViewMode.FIRST_PERSON
+    AlertDialog(
+        modifier = Modifier.testTag("mp_3d_help_dialog"),
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(
+                    if (isFirstPerson) R.string.mp_3d_help_title_fp else R.string.mp_3d_help_title_overview
+                ),
+                fontWeight = FontWeight.Bold,
+                color = TextDarkPrimary
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(
+                    if (isFirstPerson) R.string.mp_3d_help_fp_body else R.string.mp_3d_help_overview_body
+                ),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = TextDarkSecondary,
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("mp_3d_help_dismiss")
+            ) {
+                Text(stringResource(R.string.blueprint_help_close))
+            }
+        }
+    )
 }
 
 private suspend fun resolveSpatialLinks(

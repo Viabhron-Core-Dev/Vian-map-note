@@ -809,6 +809,10 @@ fun MainMapScreen(
                     viewModel.closeModal()
                     onOpenMemoryPalace()
                 },
+                onOpenNotes = {
+                    viewModel.closeModal()
+                    onOpenNotes()
+                },
                 onOpenLogKeeper = {
                     viewModel.openModal(ActiveModal.LogKeeper)
                 },
