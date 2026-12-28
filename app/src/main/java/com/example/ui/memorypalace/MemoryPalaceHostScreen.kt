@@ -517,22 +517,30 @@ fun MemoryPalaceHostScreen(
         return
     }
 
+    val isMoreSubpage = uiState.activeTab == MemoryPalaceBottomTab.MORE &&
+        uiState.moreDestination != MemoryPalaceMoreDestination.HUB
+
     BackHandler {
         when {
             uiState.createDialog != null -> workspaceViewModel.dismissCreateDialog()
             uiState.showPlusMenu -> workspaceViewModel.dismissPlusMenu()
-            uiState.activeTab != MemoryPalaceBottomTab.EXPLORE -> {
-                workspaceViewModel.selectTab(MemoryPalaceBottomTab.EXPLORE)
+            isMoreSubpage -> workspaceViewModel.navigateBackInMore()
+            uiState.activeTab != MemoryPalaceBottomTab.BUILDINGS -> {
+                workspaceViewModel.selectTab(MemoryPalaceBottomTab.BUILDINGS)
             }
             else -> onReturnToMap()
         }
     }
 
     val topBarTitle = when (uiState.activeTab) {
-        MemoryPalaceBottomTab.EXPLORE -> stringResource(id = R.string.memory_palace_workspace_title)
         MemoryPalaceBottomTab.LIST -> stringResource(id = R.string.mp_tab_list)
-        MemoryPalaceBottomTab.SEARCH -> stringResource(id = R.string.mp_tab_search)
-        MemoryPalaceBottomTab.SETTINGS -> stringResource(id = R.string.mp_tab_settings)
+        MemoryPalaceBottomTab.BUILDINGS -> stringResource(id = R.string.mp_tab_buildings)
+        MemoryPalaceBottomTab.TERRAIN -> stringResource(id = R.string.mp_custom_maps_title)
+        MemoryPalaceBottomTab.MORE -> when (uiState.moreDestination) {
+            MemoryPalaceMoreDestination.HUB -> stringResource(id = R.string.mp_tab_more)
+            MemoryPalaceMoreDestination.SEARCH -> stringResource(id = R.string.mp_tab_search)
+            MemoryPalaceMoreDestination.SETTINGS -> stringResource(id = R.string.mp_tab_settings)
+        }
     }
 
     Scaffold(
@@ -550,16 +558,30 @@ fun MemoryPalaceHostScreen(
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 navigationIcon = {
-                    IconButton(
-                        onClick = onReturnToMap,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("memory_palace_return_to_map_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(id = R.string.memory_palace_return_to_map_cd)
-                        )
+                    if (isMoreSubpage) {
+                        IconButton(
+                            onClick = { workspaceViewModel.navigateBackInMore() },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("memory_palace_more_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(id = R.string.mp_back_to_more_cd)
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onReturnToMap,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("memory_palace_return_to_map_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(id = R.string.memory_palace_return_to_map_cd)
+                            )
+                        }
                     }
                 },
                 title = { Text(text = topBarTitle) }
@@ -581,7 +603,22 @@ fun MemoryPalaceHostScreen(
                 .imePadding()
         ) {
             when (uiState.activeTab) {
-                MemoryPalaceBottomTab.EXPLORE -> {
+                MemoryPalaceBottomTab.LIST -> {
+                    MemoryPalaceListContent(
+                        uiState = uiState,
+                        onSelectScope = { workspaceViewModel.setListScope(it) },
+                        onOpenLinkedNote = { noteId ->
+                            notesViewModel.openExistingNote(noteId)
+                        },
+                        onOpenRoom3dView = { roomId, roomName ->
+                            room3dReturnTarget = Room3dReturnTarget.WORKSPACE
+                            active3dRoomId = roomId
+                            active3dRoomName = roomName
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                MemoryPalaceBottomTab.BUILDINGS -> {
                     MemoryPalaceExploreContent(
                         uiState = uiState,
                         onToggleArea = { workspaceViewModel.toggleAreaExpanded(it) },
@@ -612,64 +649,69 @@ fun MemoryPalaceHostScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                MemoryPalaceBottomTab.LIST -> {
-                    MemoryPalaceListContent(
-                        uiState = uiState,
-                        onSelectScope = { workspaceViewModel.setListScope(it) },
-                        onOpenLinkedNote = { noteId ->
-                            notesViewModel.openExistingNote(noteId)
-                        },
-                        onOpenRoom3dView = { roomId, roomName ->
-                            room3dReturnTarget = Room3dReturnTarget.WORKSPACE
-                            active3dRoomId = roomId
-                            active3dRoomName = roomName
-                        },
+                MemoryPalaceBottomTab.TERRAIN -> {
+                    CustomMapsLandingContent(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                MemoryPalaceBottomTab.SEARCH -> {
-                    MemoryPalaceSearchContent(
-                        uiState = uiState,
-                        onQueryChange = { workspaceViewModel.updateSearchQuery(it) },
-                        onOpenRoomBlueprint = {
-                            blueprintReturnTarget = BlueprintReturnTarget.WORKSPACE
-                            activeBlueprintRoomId = it
-                        },
-                        onOpen3dView = { roomId, roomName ->
-                            room3dReturnTarget = Room3dReturnTarget.WORKSPACE
-                            active3dRoomId = roomId
-                            active3dRoomName = roomName
-                        },
-                        onOpenFloor3dView = { floorId, floorName ->
-                            active3dFloorId = floorId
-                            active3dFloorName = floorName
-                        },
-                        onOpenBuilding3dView = { buildingId, buildingName ->
-                            active3dBuildingId = buildingId
-                            active3dBuildingName = buildingName
-                        },
-                        onOpenArea3dView = { areaId, areaName ->
-                            active3dAreaId = areaId
-                            active3dAreaName = areaName
-                        },
-                        onOpenInformationTarget = { target ->
-                            activeInformationTarget = target
-                        },
-                        onOpenLinkedNote = { noteId ->
-                            notesViewModel.openExistingNote(noteId)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                MemoryPalaceBottomTab.SETTINGS -> {
-                    MemoryPalaceSettingsContent(
-                        uiState = uiState,
-                        onToggleAutoExpand = { workspaceViewModel.setAutoExpandCreatedNodes(it) },
-                        onToggleSummaryStrip = { workspaceViewModel.setShowExploreSummaryStrip(it) },
-                        onExpandAll = { workspaceViewModel.expandAllNodes() },
-                        onCollapseAll = { workspaceViewModel.collapseAllNodes() },
-                        modifier = Modifier.weight(1f)
-                    )
+                MemoryPalaceBottomTab.MORE -> {
+                    when (uiState.moreDestination) {
+                        MemoryPalaceMoreDestination.HUB -> {
+                            MemoryPalaceMoreHubContent(
+                                onOpenSearch = {
+                                    workspaceViewModel.openMoreDestination(MemoryPalaceMoreDestination.SEARCH)
+                                },
+                                onOpenSettings = {
+                                    workspaceViewModel.openMoreDestination(MemoryPalaceMoreDestination.SETTINGS)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        MemoryPalaceMoreDestination.SEARCH -> {
+                            MemoryPalaceSearchContent(
+                                uiState = uiState,
+                                onQueryChange = { workspaceViewModel.updateSearchQuery(it) },
+                                onOpenRoomBlueprint = {
+                                    blueprintReturnTarget = BlueprintReturnTarget.WORKSPACE
+                                    activeBlueprintRoomId = it
+                                },
+                                onOpen3dView = { roomId, roomName ->
+                                    room3dReturnTarget = Room3dReturnTarget.WORKSPACE
+                                    active3dRoomId = roomId
+                                    active3dRoomName = roomName
+                                },
+                                onOpenFloor3dView = { floorId, floorName ->
+                                    active3dFloorId = floorId
+                                    active3dFloorName = floorName
+                                },
+                                onOpenBuilding3dView = { buildingId, buildingName ->
+                                    active3dBuildingId = buildingId
+                                    active3dBuildingName = buildingName
+                                },
+                                onOpenArea3dView = { areaId, areaName ->
+                                    active3dAreaId = areaId
+                                    active3dAreaName = areaName
+                                },
+                                onOpenInformationTarget = { target ->
+                                    activeInformationTarget = target
+                                },
+                                onOpenLinkedNote = { noteId ->
+                                    notesViewModel.openExistingNote(noteId)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        MemoryPalaceMoreDestination.SETTINGS -> {
+                            MemoryPalaceSettingsContent(
+                                uiState = uiState,
+                                onToggleAutoExpand = { workspaceViewModel.setAutoExpandCreatedNodes(it) },
+                                onToggleSummaryStrip = { workspaceViewModel.setShowExploreSummaryStrip(it) },
+                                onExpandAll = { workspaceViewModel.expandAllNodes() },
+                                onCollapseAll = { workspaceViewModel.collapseAllNodes() },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
         }

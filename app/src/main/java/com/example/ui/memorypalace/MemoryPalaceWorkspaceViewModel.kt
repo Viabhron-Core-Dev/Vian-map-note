@@ -41,10 +41,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class MemoryPalaceBottomTab(val label: String) {
-    EXPLORE("Explore"),
     LIST("List"),
-    SEARCH("Search"),
-    SETTINGS("Settings")
+    BUILDINGS("Buildings"),
+    TERRAIN("Terrain"),
+    MORE("More")
+}
+
+enum class MemoryPalaceMoreDestination {
+    HUB,
+    SEARCH,
+    SETTINGS
 }
 
 enum class MemoryPalaceCreateTarget(
@@ -196,7 +202,8 @@ data class MemoryPalaceCreateDialogState(
 )
 
 data class MemoryPalaceWorkspaceUiState(
-    val activeTab: MemoryPalaceBottomTab = MemoryPalaceBottomTab.EXPLORE,
+    val activeTab: MemoryPalaceBottomTab = MemoryPalaceBottomTab.BUILDINGS,
+    val moreDestination: MemoryPalaceMoreDestination = MemoryPalaceMoreDestination.HUB,
     val isLoading: Boolean = true,
     val hierarchy: MemoryPalaceHierarchySnapshot = MemoryPalaceHierarchySnapshot(
         areas = emptyList(),
@@ -918,6 +925,25 @@ class MemoryPalaceWorkspaceViewModel(
         _uiState.update {
             it.copy(
                 activeTab = tab,
+                showPlusMenu = false
+            )
+        }
+    }
+
+    fun openMoreDestination(destination: MemoryPalaceMoreDestination) {
+        _uiState.update {
+            it.copy(
+                activeTab = MemoryPalaceBottomTab.MORE,
+                moreDestination = destination,
+                showPlusMenu = false
+            )
+        }
+    }
+
+    fun navigateBackInMore() {
+        _uiState.update {
+            it.copy(
+                moreDestination = MemoryPalaceMoreDestination.HUB,
                 showPlusMenu = false
             )
         }

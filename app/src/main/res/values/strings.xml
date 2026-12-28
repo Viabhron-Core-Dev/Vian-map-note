@@ -323,11 +323,17 @@
     <string name="memory_palace_workspace_title">Memory Palace</string>
     <string name="memory_palace_return_to_map_cd">Return to Map</string>
 
-    <!-- Memory Palace Phase 3 Stage 3A Home UI -->
+    <!-- Memory Palace Phase 3 Stage 3A Home UI & MP-NAV-1 -->
     <string name="mp_tab_explore">Explore</string>
+    <string name="mp_tab_buildings">Buildings</string>
     <string name="mp_tab_list">List</string>
+    <string name="mp_tab_terrain">Terrain</string>
+    <string name="mp_tab_more">More</string>
     <string name="mp_tab_search">Search</string>
     <string name="mp_tab_settings">Settings</string>
+    <string name="mp_back_to_more_cd">Back to More</string>
+    <string name="mp_more_search_subtitle">Find Areas, Buildings, Floors, Rooms, Information records, and linked Notes.</string>
+    <string name="mp_more_settings_subtitle">Hierarchy display preferences and spatial storage standards.</string>
     <string name="mp_add_button_cd">Add space</string>
     <string name="mp_plus_menu_title">Add to Memory Palace</string>
     <string name="mp_explore_empty_title">No spaces yet</string>
@@ -336,11 +342,35 @@
     <string name="mp_list_linked_tasks_empty">No active Tasks linked in this scope yet. Link Tasks from inside a Room 3D view.</string>
     <string name="mp_list_linked_notes_title">Linked Notes</string>
     <string name="mp_list_linked_notes_empty">No active Notes linked in this scope yet. Link Notes from inside a Room 3D view.</string>
+    <string name="mp_list_checklist_badge">Checklist</string>
     <string name="mp_search_placeholder">Search spaces, information, linked notes…</string>
     <string name="mp_search_prompt_title">Search Memory Palace</string>
     <string name="mp_search_prompt_subtitle">Find Areas, Buildings, Floors, Rooms, Information records, and linked Notes.</string>
     <string name="mp_search_empty_title">No matching results</string>
     <string name="mp_search_empty_subtitle">Try another name, Information detail, or linked Note keyword.</string>
+
+    <!-- Custom Maps Landing UI (CM-UI-1) -->
+    <string name="mp_custom_maps_title">Custom Maps</string>
+    <string name="mp_custom_maps_subtitle">Create standalone 2D map projects from a blank grid, an image scan, or a Main Map region.</string>
+    <string name="mp_custom_maps_stage_badge">UI Preview · Creation Planned</string>
+    <string name="mp_custom_maps_planned_badge">Planned</string>
+    <string name="mp_custom_maps_create_section">Start a Custom Map</string>
+    <string name="mp_custom_maps_blank_title">Create from scratch</string>
+    <string name="mp_custom_maps_blank_type">Blank Grid</string>
+    <string name="mp_custom_maps_blank_desc">Start a blank 2D map project with an optional grid and scale. No real-world location or GPS required.</string>
+    <string name="mp_custom_maps_image_title">Upload map</string>
+    <string name="mp_custom_maps_image_type">Image Map</string>
+    <string name="mp_custom_maps_image_desc">Import a scan, sketch, photograph, or plan. Geographic calibration and control points will be a later step—images are not aligned automatically.</string>
+    <string name="mp_custom_maps_cutout_title">Select area</string>
+    <string name="mp_custom_maps_cutout_type">Main Map Cutout</string>
+    <string name="mp_custom_maps_cutout_desc">Create a Custom Map bounded by a selected geographic region from Main Map. Defines a project extent only—not an automatic offline tile download.</string>
+    <string name="mp_custom_maps_my_section">My Custom Maps</string>
+    <string name="mp_custom_maps_empty_title">No custom maps yet</string>
+    <string name="mp_custom_maps_empty_subtitle">Your saved Blank Grid, Image Map, and Main Map Cutout projects will appear here once creation and storage are implemented in a later stage.</string>
+    <string name="mp_custom_maps_intro_not_available">Not implemented yet in this stage. No project, file import, calibration, map cutout, or database record is created here.</string>
+    <string name="mp_custom_maps_intro_close">Close</string>
+    <string name="mp_custom_maps_open_action">Open</string>
+    <string name="mp_custom_maps_edit_action">Edit</string>
     <!-- Memory Palace: Read-only 3D Room Viewer (GLES 2.0) -->
     <string name="mp_3d_back_cd">Back to Memory Palace</string>
     <string name="mp_3d_back_action">Back to Memory Palace</string>

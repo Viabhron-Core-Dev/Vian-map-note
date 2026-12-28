@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -40,17 +41,23 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.outlined.Apartment
+import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terrain
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -119,8 +126,8 @@ private val MP_BAR_CONTENT_HEIGHT = 62.dp
 private val MP_CENTER_CRADLE_SPACER_WIDTH = 72.dp
 
 /**
- * Five-slot Notes-style sculpted Memory Palace bottom navigation bar:
- * Left: Explore | List   Center: Raised Teal + inside concave cradle   Right: Search | Settings
+ * Five-slot Notes-style sculpted Memory Palace bottom navigation bar (MP-NAV-1):
+ * Left: List | Buildings   Center: Raised Teal + inside concave cradle   Right: Terrain | More
  */
 @Composable
 fun MemoryPalaceFiveSlotBottomBar(
@@ -193,19 +200,6 @@ fun MemoryPalaceFiveSlotBottomBar(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MpBottomNavTabItem(
-                        label = stringResource(id = R.string.mp_tab_explore),
-                        icon = if (activeTab == MemoryPalaceBottomTab.EXPLORE) {
-                            Icons.Filled.Explore
-                        } else {
-                            Icons.Outlined.Explore
-                        },
-                        selected = activeTab == MemoryPalaceBottomTab.EXPLORE,
-                        testTag = "mp_bottom_nav_explore",
-                        onClick = { onSelectTab(MemoryPalaceBottomTab.EXPLORE) },
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    MpBottomNavTabItem(
                         label = stringResource(id = R.string.mp_tab_list),
                         icon = if (activeTab == MemoryPalaceBottomTab.LIST) {
                             Icons.AutoMirrored.Filled.ListAlt
@@ -218,31 +212,44 @@ fun MemoryPalaceFiveSlotBottomBar(
                         modifier = Modifier.weight(1f)
                     )
 
+                    MpBottomNavTabItem(
+                        label = stringResource(id = R.string.mp_tab_buildings),
+                        icon = if (activeTab == MemoryPalaceBottomTab.BUILDINGS) {
+                            Icons.Filled.Apartment
+                        } else {
+                            Icons.Outlined.Apartment
+                        },
+                        selected = activeTab == MemoryPalaceBottomTab.BUILDINGS,
+                        testTag = "mp_bottom_nav_buildings",
+                        onClick = { onSelectTab(MemoryPalaceBottomTab.BUILDINGS) },
+                        modifier = Modifier.weight(1f)
+                    )
+
                     Spacer(modifier = Modifier.width(MP_CENTER_CRADLE_SPACER_WIDTH))
 
                     MpBottomNavTabItem(
-                        label = stringResource(id = R.string.mp_tab_search),
-                        icon = if (activeTab == MemoryPalaceBottomTab.SEARCH) {
-                            Icons.Filled.Search
+                        label = stringResource(id = R.string.mp_tab_terrain),
+                        icon = if (activeTab == MemoryPalaceBottomTab.TERRAIN) {
+                            Icons.Filled.Terrain
                         } else {
-                            Icons.Outlined.Search
+                            Icons.Outlined.Terrain
                         },
-                        selected = activeTab == MemoryPalaceBottomTab.SEARCH,
-                        testTag = "mp_bottom_nav_search",
-                        onClick = { onSelectTab(MemoryPalaceBottomTab.SEARCH) },
+                        selected = activeTab == MemoryPalaceBottomTab.TERRAIN,
+                        testTag = "mp_bottom_nav_terrain",
+                        onClick = { onSelectTab(MemoryPalaceBottomTab.TERRAIN) },
                         modifier = Modifier.weight(1f)
                     )
 
                     MpBottomNavTabItem(
-                        label = stringResource(id = R.string.mp_tab_settings),
-                        icon = if (activeTab == MemoryPalaceBottomTab.SETTINGS) {
-                            Icons.Filled.Settings
+                        label = stringResource(id = R.string.mp_tab_more),
+                        icon = if (activeTab == MemoryPalaceBottomTab.MORE) {
+                            Icons.Filled.MoreHoriz
                         } else {
-                            Icons.Outlined.Settings
+                            Icons.Outlined.MoreHoriz
                         },
-                        selected = activeTab == MemoryPalaceBottomTab.SETTINGS,
-                        testTag = "mp_bottom_nav_settings",
-                        onClick = { onSelectTab(MemoryPalaceBottomTab.SETTINGS) },
+                        selected = activeTab == MemoryPalaceBottomTab.MORE,
+                        testTag = "mp_bottom_nav_more",
+                        onClick = { onSelectTab(MemoryPalaceBottomTab.MORE) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -282,7 +289,7 @@ private fun MpBottomNavTabItem(
 ) {
     val contentColor = if (selected) MpTealAccent else MpBottomBarInactiveContent
 
-    Box(
+    Column(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
@@ -290,13 +297,24 @@ private fun MpBottomNavTabItem(
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag(testTag),
-        contentAlignment = Alignment.Center
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = contentColor,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1309,7 +1327,10 @@ fun MemoryPalaceListContent(
                             selected = uiState.listScope == scope,
                             onClick = { onSelectScope(scope) },
                             label = { Text(scope.displayLabel, maxLines = 1) },
-                            modifier = Modifier.testTag("mp_list_scope_chip_$idx"),
+                            modifier = Modifier
+                                .widthIn(min = 48.dp)
+                                .heightIn(min = 48.dp)
+                                .testTag("mp_list_scope_chip_$idx"),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MpTealSoft,
                                 selectedLabelColor = MpTealAccent
@@ -1323,7 +1344,125 @@ fun MemoryPalaceListContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Section 1: Linked Tasks (strictly first)
+        // Section 1: Linked Notes (strictly first per MP-NAV-1)
+        LinkedListSectionContainer(
+            title = "${stringResource(id = R.string.mp_list_linked_notes_title)} (${linkedNotes.size})",
+            subtitle = "Scope: ${uiState.listScope.displayLabel}",
+            icon = Icons.Outlined.Description,
+            cardTag = "mp_list_section_linked_notes"
+        ) {
+            if (linkedNotes.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.mp_list_linked_notes_empty),
+                    fontSize = 13.sp,
+                    color = TextDarkSecondary,
+                    lineHeight = 18.sp
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    linkedNotes.forEach { note ->
+                        Surface(
+                            color = SurfaceOffWhite,
+                            border = BorderStroke(0.75.dp, SurfaceBorderLight),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("mp_list_note_item_${note.linkId}")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = note.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextDarkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (note.isChecklist) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Surface(
+                                            color = MpTealSoft,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier.testTag("mp_list_note_checklist_badge_${note.linkId}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.CheckBox,
+                                                    contentDescription = stringResource(id = R.string.mp_list_checklist_badge),
+                                                    tint = MpTealAccent,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = stringResource(id = R.string.mp_list_checklist_badge),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MpTealAccent
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (note.previewText.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = note.previewText,
+                                        fontSize = 12.sp,
+                                        color = TextDarkSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${note.ancestryPath} · ${note.elementLabel}",
+                                    fontSize = 12.sp,
+                                    color = MpTealAccent
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onOpenRoom3dView(note.roomId, note.roomName) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mp_list_note_room_3d_${note.linkId}")
+                                    ) {
+                                        Text("Room 3D", fontSize = 12.sp, color = TextDarkSecondary)
+                                    }
+                                    Button(
+                                        onClick = { onOpenLinkedNote(note.targetId) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("mp_list_open_note_${note.targetId}")
+                                    ) {
+                                        Text("Open Note", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Section 2: Linked Tasks (strictly second per MP-NAV-1)
         LinkedListSectionContainer(
             title = "${stringResource(id = R.string.mp_list_linked_tasks_title)} (${linkedTasks.size})",
             subtitle = "Scope: ${uiState.listScope.displayLabel}",
@@ -1400,90 +1539,6 @@ fun MemoryPalaceListContent(
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Open Room 3D", fontSize = 12.sp, color = TextDarkSecondary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Section 2: Linked Notes (strictly second)
-        LinkedListSectionContainer(
-            title = "${stringResource(id = R.string.mp_list_linked_notes_title)} (${linkedNotes.size})",
-            subtitle = "Scope: ${uiState.listScope.displayLabel}",
-            icon = Icons.Outlined.Description,
-            cardTag = "mp_list_section_linked_notes"
-        ) {
-            if (linkedNotes.isEmpty()) {
-                Text(
-                    text = stringResource(id = R.string.mp_list_linked_notes_empty),
-                    fontSize = 13.sp,
-                    color = TextDarkSecondary,
-                    lineHeight = 18.sp
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    linkedNotes.forEach { note ->
-                        Surface(
-                            color = SurfaceOffWhite,
-                            border = BorderStroke(0.75.dp, SurfaceBorderLight),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("mp_list_note_item_${note.linkId}")
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = note.title,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TextDarkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (note.previewText.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = note.previewText,
-                                        fontSize = 12.sp,
-                                        color = TextDarkSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "${note.ancestryPath} · ${note.elementLabel}",
-                                    fontSize = 12.sp,
-                                    color = MpTealAccent
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { onOpenRoom3dView(note.roomId, note.roomName) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("mp_list_note_room_3d_${note.linkId}")
-                                    ) {
-                                        Text("Room 3D", fontSize = 12.sp, color = TextDarkSecondary)
-                                    }
-                                    Button(
-                                        onClick = { onOpenLinkedNote(note.targetId) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("mp_list_open_note_${note.targetId}")
-                                    ) {
-                                        Text("Open Note", fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -1865,7 +1920,7 @@ fun MemoryPalaceSettingsContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Auto-expand newly created spaces", fontSize = 14.sp, color = TextDarkPrimary)
                         Text(
-                            text = "Opens parent and newly added branches in Explore.",
+                            text = "Opens parent and newly added branches in Buildings.",
                             fontSize = 12.sp,
                             color = TextDarkSecondary
                         )
@@ -1890,7 +1945,7 @@ fun MemoryPalaceSettingsContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Show hierarchy counts strip", fontSize = 14.sp, color = TextDarkPrimary)
                         Text(
-                            text = "Displays live Area/Building/Floor/Room counts at top of Explore.",
+                            text = "Displays live Area/Building/Floor/Room counts at top of Buildings.",
                             fontSize = 12.sp,
                             color = TextDarkSecondary
                         )
@@ -1909,7 +1964,7 @@ fun MemoryPalaceSettingsContent(
                         onClick = onExpandAll,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("mp_settings_expand_all")
                     ) {
                         Icon(
@@ -1925,7 +1980,7 @@ fun MemoryPalaceSettingsContent(
                         onClick = onCollapseAll,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("mp_settings_collapse_all")
                     ) {
                         Text("Collapse All", fontSize = 12.sp, color = TextDarkPrimary)
@@ -1971,5 +2026,105 @@ private fun SettingsSpecRow(label: String, value: String) {
             fontWeight = FontWeight.Medium,
             color = TextDarkPrimary
         )
+    }
+}
+
+/**
+ * Compact More hub (MP-NAV-1) routing to the existing Search and Settings screens while keeping
+ * More selected in the bottom bar.
+ */
+@Composable
+fun MemoryPalaceMoreHubContent(
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("mp_more_hub_content"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        MoreHubEntryCard(
+            title = stringResource(id = R.string.mp_tab_search),
+            subtitle = stringResource(id = R.string.mp_more_search_subtitle),
+            icon = Icons.Outlined.Search,
+            testTag = "mp_more_open_search",
+            onClick = onOpenSearch
+        )
+        MoreHubEntryCard(
+            title = stringResource(id = R.string.mp_tab_settings),
+            subtitle = stringResource(id = R.string.mp_more_settings_subtitle),
+            icon = Icons.Outlined.Settings,
+            testTag = "mp_more_open_settings",
+            onClick = onOpenSettings
+        )
+    }
+}
+
+@Composable
+private fun MoreHubEntryCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = SurfaceWhite,
+        border = BorderStroke(0.75.dp, SurfaceBorderLight),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MpTealSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MpTealAccent,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextDarkPrimary
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = TextDarkSecondary
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = TextDarkMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }

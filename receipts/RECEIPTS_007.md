@@ -404,3 +404,46 @@
   - Perform physical-device QA on Xiaomi Redmi A5 (3GB RAM) for touch targets, Help dialogs, Blueprint ↔ Room 3D / Floor 3D round-trips, and opening drag stability with the overlay feedback bar.
   - Optional later cleanup: remove unused `mp_3d_controls_hint`, `mp_3d_fp_controls_hint`, `mp_floor_3d_controls_hint` strings and stabilize `MapActivationSeamTest.ab1_04` `waitUntil` looper idling.
 
+## Entry 007-010
+- **Timestamp**: `2026-12-27T15:23:00Z`
+- **Summary of Request**: Implement MP-NAV-1 (Memory Palace four-tab navigation restructure) + CM-UI-1 (Custom Maps landing UI); UI/navigation stage only, DB v13 unchanged, stop after this stage.
+- **Exact Files Touched**:
+  - `app/src/main/res/values/strings.xml`
+  - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceViewModel.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/CustomMapsLandingScreen.kt` (new)
+  - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceWorkspaceComponents.kt`
+  - `app/src/main/java/com/example/ui/memorypalace/MemoryPalaceHostScreen.kt`
+  - `app/src/test/java/com/example/MemoryPalacePhase3WorkspaceTest.kt`
+  - `app/src/test/java/com/example/MemoryPalaceBuildingArea3dAndOverlaysTest.kt`
+  - `app/src/test/java/com/example/Floor3dSceneAndViewerTest.kt`
+  - `app/src/test/java/com/example/MemoryPalaceNavAndCustomMapsUiTest.kt` (new)
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_007.md`
+- **What Was Actually Done**:
+  - Replaced Memory Palace bottom bar tabs (`Explore | List | + | Search | Settings`) with `List | Buildings | + | Terrain | More` (`Buildings` default active tab; raised central `+` keeping exact 4 ordered items: `Area`, `Building`, `Floor`, `Room`).
+  - Added `MemoryPalaceMoreDestination` (`HUB`, `SEARCH`, `SETTINGS`), `openMoreDestination()`, `navigateBackInMore()`, and `MemoryPalaceMoreHubContent` (`Search`, `Settings`). Kept `More` selected in subpages, added `memory_palace_more_back_button` in TopAppBar, and wired `BackHandler`: `createDialog -> showPlusMenu -> More subpage (HUB) -> non-Buildings tab (BUILDINGS) -> onReturnToMap()`. Preserved `moreDestination`, `searchQuery`, expansion state, scope, and settings across tab switches.
+  - Reordered `MemoryPalaceListContent` strictly **1. Linked Notes**, **2. Linked Tasks** with `Checklist` badge on `note.isChecklist`. Caught `"All"` chip width `43.0.dp` via new UI test and added `widthIn(min = 48.dp)` to `mp_list_scope_chip_$idx`. Updated Settings copy (`Explore` -> `Buildings`) and raised `Expand All`/`Collapse All` to `48.dp`.
+  - Built 2D `CustomMapsLandingContent` (`Terrain` tab, top-bar title `Custom Maps`) with 3 planned creation cards (`Blank Grid`, `Image Map`, `Main Map Cutout`), Canvas thumbnails, honest planned intro dialogs (zero fake creation/import/calibration/cutout/DB records), and empty `My Custom Maps (0)` section (plus reserved `CustomMapProjectSummary` contract).
+  - Updated 3 existing test suites (no deleted/weakened assertions) and added `MemoryPalaceNavAndCustomMapsUiTest` (5 tests covering nav order, titles, touch targets, More hub/Back/state persistence, List Notes-first + checklist badge + canonical Note editor, Terrain cards/dialogs/empty state, and `CustomMapProjectSummary` contract).
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical Redmi A5 device, NO GitHub Actions CI run from container)**:
+    1. Initial targeted run (4 suites): 16/20 passed; all 4 failures were test-side assertions (`t05` returning to preserved `Settings` subpage, `nav02` `"Room · Lantern Room"` label, `nav03` clipped `getBoundsInRoot()` vs unclipped `positionInRoot.y`, `cm01` scrolled bounds). Fixed tests and re-ran `NavAndCustomMapsUi` + `BuildingArea3dAndOverlays` -> 9/10 passed; caught real `mp_list_scope_chip_0` width `43.0.dp` (`< 48.dp`) and fixed in `MemoryPalaceWorkspaceComponents.kt`.
+    2. Batch 1 (9 suites: `NavAndCustomMapsUi`, `Phase3Workspace`, `BuildingArea3dAndOverlays`, `Floor3dSceneAndViewer`, `InformationUi`, `SingleRoom3dCompletion`, `Stage1ABlueprintStability`, `Stage1BNavigationUsability`, `Room3dSceneBuilder`): **61/62** passed (1 transient failure in `MemoryPalaceStage1BNavigationUsabilityTest.nav_03` finding `blueprint_action_open_3d`).
+    3. Isolated rerun of `MemoryPalaceStage1BNavigationUsabilityTest`: **7/7 passed**.
+    4. Batch 2 (9 suites: `Phase1`, `Phase2Geometry`, `Phase2RepositoryAndMigration`, `Phase2ViewModelAndUi`, `Phase3BOpeningMovement`, `Phase3CFurniture`, `V12Foundation`, `LogKeeperDiagnostics`, `ExampleUnitTest`): **122/122 passed**.
+    5. Batch 3 (9 suites: `CalendarTab`, `ExpenseFunctional`, `ExpenseTabUi`, `HabitsFunctional`, `HabitsTabFoundation`, `MapActivationSeam`, `NotesStage1`, `PoiCategoryHighlight`, `SystemInsetsUi`): **146/146 passed**.
+    6. Combined verified unique test total: **27/27 suites, 330/330 tests passed** (`0` failures on verified runs).
+    7. `./gradlew :app:lintDebug :app:assembleDebug --console=plain`: `BUILD SUCCESSFUL`; lint **0 errors, 78 warnings** (1 new `UnusedResources` warning for retained `R.string.mp_tab_explore`; 0 warnings in edited/new `.kt` files); APK `app/build/outputs/apk/debug/app-debug.apk` = **`78,067,643` bytes**.
+    8. Verified `app/schemas/com.example.data.db.AppDatabase/` contains exact 10 files: `4.json`..`13.json`.
+- **Deviations & Why**:
+  - Container lacks `.git`, so baseline commit `447cdde4040ed0668e86719df42007a4427934b7` could not be verified via `git` and changes cannot be committed/pushed from container.
+  - System-managed `./debug.keystore`, `./debug.keystore.base64`, and `./.env` (1 byte) exist at workspace root and were left untouched per platform rule.
+  - Canonical Tasks owner workflow in `MemoryPalaceListContent` was left unchanged (only `Open Note` and `Room 3D` actions exist today); no `HabitsViewModel` hook was invented inside `MemoryPalaceHostScreen` to keep MP-NAV-1 strictly scoped.
+  - Pre-existing `R.string.mp_tab_explore` string and unused `Explore` icon imports in `MemoryPalaceWorkspaceComponents.kt` were retained to avoid unprompted deletions.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio settings to run GitHub Actions CI.
+  - Physical-device QA on Xiaomi Redmi A5 (3GB RAM) remains pending.
+  - Future Custom Maps engine stages (Blank Grid creation/editor, Image Map import/calibration, Main Map Cutout extent picker, persistence) are intentionally not started.
+  - Optional later cleanup: remove unused `R.string.mp_tab_explore` and stabilize occasional Robolectric timing flake in `MemoryPalaceStage1BNavigationUsabilityTest.nav_03`.
+
+

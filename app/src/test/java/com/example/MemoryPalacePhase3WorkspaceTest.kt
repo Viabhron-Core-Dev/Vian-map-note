@@ -112,18 +112,26 @@ class MemoryPalacePhase3WorkspaceTest {
 
         composeRule.onNodeWithTag("memory_palace_workspace_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("memory_palace_return_to_map_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("mp_bottom_nav_explore").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithTag("mp_bottom_nav_list").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithTag("mp_bottom_nav_buildings").assertIsDisplayed().assertIsSelected()
         composeRule.onNodeWithTag("mp_bottom_nav_add").assertIsDisplayed()
-        composeRule.onNodeWithTag("mp_bottom_nav_search").assertIsDisplayed().assertIsNotSelected()
-        composeRule.onNodeWithTag("mp_bottom_nav_settings").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithTag("mp_bottom_nav_terrain").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithTag("mp_bottom_nav_more").assertIsDisplayed().assertIsNotSelected()
+
+        // Verify exact horizontal order: List | Buildings | + | Terrain | More
+        val listLeft = composeRule.onNodeWithTag("mp_bottom_nav_list").getBoundsInRoot().left
+        val buildingsLeft = composeRule.onNodeWithTag("mp_bottom_nav_buildings").getBoundsInRoot().left
+        val addLeft = composeRule.onNodeWithTag("mp_bottom_nav_add").getBoundsInRoot().left
+        val terrainLeft = composeRule.onNodeWithTag("mp_bottom_nav_terrain").getBoundsInRoot().left
+        val moreLeft = composeRule.onNodeWithTag("mp_bottom_nav_more").getBoundsInRoot().left
+        assertTrue(listLeft < buildingsLeft && buildingsLeft < addLeft && addLeft < terrainLeft && terrainLeft < moreLeft)
 
         // Obsolete placeholder tabs must not exist
         assertTrue(composeRule.onAllNodesWithText("Overview").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("Placemarks").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("Routes").fetchSemanticsNodes().isEmpty())
 
-        // Honest empty Explore state
+        // Honest empty Buildings state
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_explore_empty_state").fetchSemanticsNodes().isNotEmpty()
         }
@@ -135,19 +143,36 @@ class MemoryPalacePhase3WorkspaceTest {
             composeRule.onAllNodesWithTag("mp_list_tab_content").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("mp_bottom_nav_list").assertIsSelected()
-        composeRule.onNodeWithTag("mp_bottom_nav_explore").assertIsNotSelected()
+        composeRule.onNodeWithTag("mp_bottom_nav_buildings").assertIsNotSelected()
 
-        composeRule.onNodeWithTag("mp_bottom_nav_search").performClick()
+        composeRule.onNodeWithTag("mp_bottom_nav_terrain").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_terrain_tab_content").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_bottom_nav_terrain").assertIsSelected()
+
+        composeRule.onNodeWithTag("mp_bottom_nav_more").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_more_hub_content").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_bottom_nav_more").assertIsSelected()
+
+        composeRule.onNodeWithTag("mp_more_open_search").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_search_tab_content").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("mp_bottom_nav_search").assertIsSelected()
+        composeRule.onNodeWithTag("mp_bottom_nav_more").assertIsSelected()
 
-        composeRule.onNodeWithTag("mp_bottom_nav_settings").performClick()
+        composeRule.onNodeWithTag("memory_palace_more_back_button").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_more_hub_content").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithTag("mp_more_open_settings").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_settings_tab_content").fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithTag("mp_bottom_nav_settings").assertIsSelected()
+        composeRule.onNodeWithTag("mp_bottom_nav_more").assertIsSelected()
 
         assertFalse("Memory Palace must not initialize MapLibre", MapLibre.hasInstance())
     }
@@ -279,14 +304,18 @@ class MemoryPalacePhase3WorkspaceTest {
             composeRule.onAllNodesWithTag("mp_building_node_$buildingId").fetchSemanticsNodes().isEmpty()
         }
 
-        // Settings Expand All and Summary strip toggle genuinely affect Explore
-        composeRule.onNodeWithTag("mp_bottom_nav_settings").performClick()
+        // Settings Expand All and Summary strip toggle genuinely affect Buildings (via More -> Settings)
+        composeRule.onNodeWithTag("mp_bottom_nav_more").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_more_open_settings").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_more_open_settings").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_settings_expand_all").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("mp_settings_summary_strip_switch").performClick()
         composeRule.onNodeWithTag("mp_settings_expand_all").performClick()
-        composeRule.onNodeWithTag("mp_bottom_nav_explore").performClick()
+        composeRule.onNodeWithTag("mp_bottom_nav_buildings").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_explore_tree").fetchSemanticsNodes().isNotEmpty() &&
                 composeRule.onAllNodesWithContentDescription("Collapse Ground Floor").fetchSemanticsNodes().isNotEmpty()
@@ -373,18 +402,22 @@ class MemoryPalacePhase3WorkspaceTest {
 
         setWorkspaceContent()
 
-        // List tab: scope selector + Linked Tasks strictly above Linked Notes
+        // List tab: scope selector + Linked Notes strictly above Linked Tasks (MP-NAV-1)
         composeRule.onNodeWithTag("mp_bottom_nav_list").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_list_tab_content").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("mp_list_scope_selector").assertIsDisplayed()
-        val tasksTop = composeRule.onNodeWithTag("mp_list_section_linked_tasks").getBoundsInRoot().top
         val notesTop = composeRule.onNodeWithTag("mp_list_section_linked_notes").getBoundsInRoot().top
-        assertTrue("Linked Tasks must appear before Linked Notes", tasksTop < notesTop)
+        val tasksTop = composeRule.onNodeWithTag("mp_list_section_linked_tasks").getBoundsInRoot().top
+        assertTrue("Linked Notes must appear before Linked Tasks", notesTop < tasksTop)
 
-        // Search tab: matches room with ancestry path and opens Blueprint directly
-        composeRule.onNodeWithTag("mp_bottom_nav_search").performClick()
+        // Search (via More hub): matches room with ancestry path and opens Blueprint directly
+        composeRule.onNodeWithTag("mp_bottom_nav_more").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_more_open_search").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_more_open_search").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_search_tab_content").fetchSemanticsNodes().isNotEmpty()
         }

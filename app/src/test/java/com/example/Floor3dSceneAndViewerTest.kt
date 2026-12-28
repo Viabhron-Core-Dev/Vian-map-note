@@ -317,8 +317,12 @@ class Floor3dSceneAndViewerTest {
             composeRule.onAllNodesWithTag("mp_open_floor_3d_$floorId").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Floor 3D can also be launched from Search tab while Room 2D/3D buttons remain intact
-        composeRule.onNodeWithTag("mp_bottom_nav_search").performClick()
+        // Floor 3D can also be launched from Search (via More hub) while Room 2D/3D buttons remain intact
+        composeRule.onNodeWithTag("mp_bottom_nav_more").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_more_open_search").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_more_open_search").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_search_input").fetchSemanticsNodes().isNotEmpty()
         }
@@ -335,8 +339,8 @@ class Floor3dSceneAndViewerTest {
             composeRule.onAllNodesWithTag("mp_search_tab_content").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Switch back to Explore, expand the Floor node, and confirm single-room 3D + Blueprint actions still exist
-        composeRule.onNodeWithTag("mp_bottom_nav_explore").performClick()
+        // Switch back to Buildings, expand the Floor node, and confirm single-room 3D + Blueprint actions still exist
+        composeRule.onNodeWithTag("mp_bottom_nav_buildings").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_floor_node_$floorId").fetchSemanticsNodes().isNotEmpty()
         }

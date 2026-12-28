@@ -666,8 +666,12 @@ class MemoryPalaceBuildingArea3dAndOverlaysTest {
             composeRule.onAllNodesWithTag("mp_explore_tree").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Settings shows accurate active GLES 2.0 renderer string (no Planned Phase 7/6 text)
-        composeRule.onNodeWithTag("mp_bottom_nav_settings").performClick()
+        // Settings (via More hub) shows accurate active GLES 2.0 renderer string (no Planned Phase 7/6 text)
+        composeRule.onNodeWithTag("mp_bottom_nav_more").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_more_open_settings").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_more_open_settings").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_settings_standards_card").fetchSemanticsNodes().isNotEmpty()
         }
@@ -676,15 +680,15 @@ class MemoryPalaceBuildingArea3dAndOverlaysTest {
             .assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Inactive (Planned Phase 7)").fetchSemanticsNodes().isEmpty())
 
-        // List tab: Linked Tasks strictly before Linked Notes; real Note & Task shown; Open Note works
+        // List tab: Linked Notes strictly before Linked Tasks (MP-NAV-1); real Note & Task shown; Open Note works
         composeRule.onNodeWithTag("mp_bottom_nav_list").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_list_task_item_${taskLink.id}").fetchSemanticsNodes().isNotEmpty() &&
                 composeRule.onAllNodesWithTag("mp_list_note_item_${noteLink.id}").fetchSemanticsNodes().isNotEmpty()
         }
-        val tasksTop = composeRule.onNodeWithTag("mp_list_section_linked_tasks").fetchSemanticsNode().positionInRoot.y
         val notesTop = composeRule.onNodeWithTag("mp_list_section_linked_notes").fetchSemanticsNode().positionInRoot.y
-        assertTrue("Expected Linked Tasks ($tasksTop) above Linked Notes ($notesTop)", tasksTop < notesTop)
+        val tasksTop = composeRule.onNodeWithTag("mp_list_section_linked_tasks").fetchSemanticsNode().positionInRoot.y
+        assertTrue("Expected Linked Notes ($notesTop) above Linked Tasks ($tasksTop)", notesTop < tasksTop)
         composeRule.onNodeWithText("Restock Lanterns").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(secretNoteTitle).performScrollTo().assertIsDisplayed()
 
@@ -700,8 +704,16 @@ class MemoryPalaceBuildingArea3dAndOverlaysTest {
             composeRule.onAllNodesWithTag("mp_list_tab_content").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Search tab: finds Information by body & launches exact Information screen
-        composeRule.onNodeWithTag("mp_bottom_nav_search").performClick()
+        // Returning to More preserves the active Settings subpage; Back returns to More hub -> open Search
+        composeRule.onNodeWithTag("mp_bottom_nav_more").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("memory_palace_more_back_button").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("memory_palace_more_back_button").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_more_open_search").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_more_open_search").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_search_input").fetchSemanticsNodes().isNotEmpty()
         }
