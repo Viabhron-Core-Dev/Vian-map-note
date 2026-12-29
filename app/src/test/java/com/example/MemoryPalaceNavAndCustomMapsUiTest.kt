@@ -189,16 +189,20 @@ class MemoryPalaceNavAndCustomMapsUiTest {
         // Both TopAppBar title and landing header show "Custom Maps"
         assertTrue(composeRule.onAllNodesWithText("Custom Maps").fetchSemanticsNodes().isNotEmpty())
 
-        // Central + menu preserves exact 4 ordered creation items
+        // Central + menu preserves exact 4 structural options followed by 3 Terrain map options
         composeRule.onNodeWithTag("mp_bottom_nav_add").performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_plus_menu_dialog").fetchSemanticsNodes().isNotEmpty()
         }
-        val areaTop = composeRule.onNodeWithTag("mp_plus_add_area").getBoundsInRoot().top
-        val buildingTop = composeRule.onNodeWithTag("mp_plus_add_building").getBoundsInRoot().top
-        val floorTop = composeRule.onNodeWithTag("mp_plus_add_floor").getBoundsInRoot().top
-        val roomTop = composeRule.onNodeWithTag("mp_plus_add_room").getBoundsInRoot().top
-        assertTrue(areaTop < buildingTop && buildingTop < floorTop && floorTop < roomTop)
+        composeRule.onNodeWithTag("mp_plus_group_building_structure").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_area").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_building").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_floor").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_room").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_group_terrain_maps").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_terrain_blank_grid").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_terrain_image_map").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_terrain_cutout").performScrollTo().assertIsDisplayed()
         assertFalse(MapLibre.hasInstance())
     }
 
@@ -362,7 +366,7 @@ class MemoryPalaceNavAndCustomMapsUiTest {
     }
 
     @Test
-    fun cm01_terrainCustomMapsLandingCardsOpenHonestPlannedDialogsAndEmptyStateHasNoFakeProjects() {
+    fun cm01_terrainShowsMyCustomMapsDirectlyAndUnifiedPlusMenuHostsTerrainOptions() {
         setHostContent()
 
         composeRule.onNodeWithTag("mp_bottom_nav_terrain").performClick()
@@ -370,26 +374,71 @@ class MemoryPalaceNavAndCustomMapsUiTest {
             composeRule.onAllNodesWithTag("mp_terrain_tab_content").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Three distinct creation cards in vertical order with honest Planned badges
-        val blankTag = "mp_custom_map_create_blank_grid"
-        val imageTag = "mp_custom_map_create_image_map"
-        val cutoutTag = "mp_custom_map_create_cutout"
+        // Old three-card landing page and preview header are removed from Terrain tab
+        assertTrue(composeRule.onAllNodesWithTag("mp_custom_maps_header").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("mp_custom_map_create_blank_grid").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("mp_custom_map_create_image_map").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithTag("mp_custom_map_create_cutout").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Start a Custom Map").fetchSemanticsNodes().isEmpty())
 
-        composeRule.onNodeWithTag(blankTag).performScrollTo().assertIsDisplayed()
-        assertMinTouchTarget48dp(blankTag)
-        composeRule.onNodeWithTag(imageTag).performScrollTo().assertIsDisplayed()
-        assertMinTouchTarget48dp(imageTag)
-        composeRule.onNodeWithTag(cutoutTag).performScrollTo().assertIsDisplayed()
-        assertMinTouchTarget48dp(cutoutTag)
+        // My Custom Maps shows compact empty state (0) and zero fake project cards
+        composeRule.onNodeWithTag("mp_custom_maps_empty_state").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("My Custom Maps (0)").performScrollTo().assertIsDisplayed()
 
-        val blankTop = composeRule.onNodeWithTag(blankTag).fetchSemanticsNode().positionInRoot.y
-        val imageTop = composeRule.onNodeWithTag(imageTag).fetchSemanticsNode().positionInRoot.y
-        val cutoutTop = composeRule.onNodeWithTag(cutoutTag).fetchSemanticsNode().positionInRoot.y
-        assertTrue(blankTop < imageTop && imageTop < cutoutTop)
+        // Unified central + menu lists Building structure (4) then Terrain maps (3) in exact order
+        val structTags = listOf(
+            "mp_plus_add_area",
+            "mp_plus_add_building",
+            "mp_plus_add_floor",
+            "mp_plus_add_room"
+        )
+        val terrainTags = listOf(
+            "mp_plus_terrain_blank_grid",
+            "mp_plus_terrain_image_map",
+            "mp_plus_terrain_cutout"
+        )
 
-        // Each card opens an honest planned-intro dialog and dismissing creates zero fake projects
-        listOf(blankTag, imageTag, cutoutTag).forEach { cardTag ->
-            composeRule.onNodeWithTag(cardTag).performScrollTo().performClick()
+        composeRule.onNodeWithTag("mp_bottom_nav_add").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_plus_menu_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_plus_group_building_structure").performScrollTo().assertIsDisplayed()
+        structTags.forEach { tag ->
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+            assertMinTouchTarget48dp(tag)
+        }
+        composeRule.onNodeWithTag("mp_plus_group_terrain_maps").performScrollTo().assertIsDisplayed()
+        terrainTags.forEach { tag ->
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+            assertMinTouchTarget48dp(tag)
+        }
+
+        val orderedPositions = (
+            listOf("mp_plus_group_building_structure") +
+                structTags +
+                listOf("mp_plus_group_terrain_maps") +
+                terrainTags
+            ).map { tag ->
+            composeRule.onNodeWithTag(tag).fetchSemanticsNode().positionInRoot.y
+        }
+        for (i in 0 until orderedPositions.lastIndex) {
+            assertTrue(
+                "Expected menu item $i (${orderedPositions[i]}) above ${i + 1} (${orderedPositions[i + 1]})",
+                orderedPositions[i] < orderedPositions[i + 1]
+            )
+        }
+        composeRule.onNodeWithText("Cancel").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_plus_menu_dialog").fetchSemanticsNodes().isEmpty()
+        }
+
+        // Each Terrain menu option opens an honest Planned dialog without creating fake projects
+        terrainTags.forEach { tag ->
+            composeRule.onNodeWithTag("mp_bottom_nav_add").performClick()
+            waitForUiCondition {
+                composeRule.onAllNodesWithTag("mp_plus_menu_dialog").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag(tag).performScrollTo().performClick()
             waitForUiCondition {
                 composeRule.onAllNodesWithTag("mp_custom_map_intro_dialog").fetchSemanticsNodes().isNotEmpty()
             }
@@ -401,8 +450,36 @@ class MemoryPalaceNavAndCustomMapsUiTest {
             }
         }
 
-        // My Custom Maps section shows honest empty state (0) and zero fake project cards
-        composeRule.onNodeWithTag("mp_custom_maps_empty_state").performScrollTo().assertIsDisplayed()
+        // System Back also dismisses an open planned Terrain dialog cleanly
+        composeRule.onNodeWithTag("mp_bottom_nav_add").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_plus_menu_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_plus_terrain_blank_grid").performScrollTo().performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_custom_map_intro_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        pressSystemBack()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_custom_map_intro_dialog").fetchSemanticsNodes().isEmpty()
+        }
+
+        // Original structural option (Add Room) still opens its real entity creation dialog
+        composeRule.onNodeWithTag("mp_bottom_nav_add").performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_plus_menu_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("mp_plus_add_room").performScrollTo().performClick()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_create_entity_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("New Room").assertIsDisplayed()
+        pressSystemBack()
+        waitForUiCondition {
+            composeRule.onAllNodesWithTag("mp_create_entity_dialog").fetchSemanticsNodes().isEmpty()
+        }
+
+        // Still zero fake custom maps and MapLibre never instantiated
         composeRule.onNodeWithText("My Custom Maps (0)").performScrollTo().assertIsDisplayed()
         assertFalse(MapLibre.hasInstance())
     }

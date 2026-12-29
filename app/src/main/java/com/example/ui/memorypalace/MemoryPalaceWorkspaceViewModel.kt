@@ -223,6 +223,7 @@ data class MemoryPalaceWorkspaceUiState(
     val searchQuery: String = "",
     val showPlusMenu: Boolean = false,
     val createDialog: MemoryPalaceCreateDialogState? = null,
+    val terrainIntroType: CustomMapCreationType? = null,
     val autoExpandCreatedNodes: Boolean = true,
     val showExploreSummaryStrip: Boolean = true,
     val errorMessage: String? = null,
@@ -1045,6 +1046,19 @@ class MemoryPalaceWorkspaceViewModel(
 
     fun dismissPlusMenu() {
         _uiState.update { it.copy(showPlusMenu = false) }
+    }
+
+    fun openTerrainIntro(type: CustomMapCreationType) {
+        _uiState.update {
+            it.copy(
+                showPlusMenu = false,
+                terrainIntroType = type
+            )
+        }
+    }
+
+    fun dismissTerrainIntro() {
+        _uiState.update { it.copy(terrainIntroType = null) }
     }
 
     fun openCreateDialog(target: MemoryPalaceCreateTarget) {

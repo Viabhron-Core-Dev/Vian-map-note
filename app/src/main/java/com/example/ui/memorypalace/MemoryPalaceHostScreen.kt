@@ -522,6 +522,7 @@ fun MemoryPalaceHostScreen(
 
     BackHandler {
         when {
+            uiState.terrainIntroType != null -> workspaceViewModel.dismissTerrainIntro()
             uiState.createDialog != null -> workspaceViewModel.dismissCreateDialog()
             uiState.showPlusMenu -> workspaceViewModel.dismissPlusMenu()
             isMoreSubpage -> workspaceViewModel.navigateBackInMore()
@@ -720,7 +721,16 @@ fun MemoryPalaceHostScreen(
     if (uiState.showPlusMenu) {
         MemoryPalacePlusMenuDialog(
             onSelectTarget = { workspaceViewModel.openCreateDialog(it) },
+            onSelectTerrainType = { workspaceViewModel.openTerrainIntro(it) },
             onDismiss = { workspaceViewModel.dismissPlusMenu() }
+        )
+    }
+
+    val activeTerrainIntro = uiState.terrainIntroType
+    if (activeTerrainIntro != null) {
+        CustomMapPlannedIntroDialog(
+            type = activeTerrainIntro,
+            onDismiss = { workspaceViewModel.dismissTerrainIntro() }
         )
     }
 

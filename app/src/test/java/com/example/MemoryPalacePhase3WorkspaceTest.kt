@@ -186,15 +186,15 @@ class MemoryPalacePhase3WorkspaceTest {
             composeRule.onAllNodesWithTag("mp_plus_menu_dialog").fetchSemanticsNodes().isNotEmpty()
         }
 
-        composeRule.onNodeWithTag("mp_plus_add_area").assertIsDisplayed()
-        composeRule.onNodeWithTag("mp_plus_add_building").assertIsDisplayed()
-        composeRule.onNodeWithTag("mp_plus_add_floor").assertIsDisplayed()
-        composeRule.onNodeWithTag("mp_plus_add_room").assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_area").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_building").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_floor").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("mp_plus_add_room").performScrollTo().assertIsDisplayed()
 
-        val areaTop = composeRule.onNodeWithTag("mp_plus_add_area").getBoundsInRoot().top
-        val buildingTop = composeRule.onNodeWithTag("mp_plus_add_building").getBoundsInRoot().top
-        val floorTop = composeRule.onNodeWithTag("mp_plus_add_floor").getBoundsInRoot().top
-        val roomTop = composeRule.onNodeWithTag("mp_plus_add_room").getBoundsInRoot().top
+        val areaTop = composeRule.onNodeWithTag("mp_plus_add_area").fetchSemanticsNode().positionInRoot.y
+        val buildingTop = composeRule.onNodeWithTag("mp_plus_add_building").fetchSemanticsNode().positionInRoot.y
+        val floorTop = composeRule.onNodeWithTag("mp_plus_add_floor").fetchSemanticsNode().positionInRoot.y
+        val roomTop = composeRule.onNodeWithTag("mp_plus_add_room").fetchSemanticsNode().positionInRoot.y
 
         assertTrue(areaTop < buildingTop)
         assertTrue(buildingTop < floorTop)
@@ -203,7 +203,7 @@ class MemoryPalacePhase3WorkspaceTest {
         assertTrue(composeRule.onAllNodesWithText("Add Fixture").fetchSemanticsNodes().isEmpty())
 
         // Open Add Building when no Areas exist -> explains standalone fallback honestly & blocks blank name
-        composeRule.onNodeWithTag("mp_plus_add_building").performClick()
+        composeRule.onNodeWithTag("mp_plus_add_building").performScrollTo().performClick()
         waitForUiCondition {
             composeRule.onAllNodesWithTag("mp_create_entity_dialog").fetchSemanticsNodes().isNotEmpty()
         }

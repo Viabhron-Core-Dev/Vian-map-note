@@ -81,7 +81,7 @@ fun NotesListContent(
             Icon(
                 imageVector = if (isSearching) Icons.Outlined.SearchOff else Icons.Outlined.Description,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = NotesSkyPalette.SelectedContent,
                 modifier = Modifier.size(48.dp)
             )
             Spacer(modifier = Modifier.height(14.dp))
@@ -112,7 +112,10 @@ fun NotesListContent(
                     onClick = onClearSearch,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(text = stringResource(id = R.string.notes_search_clear))
+                    Text(
+                        text = stringResource(id = R.string.notes_search_clear),
+                        color = NotesSkyPalette.SelectedContent
+                    )
                 }
             }
         }
@@ -155,7 +158,7 @@ private fun NoteListRow(
     onLongClick: () -> Unit
 ) {
     val rowBg = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        NotesSkyPalette.SoftSurface.copy(alpha = 0.78f)
     } else {
         note.color.listBackground
     }
@@ -186,7 +189,7 @@ private fun NoteListRow(
             Icon(
                 imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                 contentDescription = if (isSelected) "Selected" else "Not selected",
-                tint = if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFF64748B),
+                tint = if (isSelected) NotesSkyPalette.SelectedContent else Color(0xFF64748B),
                 modifier = Modifier
                     .padding(start = 12.dp)
                     .size(22.dp)
@@ -262,10 +265,14 @@ fun NotesMultiSelectBottomBar(
                     Icon(
                         imageVector = Icons.Outlined.Palette,
                         contentDescription = null,
+                        tint = NotesSkyPalette.SelectedContent,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(id = R.string.notes_bulk_change_color))
+                    Text(
+                        text = stringResource(id = R.string.notes_bulk_change_color),
+                        color = NotesSkyPalette.SelectedContent
+                    )
                 }
 
                 TextButton(

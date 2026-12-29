@@ -64,6 +64,25 @@ import com.example.R
 import com.example.data.notes.NoteColor
 import kotlin.math.abs
 
+/**
+ * Light sky-blue workspace chrome palette exclusively for Notes.
+ *
+ * Contrast ratios (WCAG 2.1):
+ * - OnAccent (#082F49) on Accent (#38BDF8): 6.48:1
+ * - OnSoftSurface (#0C4A6E) on SoftSurface (#E0F2FE): 8.24:1
+ * - SelectedContent (#0C4A6E) on White (#FFFFFF): 9.46:1
+ * - OnSoftSurface (#0C4A6E) on Border (#BAE6FD): 7.13:1
+ */
+internal object NotesSkyPalette {
+    val Accent = Color(0xFF38BDF8)
+    val OnAccent = Color(0xFF082F49)
+    val SoftSurface = Color(0xFFE0F2FE)
+    val OnSoftSurface = Color(0xFF0C4A6E)
+    val Border = Color(0xFFBAE6FD)
+    val SelectedContent = Color(0xFF0C4A6E)
+}
+
+// Retained exclusively for HabitsTabScreen / HabitsDetailScreen so Habits' identity stays unchanged.
 internal val NotesTealAccent = Color(0xFF00897B)
 private val NotesBottomBarInactiveContent = Color(0xFF64748B)
 private val NotesBottomBarContourBorder = Color(0xFFE2E8F0)
@@ -175,7 +194,7 @@ internal fun buildConcaveCradleOutlinePath(
 
 /**
  * Five-slot ColorNote-inspired Notes workspace bottom bar:
- * Left: Notes | Habits   Center: Raised Teal + inside concave cradle   Right: Expense | Calendar
+ * Left: Notes | Habits   Center: Raised light sky-blue + inside concave cradle   Right: Expense | Calendar
  */
 @Composable
 fun NotesFiveSlotBottomBar(
@@ -307,8 +326,8 @@ fun NotesFiveSlotBottomBar(
         Surface(
             onClick = onAddClick,
             shape = CircleShape,
-            color = NotesTealAccent,
-            contentColor = Color.White,
+            color = NotesSkyPalette.Accent,
+            contentColor = NotesSkyPalette.OnAccent,
             shadowElevation = 6.dp,
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -336,7 +355,7 @@ private fun NotesBottomNavTabItem(
     modifier: Modifier = Modifier
 ) {
     val contentColor = if (selected) {
-        NotesTealAccent
+        NotesSkyPalette.SelectedContent
     } else {
         NotesBottomBarInactiveContent
     }
@@ -399,7 +418,10 @@ fun NoteAddChooserDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(text = stringResource(id = R.string.notes_action_cancel))
+                Text(
+                    text = stringResource(id = R.string.notes_action_cancel),
+                    color = NotesSkyPalette.SelectedContent
+                )
             }
         }
     )
@@ -416,8 +438,8 @@ private fun AddChooserOptionCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = NotesSkyPalette.SoftSurface.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, NotesSkyPalette.Border),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
@@ -427,13 +449,21 @@ private fun AddChooserOptionCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(modifier = Modifier.width(14.dp))
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(NotesSkyPalette.SoftSurface),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = NotesSkyPalette.OnSoftSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -482,7 +512,7 @@ fun NoteColorPickerDialog(
                                 color = color.listBackground,
                                 border = BorderStroke(
                                     width = if (isSelected) 2.5.dp else 1.5.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else color.saturatedStrip
+                                    color = if (isSelected) NotesSkyPalette.SelectedContent else color.saturatedStrip
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -536,7 +566,10 @@ fun NoteColorPickerDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(text = stringResource(id = R.string.notes_action_cancel))
+                Text(
+                    text = stringResource(id = R.string.notes_action_cancel),
+                    color = NotesSkyPalette.SelectedContent
+                )
             }
         }
     )
@@ -569,7 +602,7 @@ fun NotesStage2PlaceholderContent(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = NotesSkyPalette.SelectedContent,
             modifier = Modifier.size(48.dp)
         )
         Spacer(modifier = Modifier.height(16.dp))

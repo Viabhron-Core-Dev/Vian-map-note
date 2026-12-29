@@ -50,8 +50,11 @@ import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.outlined.Apartment
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
@@ -102,7 +105,6 @@ import com.example.data.memorypalace.MemoryPalaceBuildingNode
 import com.example.data.memorypalace.MemoryPalaceFloorNode
 import com.example.data.memorypalace.MemoryPalaceRoom
 import com.example.data.memorypalace.RoomBlueprintSummary
-import com.example.ui.notes.NotesTealAccent
 import com.example.ui.notes.buildConcaveCradleOutlinePath
 import com.example.ui.notes.buildConcaveCradleTopPath
 import com.example.ui.theme.IndicatorAlert
@@ -113,10 +115,9 @@ import com.example.ui.theme.TextDarkMuted
 import com.example.ui.theme.TextDarkPrimary
 import com.example.ui.theme.TextDarkSecondary
 
-private val MpTealAccent = NotesTealAccent
-private val MpTealSoft = Color(0xFFE0F2F1)
-private val MpBottomBarInactiveContent = Color(0xFF64748B)
-private val MpBottomBarContourBorder = Color(0xFFE2E8F0)
+// Functional status colours reserved strictly for pending/planned badges.
+private val MpPendingAmberBg = Color(0xFFFEF3C7)
+private val MpPendingAmberFg = Color(0xFF92400E)
 
 private val MP_FAB_SIZE = 56.dp
 private val MP_FAB_RAISED_OFFSET = 22.dp
@@ -126,8 +127,8 @@ private val MP_BAR_CONTENT_HEIGHT = 62.dp
 private val MP_CENTER_CRADLE_SPACER_WIDTH = 72.dp
 
 /**
- * Five-slot Notes-style sculpted Memory Palace bottom navigation bar (MP-NAV-1):
- * Left: List | Buildings   Center: Raised Teal + inside concave cradle   Right: Terrain | More
+ * Five-slot Notes-style sculpted Memory Palace bottom navigation bar:
+ * Left: List | Buildings   Center: Raised dark sky-blue + inside concave cradle   Right: Terrain | More
  */
 @Composable
 fun MemoryPalaceFiveSlotBottomBar(
@@ -185,7 +186,7 @@ fun MemoryPalaceFiveSlotBottomBar(
                             drawContent()
                             drawPath(
                                 path = topContourPath,
-                                color = MpBottomBarContourBorder,
+                                color = MemoryPalacePalette.NavContourBorder,
                                 style = strokeStyle
                             )
                         }
@@ -259,8 +260,8 @@ fun MemoryPalaceFiveSlotBottomBar(
         Surface(
             onClick = onAddClick,
             shape = CircleShape,
-            color = MpTealAccent,
-            contentColor = Color.White,
+            color = MemoryPalacePalette.Accent,
+            contentColor = MemoryPalacePalette.OnAccent,
             shadowElevation = 6.dp,
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -287,7 +288,7 @@ private fun MpBottomNavTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val contentColor = if (selected) MpTealAccent else MpBottomBarInactiveContent
+    val contentColor = if (selected) MemoryPalacePalette.Accent else MemoryPalacePalette.InactiveNavContent
 
     Column(
         modifier = modifier
@@ -320,19 +321,26 @@ private fun MpBottomNavTabItem(
 }
 
 /**
- * Central Plus creation menu matching Notes' NoteAddChooserDialog styling and strict 4-item order:
- * 1. Add Area  2. Add Building  3. Add Floor  4. Add Room
+ * Unified central Plus creation menu preserving Memory Palace styling and scrollability:
+ * Group 1 — Building structure (exact original 4 options in order)
+ * Group 2 — Terrain maps (3 planned Custom Map workflows)
  */
 @Composable
 fun MemoryPalacePlusMenuDialog(
     onSelectTarget: (MemoryPalaceCreateTarget) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSelectTerrainType: (CustomMapCreationType) -> Unit = {}
 ) {
     val orderedTargets = listOf(
         MemoryPalaceCreateTarget.AREA,
         MemoryPalaceCreateTarget.BUILDING,
         MemoryPalaceCreateTarget.FLOOR,
         MemoryPalaceCreateTarget.ROOM
+    )
+    val orderedTerrainTypes = listOf(
+        CustomMapCreationType.BLANK_GRID,
+        CustomMapCreationType.IMAGE_MAP,
+        CustomMapCreationType.MAIN_MAP_CUTOUT
     )
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -349,8 +357,17 @@ fun MemoryPalacePlusMenuDialog(
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Text(
+                    text = stringResource(id = R.string.mp_plus_group_building_structure),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextDarkSecondary,
+                    modifier = Modifier
+                        .padding(start = 2.dp)
+                        .testTag("mp_plus_group_building_structure")
+                )
                 orderedTargets.forEach { target ->
                     val icon = when (target) {
                         MemoryPalaceCreateTarget.AREA -> Icons.Filled.Place
@@ -364,46 +381,54 @@ fun MemoryPalacePlusMenuDialog(
                         MemoryPalaceCreateTarget.FLOOR -> "mp_plus_add_floor"
                         MemoryPalaceCreateTarget.ROOM -> "mp_plus_add_room"
                     }
-                    Surface(
-                        onClick = { onSelectTarget(target) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(tag)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = MpTealAccent,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = target.menuLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = target.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                    PlusMenuOptionRow(
+                        icon = icon,
+                        title = target.menuLabel,
+                        subtitle = target.subtitle,
+                        showPlannedBadge = false,
+                        tag = tag,
+                        onClick = { onSelectTarget(target) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+                HorizontalDivider(thickness = 0.75.dp, color = SurfaceBorderLight)
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text = stringResource(id = R.string.mp_plus_group_terrain_maps),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextDarkSecondary,
+                    modifier = Modifier
+                        .padding(start = 2.dp)
+                        .testTag("mp_plus_group_terrain_maps")
+                )
+                orderedTerrainTypes.forEach { terrainType ->
+                    val icon = when (terrainType) {
+                        CustomMapCreationType.BLANK_GRID -> Icons.Outlined.GridOn
+                        CustomMapCreationType.IMAGE_MAP -> Icons.Outlined.Image
+                        CustomMapCreationType.MAIN_MAP_CUTOUT -> Icons.Outlined.CropFree
                     }
+                    val titleRes = when (terrainType) {
+                        CustomMapCreationType.BLANK_GRID -> R.string.mp_plus_terrain_blank_title
+                        CustomMapCreationType.IMAGE_MAP -> R.string.mp_plus_terrain_image_title
+                        CustomMapCreationType.MAIN_MAP_CUTOUT -> R.string.mp_plus_terrain_cutout_title
+                    }
+                    val subtitleRes = when (terrainType) {
+                        CustomMapCreationType.BLANK_GRID -> R.string.mp_plus_terrain_blank_subtitle
+                        CustomMapCreationType.IMAGE_MAP -> R.string.mp_plus_terrain_image_subtitle
+                        CustomMapCreationType.MAIN_MAP_CUTOUT -> R.string.mp_plus_terrain_cutout_subtitle
+                    }
+                    val tag = "mp_plus_terrain_${terrainType.tagSuffix}"
+                    PlusMenuOptionRow(
+                        icon = icon,
+                        title = stringResource(id = titleRes),
+                        subtitle = stringResource(id = subtitleRes),
+                        showPlannedBadge = true,
+                        tag = tag,
+                        onClick = { onSelectTerrainType(terrainType) }
+                    )
                 }
             }
         },
@@ -413,10 +438,86 @@ fun MemoryPalacePlusMenuDialog(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(text = stringResource(id = R.string.notes_action_cancel))
+                Text(
+                    text = stringResource(id = R.string.notes_action_cancel),
+                    color = MemoryPalacePalette.Accent
+                )
             }
         }
     )
+}
+
+@Composable
+private fun PlusMenuOptionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    showPlannedBadge: Boolean,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MemoryPalacePalette.Accent,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (showPlannedBadge) {
+                        Surface(
+                            color = MpPendingAmberBg,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.mp_custom_maps_planned_badge),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MpPendingAmberFg,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -506,8 +607,8 @@ fun MemoryPalaceCreateEntityDialog(
                                     label = { Text("Standalone") },
                                     modifier = Modifier.testTag("mp_create_parent_standalone"),
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MpTealSoft,
-                                        selectedLabelColor = MpTealAccent
+                                        selectedContainerColor = MemoryPalacePalette.SoftSurface,
+                                        selectedLabelColor = MemoryPalacePalette.OnSoftSurface
                                     )
                                 )
                                 parentOptions.forEach { option ->
@@ -523,8 +624,8 @@ fun MemoryPalaceCreateEntityDialog(
                                         },
                                         modifier = Modifier.testTag("mp_create_parent_${option.id}"),
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MpTealSoft,
-                                            selectedLabelColor = MpTealAccent
+                                            selectedContainerColor = MemoryPalacePalette.SoftSurface,
+                                            selectedLabelColor = MemoryPalacePalette.OnSoftSurface
                                         )
                                     )
                                 }
@@ -585,7 +686,10 @@ fun MemoryPalaceCreateEntityDialog(
             Button(
                 onClick = onSubmit,
                 enabled = !state.isSubmitting,
-                colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MemoryPalacePalette.Accent,
+                    contentColor = MemoryPalacePalette.OnAccent
+                ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("mp_create_submit_button")
@@ -599,7 +703,10 @@ fun MemoryPalaceCreateEntityDialog(
                 enabled = !state.isSubmitting,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text(text = stringResource(id = R.string.notes_action_cancel))
+                Text(
+                    text = stringResource(id = R.string.notes_action_cancel),
+                    color = MemoryPalacePalette.Accent
+                )
             }
         }
     )
@@ -626,7 +733,7 @@ fun MemoryPalaceExploreContent(
                 .testTag("mp_explore_loading"),
             contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = MpTealAccent)
+            CircularProgressIndicator(color = MemoryPalacePalette.Accent)
         }
         return
     }
@@ -643,7 +750,7 @@ fun MemoryPalaceExploreContent(
             Icon(
                 imageVector = Icons.Outlined.Explore,
                 contentDescription = null,
-                tint = MpTealAccent,
+                tint = MemoryPalacePalette.Accent,
                 modifier = Modifier.size(48.dp)
             )
             Spacer(modifier = Modifier.height(14.dp))
@@ -698,7 +805,7 @@ fun MemoryPalaceExploreContent(
         if (uiState.focusedScope != MemoryPalaceHierarchyScope.All) {
             item(key = "focused_scope_banner") {
                 Surface(
-                    color = MpTealSoft,
+                    color = MemoryPalacePalette.SoftSurface,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("mp_explore_focused_banner")
@@ -714,7 +821,7 @@ fun MemoryPalaceExploreContent(
                             text = "Context: ${uiState.focusedScope.displayLabel}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MpTealAccent,
+                            color = MemoryPalacePalette.OnSoftSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
@@ -723,7 +830,7 @@ fun MemoryPalaceExploreContent(
                             onClick = { onFocusScope(MemoryPalaceHierarchyScope.All) },
                             modifier = Modifier.heightIn(min = 36.dp)
                         ) {
-                            Text("Clear", fontSize = 12.sp, color = MpTealAccent)
+                            Text("Clear", fontSize = 12.sp, color = MemoryPalacePalette.OnSoftSurface)
                         }
                     }
                 }
@@ -1109,7 +1216,7 @@ private fun HierarchyContainerRow(
     trailingAction: (@Composable () -> Unit)? = null
 ) {
     val startPad = (14 + indentLevel * 12).dp
-    val bgColor = if (isFocused) Color(0xFFF0FDFA) else SurfaceWhite
+    val bgColor = if (isFocused) MemoryPalacePalette.RowFocusedBg else SurfaceWhite
 
     Row(
         modifier = Modifier
@@ -1137,7 +1244,7 @@ private fun HierarchyContainerRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MpTealAccent,
+            tint = MemoryPalacePalette.Accent,
             modifier = Modifier.size(20.dp)
         )
         Spacer(modifier = Modifier.width(10.dp))
@@ -1169,7 +1276,7 @@ private fun HierarchyContainerRow(
             Text(
                 text = if (isFocused) "Focused" else "Focus",
                 fontSize = 12.sp,
-                color = if (isFocused) MpTealAccent else TextDarkMuted
+                color = if (isFocused) MemoryPalacePalette.Accent else TextDarkMuted
             )
         }
     }
@@ -1200,7 +1307,7 @@ private fun ExploreRoomRow(
     onOpen3dView: () -> Unit
 ) {
     val startPad = (16 + indentLevel * 12).dp
-    val bgColor = if (isFocused) Color(0xFFF0FDFA) else SurfaceWhite
+    val bgColor = if (isFocused) MemoryPalacePalette.RowFocusedBg else SurfaceWhite
     val dimensions = summary?.dimensions
     val summaryText = if (summary != null && summary.hasBlueprint && dimensions != null) {
         "${dimensions.widthGridUnits} × ${dimensions.heightGridUnits} ft · ${summary.wallCount} walls · ${summary.openingCount} openings"
@@ -1221,7 +1328,7 @@ private fun ExploreRoomRow(
         Icon(
             imageVector = Icons.Filled.MeetingRoom,
             contentDescription = null,
-            tint = MpTealAccent,
+            tint = MemoryPalacePalette.Accent,
             modifier = Modifier
                 .size(20.dp)
                 .clickable(onClick = onFocus)
@@ -1264,7 +1371,10 @@ private fun ExploreRoomRow(
         Spacer(modifier = Modifier.width(6.dp))
         Button(
             onClick = onOpenBlueprint,
-            colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MemoryPalacePalette.Accent,
+                contentColor = MemoryPalacePalette.OnAccent
+            ),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             modifier = Modifier
                 .heightIn(min = 38.dp)
@@ -1332,8 +1442,8 @@ fun MemoryPalaceListContent(
                                 .heightIn(min = 48.dp)
                                 .testTag("mp_list_scope_chip_$idx"),
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MpTealSoft,
-                                selectedLabelColor = MpTealAccent
+                                selectedContainerColor = MemoryPalacePalette.SoftSurface,
+                                selectedLabelColor = MemoryPalacePalette.OnSoftSurface
                             )
                         )
                     }
@@ -1387,7 +1497,7 @@ fun MemoryPalaceListContent(
                                     if (note.isChecklist) {
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Surface(
-                                            color = MpTealSoft,
+                                            color = MemoryPalacePalette.SoftSurface,
                                             shape = RoundedCornerShape(6.dp),
                                             modifier = Modifier.testTag("mp_list_note_checklist_badge_${note.linkId}")
                                         ) {
@@ -1399,14 +1509,14 @@ fun MemoryPalaceListContent(
                                                 Icon(
                                                     imageVector = Icons.Outlined.CheckBox,
                                                     contentDescription = stringResource(id = R.string.mp_list_checklist_badge),
-                                                    tint = MpTealAccent,
+                                                    tint = MemoryPalacePalette.OnSoftSurface,
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
                                                     text = stringResource(id = R.string.mp_list_checklist_badge),
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = MpTealAccent
+                                                    color = MemoryPalacePalette.OnSoftSurface
                                                 )
                                             }
                                         }
@@ -1426,7 +1536,7 @@ fun MemoryPalaceListContent(
                                 Text(
                                     text = "${note.ancestryPath} · ${note.elementLabel}",
                                     fontSize = 12.sp,
-                                    color = MpTealAccent
+                                    color = MemoryPalacePalette.Accent
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Row(
@@ -1444,7 +1554,10 @@ fun MemoryPalaceListContent(
                                     }
                                     Button(
                                         onClick = { onOpenLinkedNote(note.targetId) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MemoryPalacePalette.Accent,
+                                            contentColor = MemoryPalacePalette.OnAccent
+                                        ),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -1504,14 +1617,14 @@ fun MemoryPalaceListContent(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Surface(
-                                        color = if (task.isCompleted) MpTealSoft else Color(0xFFFEF3C7),
+                                        color = if (task.isCompleted) MemoryPalacePalette.SoftSurface else MpPendingAmberBg,
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
                                         Text(
                                             text = task.statusLabel,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
-                                            color = if (task.isCompleted) MpTealAccent else Color(0xFF92400E),
+                                            color = if (task.isCompleted) MemoryPalacePalette.OnSoftSurface else MpPendingAmberFg,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
@@ -1574,7 +1687,7 @@ private fun LinkedListSectionContainer(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MpTealAccent,
+                    tint = MemoryPalacePalette.Accent,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -1586,7 +1699,7 @@ private fun LinkedListSectionContainer(
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
-            Text(text = subtitle, fontSize = 12.sp, color = MpTealAccent)
+            Text(text = subtitle, fontSize = 12.sp, color = MemoryPalacePalette.Accent)
             Spacer(modifier = Modifier.height(10.dp))
             content()
         }
@@ -1660,7 +1773,7 @@ fun MemoryPalaceSearchContent(
                 Icon(
                     imageVector = Icons.Outlined.Search,
                     contentDescription = null,
-                    tint = MpTealAccent,
+                    tint = MemoryPalacePalette.Accent,
                     modifier = Modifier.size(48.dp)
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1768,7 +1881,10 @@ fun MemoryPalaceSearchContent(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Button(
                                     onClick = { onOpenRoomBlueprint(result.id) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MemoryPalacePalette.Accent,
+                                        contentColor = MemoryPalacePalette.OnAccent
+                                    ),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
@@ -1834,7 +1950,10 @@ fun MemoryPalaceSearchContent(
                                 if (target != null) {
                                     Button(
                                         onClick = { onOpenInformationTarget(target) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MemoryPalacePalette.Accent,
+                                            contentColor = MemoryPalacePalette.OnAccent
+                                        ),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -1855,7 +1974,10 @@ fun MemoryPalaceSearchContent(
                                 if (noteId != null) {
                                     Button(
                                         onClick = { onOpenLinkedNote(noteId) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MpTealAccent),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MemoryPalacePalette.Accent,
+                                            contentColor = MemoryPalacePalette.OnAccent
+                                        ),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -1929,7 +2051,7 @@ fun MemoryPalaceSettingsContent(
                         checked = uiState.autoExpandCreatedNodes,
                         onCheckedChange = onToggleAutoExpand,
                         modifier = Modifier.testTag("mp_settings_auto_expand_switch"),
-                        colors = SwitchDefaults.colors(checkedTrackColor = MpTealAccent)
+                        colors = SwitchDefaults.colors(checkedTrackColor = MemoryPalacePalette.Accent)
                     )
                 }
 
@@ -1954,7 +2076,7 @@ fun MemoryPalaceSettingsContent(
                         checked = uiState.showExploreSummaryStrip,
                         onCheckedChange = onToggleSummaryStrip,
                         modifier = Modifier.testTag("mp_settings_summary_strip_switch"),
-                        colors = SwitchDefaults.colors(checkedTrackColor = MpTealAccent)
+                        colors = SwitchDefaults.colors(checkedTrackColor = MemoryPalacePalette.Accent)
                     )
                 }
 
@@ -1971,7 +2093,7 @@ fun MemoryPalaceSettingsContent(
                             imageVector = Icons.Default.Check,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = MpTealAccent
+                            tint = MemoryPalacePalette.Accent
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Expand All", fontSize = 12.sp, color = TextDarkPrimary)
@@ -2094,13 +2216,13 @@ private fun MoreHubEntryCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(MpTealSoft),
+                    .background(MemoryPalacePalette.SoftSurface),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MpTealAccent,
+                    tint = MemoryPalacePalette.Accent,
                     modifier = Modifier.size(22.dp)
                 )
             }

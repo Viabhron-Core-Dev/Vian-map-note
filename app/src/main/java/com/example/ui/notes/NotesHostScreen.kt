@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -345,8 +346,10 @@ fun NotesHostScreen(
             if (uiState.isSelectionMode) {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        containerColor = NotesSkyPalette.SoftSurface,
+                        titleContentColor = NotesSkyPalette.OnSoftSurface,
+                        navigationIconContentColor = NotesSkyPalette.OnSoftSurface,
+                        actionIconContentColor = NotesSkyPalette.OnSoftSurface
                     ),
                     navigationIcon = {
                         IconButton(
@@ -374,7 +377,10 @@ fun NotesHostScreen(
                             onClick = { notesViewModel.selectAllVisibleNotes() },
                             modifier = Modifier.testTag("notes_selection_select_all")
                         ) {
-                            Text(text = stringResource(id = R.string.notes_selection_select_all))
+                            Text(
+                                text = stringResource(id = R.string.notes_selection_select_all),
+                                color = NotesSkyPalette.OnSoftSurface
+                            )
                         }
                     }
                 )
@@ -564,7 +570,7 @@ fun NotesHostScreen(
                                                     Icon(
                                                         imageVector = Icons.Default.Check,
                                                         contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary
+                                                        tint = NotesSkyPalette.SelectedContent
                                                     )
                                                 }
                                             },
@@ -772,6 +778,11 @@ fun NotesHostScreen(
                             }
                         }
                     },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NotesSkyPalette.SelectedContent,
+                        focusedLeadingIconColor = NotesSkyPalette.SelectedContent,
+                        cursorColor = NotesSkyPalette.SelectedContent
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp)
