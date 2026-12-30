@@ -89,3 +89,36 @@
   - Export/push via AI Studio settings to run GitHub Actions CI.
   - Physical-device QA on Xiaomi Redmi A5 (3 GB RAM) is mandatory to verify actual MapLibre OpenGL tilt smoothness, `45°` entry pitch feel, `MIN_3D_ZOOM = 13.0` zoom-out clamp, two-finger rotate/tilt ergonomics, pause/resume recovery, memory usage, and repeated 2D/3D switching.
   - Stage 2+ features (building extrusions, road geometry, POI floating cards, routing, navigation arrow, GPS) are intentionally excluded.
+
+## Entry 008-003
+- **Timestamp**: `2026-12-30T13:52:00Z`
+- **Summary of Request**: Implement Vian Maps — Geographic 3D Stage 2: Native Buildings and Road Styling on retained MapLibre 13.7.1 renderer (DB v13 unchanged, no Stage 3+ features).
+- **Exact Files Touched**:
+  - `app/src/main/java/com/example/map/engine/Map3dSceneStyler.kt` (new)
+  - `app/src/main/java/com/example/map/engine/MapEngineController.kt`
+  - `app/src/test/java/com/example/Map3dSceneStylingTest.kt` (new)
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_008.md`
+- **What Was Actually Done**:
+  - Added `Map3dSceneStyler.kt` containing `Map3dScenePalette` (restrained grey building and road bands for vector vs hybrid), `Map3dGreyColorTransform` (perceptual luminance-preserving grey conversion for hex/rgb/rgba/hsl/hsla and position-aware expression JSON rewriting preserving `match`/`interpolate`/`step`/`case` keys, stops, and alpha), `Map3dLayerClassifier` (inspecting `sourceLayer`, `filterJson`, and `id` rather than assuming `road` IDs or hardcoding `openmaptiles`, strictly excluding `vian-`, labels, shields, waterways, boundaries, and patterned lines), `Map3dHeightExpressions` (`has("render_height")` → `has("height")` → `0`, zero fabricated heights; fallback filter requiring explicit height properties and `hide_3d != true`), `Map3dStyleAdapter`/`MapLibre3dStyleAdapter` using verified MapLibre 13.7.1 APIs only, and `Map3dSceneStyler` with `styleGeneration`-scoped snapshots, idempotent reuse, guarded fallback extrusion layer (`vian-3d-building-extrusion`, removed on exit), missing-layer tolerance, and composition visibility sync.
+  - Integrated `Map3dSceneStyler` into `MapEngineController.kt` across `loadStyle()` (both fast-path and `performStyleLoad()`), `applyComposition()`, `setStyle()`, `refreshVisibleMap()` (fixed missing style-loaded callback so refreshes preserve hybrid composition, overlays, and 3D styling), `enter3dMode()`, `exit3dMode()`, and `release()`, keeping the exact load order: style loaded → hybrid raster composition → composition overlays → Vian overlays → 3D styling (if active) → readiness & `VisibleTileCoordinator`. Added privacy-safe `MAP_3D_STYLE_APPLIED` / `MAP_3D_STYLE_RESTORED` diagnostics containing no coordinates.
+  - Added `Map3dSceneStylingTest.kt` (10 unit/Robolectric tests `s2_01`–`s2_10`).
+  - Left `Map3dCameraState.kt`, `MapViewModel.kt`, `MainMapScreen.kt`, `MapSourceRepository.kt`, `VisibleTileCoordinator.kt`, `MvtParser.kt`, Room DB/schemas (`4.json`..`13.json`), `build.gradle.kts`, and `gradle/libs.versions.toml` completely untouched.
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical Xiaomi Redmi A5 device, NO GitHub Actions CI run from container)**:
+    1. Targeted run (`Map3dSceneStylingTest` + `Map3dModeFoundationTest`): initial compile error in `FakeMap3dStyleAdapter` (`val layers` vs `getLayers()` JVM clash) fixed by renaming to `layerItems`; second run 15/16 passed (`s2_08` needed `HYBRID_SATELLITE_OSM` initialized before `enter3dMode()`). Fixed test setup.
+    2. Batch 1 (11 suites incl. `Map3dModeFoundationTest` + `Map3dSceneStylingTest`): **173/173** passed (`BUILD SUCCESSFUL`, `0` failures, `0` errors, `0` skipped).
+    3. Batch 2 (10 suites): **114/114** passed (`0` failures, `0` errors, `0` skipped).
+    4. Batch 3 (9 suites): **61/63** passed (`2` transient pre-existing flakes: `MemoryPalacePhase2ViewModelAndUiTest.vm_02` and `MemoryPalaceStage1BNavigationUsabilityTest.nav_03`); immediate isolated rerun of both suites passed cleanly (`11/11` and `7/7`).
+    5. Combined unique verified total: **30/30 suites, 350/350 tests passed**.
+    6. `./gradlew :app:lintDebug :app:assembleDebug --console=plain`: `BUILD SUCCESSFUL`; lint **0 errors, 78 pre-existing warnings, 0 issues in touched/new files**; APK `app/build/outputs/apk/debug/app-debug.apk` = **`78,355,313` bytes**.
+    7. Confirmed `app/schemas/com.example.data.db.AppDatabase/` contains exact 10 files: `4.json`..`13.json`.
+- **Deviations & Why**:
+  - Container lacks `.git`, so GitHub `Viabhron-Core-Dev/Vian-map-note` at commit `d39f77178e54964fb2e90b2cf7eb906402a8d15a` could not be fetched or diffed via `git`, and changes cannot be committed/pushed from container.
+  - Platform-managed `debug.keystore` and `debug.keystore.base64` exist at workspace root (`ls -la`); left untouched per platform signing rules (no credentials printed or added; `app/build.gradle.kts` reads signing credentials strictly via `System.getenv(...)`).
+  - Simulated adapter tests do NOT prove actual native MapLibre GL extrusion rendering, color appearance over satellite imagery, or Redmi A5 GPU/memory behavior.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio settings to reconcile against GitHub `Viabhron-Core-Dev/Vian-map-note` and run GitHub Actions CI.
+  - Physical-device QA on Xiaomi Redmi A5 (3 GB RAM) required for building density, grey contrast in both vector & hybrid modes, road hierarchy readability, bridge/tunnel/rail cues, camera gestures, GPU frame rate, and memory footprint.
+  - Occasional Robolectric timing flakes in `MemoryPalacePhase2ViewModelAndUiTest.vm_02` and `MemoryPalaceStage1BNavigationUsabilityTest.nav_03` remain outside Stage 2 scope.
+  - Stage 3+ features (road selection, offline navigation, arrows, GPS navigation, POI cards, placemark/route restyling) intentionally excluded.

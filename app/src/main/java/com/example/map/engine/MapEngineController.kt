@@ -121,6 +121,9 @@ class MapEngineController(
         get() = map3dSession.isActive
 
     private var cameraAdapterOverrideForTesting: Map3dCameraAdapter? = null
+    private var styleAdapterOverrideForTesting: Map3dStyleAdapter? = null
+    private val sceneStyler = Map3dSceneStyler()
+    private var styleGeneration: Long = 0L
     private var attachedCameraMoveListener: MapLibreMap.OnCameraMoveListener? = null
     private var attachedCameraIdleListener: MapLibreMap.OnCameraIdleListener? = null
     private var attachedMapClickListener: MapLibreMap.OnMapClickListener? = null
@@ -139,9 +142,40 @@ class MapEngineController(
         cameraAdapterOverrideForTesting = adapter
     }
 
+    internal fun set3dStyleAdapterForTesting(adapter: Map3dStyleAdapter?) {
+        styleAdapterOverrideForTesting = adapter
+    }
+
+    internal fun get3dStyleApplyResultForTesting(): Map3dStyleApplyResult? = sceneStyler.lastApplyResult
+
+    internal fun get3dStyleSnapshotForTesting(): Map3dStyleSnapshot? = sceneStyler.activeSnapshot
+
+    internal fun notifyStyleReloadedForTesting(
+        newStyleDef: MapStyleDefinition? = null,
+        adapter: Map3dStyleAdapter? = null
+    ) {
+        if (newStyleDef != null) {
+            currentStyleDefinition = newStyleDef
+        }
+        if (adapter != null) {
+            styleAdapterOverrideForTesting = adapter
+        }
+        styleGeneration++
+        sceneStyler.onStyleReloaded()
+        if (is3dModeActive) {
+            apply3dStylingIfActive(style = maplibreMap?.style, styleDef = currentStyleDefinition)
+        }
+    }
+
     private fun activeCameraAdapter(): Map3dCameraAdapter? {
         cameraAdapterOverrideForTesting?.let { return it }
         return maplibreMap?.let { MapLibre3dCameraAdapter(it) }
+    }
+
+    private fun activeStyleAdapter(style: Style? = null): Map3dStyleAdapter? {
+        styleAdapterOverrideForTesting?.let { return it }
+        val resolvedStyle = style ?: maplibreMap?.style?.takeIf { it.isFullyLoaded } ?: return null
+        return MapLibre3dStyleAdapter(resolvedStyle)
     }
 
     val visibleTileCoordinator: VisibleTileCoordinator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -222,7 +256,9 @@ class MapEngineController(
         attachedMapClickListener = null
         attachedMapLongClickListener = null
         map3dSession = Map3dSessionState()
+        sceneStyler.clear()
         cameraAdapterOverrideForTesting = null
+        styleAdapterOverrideForTesting = null
         visibleTileCoordinator.stop()
         onMapTap = null
         onEmptyMapSingleTap = null
@@ -422,6 +458,7 @@ class MapEngineController(
                 applyCompositionOverlays(activeStyle, comp)
             }
             applyAllVianOverlaysToStyle(activeStyle)
+            apply3dStylingIfActive(activeStyle, styleDef)
             onStatusChanged?.invoke(
                 MapEngineStatus.STYLE_READY,
                 "Style loaded: ${styleDef.displayName} (${activeStyle.layers.size} layers)",
@@ -432,6 +469,14 @@ class MapEngineController(
             return
         }
 
+        performStyleLoad(map, styleDef, onStatusChanged)
+    }
+
+    private fun performStyleLoad(
+        map: MapLibreMap,
+        styleDef: MapStyleDefinition,
+        onStatusChanged: ((status: MapEngineStatus, stageDescription: String?, error: String?) -> Unit)?
+    ) {
         this.currentStyleDefinition = styleDef
 
         DiagnosticRepository.log(
@@ -454,7 +499,12 @@ class MapEngineController(
         )
 
         map.setStyle(Style.Builder().fromUri(styleDef.styleUri)) { style ->
-            // If composite hybrid style, inject satellite raster layer beneath vector overlays
+            if (isReleased) return@setStyle
+            // 1. New style instance loaded — discard any stale 3D snapshot from a previous style.
+            styleGeneration++
+            sceneStyler.onStyleReloaded()
+
+            // 2. If composite hybrid style, inject satellite raster layer beneath vector overlays
             if (styleDef.isCompositeHybrid && !styleDef.rasterSourceUri.isNullOrEmpty()) {
                 applyHybridRasterComposition(style, styleDef)
             }
@@ -467,13 +517,17 @@ class MapEngineController(
                 description = "Style loaded successfully (${styleDef.displayName}): $layerCount layers, $sourceCount sources",
                 stage = "STYLE_LOADED"
             )
-            // Apply overlay visibility if an active composition is set
+            // 3. Apply overlay visibility if an active composition is set
             currentComposition?.let { comp ->
                 applyCompositionOverlays(style, comp)
             }
-            // Restore all user-owned overlays (routes, placemarks, draft, selected POI) cleanly
+            // 4. Restore all user-owned overlays (routes, placemarks, draft, selected POI) cleanly
             applyAllVianOverlaysToStyle(style)
 
+            // 5. Reapply 3D building extrusion & grey road styling if 3D mode is active
+            apply3dStylingIfActive(style, styleDef)
+
+            // 6. Notify readiness and continue existing visible tile acquisition normally
             onStatusChanged?.invoke(
                 MapEngineStatus.STYLE_READY,
                 "Style loaded: ${styleDef.displayName} ($layerCount layers)",
@@ -509,6 +563,7 @@ class MapEngineController(
         if (activeStyle != null && currentStyleDefinition?.id == composition.baseStyleId) {
             applyCompositionOverlays(activeStyle, composition)
             applyAllVianOverlaysToStyle(activeStyle)
+            apply3dStylingIfActive(activeStyle, currentStyleDefinition)
             DiagnosticRepository.log(
                 severity = LogSeverity.INFO,
                 source = "MapEngineController",
@@ -552,16 +607,20 @@ class MapEngineController(
                         )
                     }
                     id.contains("building") -> {
-                        layer.setProperties(
-                            PropertyFactory.visibility(if (composition.showBuildings) Property.VISIBLE else Property.NONE)
-                        )
+                        val vis = if (composition.showBuildings) Property.VISIBLE else Property.NONE
+                        layer.setProperties(PropertyFactory.visibility(vis))
+                        if (is3dModeActive) {
+                            sceneStyler.updateBaseVisibilityForComposition(layer.id, vis)
+                        }
                     }
                     id.contains("road") || id.contains("tunnel") || id.contains("bridge") ||
                     id.contains("transportation") || id.contains("highway") || id.contains("motorway") ||
                     id.contains("path") || id.contains("ferry") || id.contains("railway") -> {
-                        layer.setProperties(
-                            PropertyFactory.visibility(if (composition.showRoads) Property.VISIBLE else Property.NONE)
-                        )
+                        val vis = if (composition.showRoads) Property.VISIBLE else Property.NONE
+                        layer.setProperties(PropertyFactory.visibility(vis))
+                        if (is3dModeActive) {
+                            sceneStyler.updateBaseVisibilityForComposition(layer.id, vis)
+                        }
                     }
                 }
             }
@@ -787,6 +846,8 @@ class MapEngineController(
             suppressCameraCallbacks = false
         }
 
+        apply3dStylingIfActive(style = maplibreMap?.style, styleDef = currentStyleDefinition)
+
         on3dCameraChanged?.invoke(initial3d.bearing, initial3d.tilt)
         DiagnosticRepository.log(
             severity = LogSeverity.INFO,
@@ -795,6 +856,25 @@ class MapEngineController(
             stage = "MAP_3D_ENTER"
         )
         return map3dSession
+    }
+
+    private fun apply3dStylingIfActive(style: Style?, styleDef: MapStyleDefinition?) {
+        if (isReleased || !is3dModeActive) return
+        val adapter = activeStyleAdapter(style) ?: return
+        val comp = currentComposition
+        val result = sceneStyler.apply(
+            adapter = adapter,
+            styleGeneration = styleGeneration,
+            isHybrid = styleDef?.isCompositeHybrid == true,
+            showBuildings = comp?.showBuildings ?: true,
+            showRoads = comp?.showRoads ?: true
+        )
+        DiagnosticRepository.log(
+            severity = LogSeverity.INFO,
+            source = "MapEngineController",
+            description = "Applied 3D scene styling (buildings=${result.buildingsMode.name}, extrusions=${result.buildingExtrusionLayerIds.size}, flatBuildings=${result.flatBuildingLayerIds.size}, roads=${result.styledRoadLayerCount})",
+            stage = "MAP_3D_STYLE_APPLIED"
+        )
     }
 
     /**
@@ -893,6 +973,19 @@ class MapEngineController(
             suppressCameraCallbacks = false
         }
 
+        val restoredStyle = sceneStyler.restore(
+            adapter = activeStyleAdapter(maplibreMap?.style),
+            styleGeneration = styleGeneration
+        )
+        if (restoredStyle) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.INFO,
+                source = "MapEngineController",
+                description = "Restored original 2D building and road style properties",
+                stage = "MAP_3D_STYLE_RESTORED"
+            )
+        }
+
         DiagnosticRepository.log(
             severity = LogSeverity.INFO,
             source = "MapEngineController",
@@ -903,16 +996,38 @@ class MapEngineController(
     }
 
     fun setStyle(styleUri: String, onLoaded: () -> Unit = {}) {
-        maplibreMap?.setStyle(Style.Builder().fromUri(styleUri)) {
+        val map = maplibreMap ?: return
+        map.setStyle(Style.Builder().fromUri(styleUri)) { style ->
+            if (isReleased) return@setStyle
+            styleGeneration++
+            sceneStyler.onStyleReloaded()
+            currentComposition?.let { comp ->
+                applyCompositionOverlays(style, comp)
+            }
+            applyAllVianOverlaysToStyle(style)
+            apply3dStylingIfActive(style, currentStyleDefinition)
             onLoaded()
         }
     }
 
     fun refreshVisibleMap() {
-        maplibreMap?.let { map ->
-            val currentStyle = map.style?.uri
-            if (!currentStyle.isNullOrEmpty()) {
-                map.setStyle(Style.Builder().fromUri(currentStyle))
+        val map = maplibreMap ?: return
+        val styleDef = currentStyleDefinition
+        if (styleDef != null) {
+            performStyleLoad(map, styleDef, null)
+            return
+        }
+        val currentStyleUri = map.style?.uri
+        if (!currentStyleUri.isNullOrEmpty()) {
+            map.setStyle(Style.Builder().fromUri(currentStyleUri)) { style ->
+                if (isReleased) return@setStyle
+                styleGeneration++
+                sceneStyler.onStyleReloaded()
+                currentComposition?.let { comp ->
+                    applyCompositionOverlays(style, comp)
+                }
+                applyAllVianOverlaysToStyle(style)
+                apply3dStylingIfActive(style, null)
             }
         }
     }
