@@ -47,3 +47,45 @@
   - Physical-device QA on Xiaomi Redmi A5 (3GB RAM) for visual separation of light sky-blue (Notes) vs dark sky-blue (Memory Palace), contrast legibility outdoors/indoors, unified `+` menu scrolling, and Terrain tab empty state.
   - Occasional Robolectric timing flakes in `MemoryPalaceStage1BNavigationUsabilityTest.nav_03` and `MemoryPalacePhase2ViewModelAndUiTest.vm_02` remain outside this stage's scope.
   - Future Custom Maps engine work (Blank Grid creation, Image Map import/calibration, Main Map Cutout extent picker, persistence) is intentionally not started.
+
+## Entry 008-002
+- **Timestamp**: `2026-12-30T00:38:00Z`
+- **Summary of Request**: Implement Stage 1 — Vian Maps: 3D Mode Foundation using the retained MapLibre 13.7.1 renderer (no second engine, no Stage 2+ features, DB v13 unchanged).
+- **Exact Files Touched**:
+  - `app/src/main/java/com/example/map/engine/Map3dCameraState.kt` (new)
+  - `app/src/main/java/com/example/map/engine/MapEngineController.kt`
+  - `app/src/main/java/com/example/ui/screens/MapViewModel.kt`
+  - `app/src/main/java/com/example/ui/components/Map3dOverlayControls.kt` (new)
+  - `app/src/main/java/com/example/ui/components/AppModalManager.kt`
+  - `app/src/main/java/com/example/ui/screens/MainMapScreen.kt`
+  - `app/src/main/res/values/strings.xml`
+  - `app/src/test/java/com/example/Map3dModeFoundationTest.kt` (new)
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_008.md`
+- **What Was Actually Done**:
+  - Added pure-Kotlin `Map3dCameraDefaults` (`INITIAL_3D_PITCH_DEGREES = 45.0`, `MIN_3D_PITCH_DEGREES = 0.0`, `MAX_3D_PITCH_DEGREES = 60.0`, `MIN_3D_ZOOM = 13.0`), `GeographicCameraSnapshot`, `Map3dSessionState`, `Map3dCameraMath`, and testable `Map3dCameraAdapter`/`MapLibre3dCameraAdapter`.
+  - Extended `MapEngineController` to retain stored MapLibre listener references (removed in `release()`), add `enter3dMode()`, `reset3dNorth()`, `reset3dCamera()`, and `exit3dMode()` without releasing/recreating `MapView` or reloading styles, capture/restore exact 2D camera/constraints/north-lock rotation state, enable tilt+rotate gestures in 3D, preserve pitch on 3D compass reset (including legacy `resetNorth()` delegation), suppress 2D `onCameraMoved`/tap/long-press callbacks while in 3D, guard `applyRestoredCamera` and `setNorthLock` while in 3D, and log privacy-safe `MAP_3D_*` diagnostics without coordinates.
+  - Added transient `is3dModeActive`, `current3dBearing`, `current3dPitch` and 3D actions to `MapViewModel`, guarded `onCameraMoved`/`onEmptyMapSingleTap`/`onMapLongPressed` while in 3D so saved 2D coordinates (and deactivation DataStore flushes) are never overwritten by 3D camera moves, and ensured app restart always opens in 2D mode.
+  - Added `3D Map Mode` row (`maps_popup_3d_mode_button`, `>= 48.dp` target) between `Quick Choices` and `Map Catalogue & Setups` in `MapsPopupContent`, reducing `LazyColumn` max height from `240.dp` to `200.dp` so both bottom actions remain visible.
+  - Created minimal `Map3dOverlayControls` matching the translucent dark-slate bubble style (`RightSideMapControls`) and 4-axis crosshair needle (`MapCompassIndicator`) with strictly 4 controls: Close, live-rotating Compass, Reset Camera, and visible disabled Navigation placeholder (`48.dp` touch targets, `WindowInsets` safe padding).
+  - Updated `MainMapScreen` to hide ordinary Main Map toolbar, top panel/scale, compass, right-side controls, bottom bar, popups, and HUDs while `is3dModeActive` is true, display `Map3dOverlayControls`, keep the retained `MapView` mounted untouched, and exit 3D on Back or Close.
+  - Added `Map3dModeFoundationTest` (6 unit/Robolectric Compose tests `m3d_01`–`m3d_06`).
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical Xiaomi Redmi A5 device, NO GitHub Actions CI run from container)**:
+    1. Targeted `Map3dModeFoundationTest`: initially hit compile errors (`clearLogs`/`logs` names, `DpRect` extension imports, `FakeMap3dCameraAdapter` JVM property clash) and a Robolectric main-looper deadlock in `m3d_04` (`runBlocking` calling `prepareAndFlushForDeactivation()` on the main thread); fixed test harness to run flush on `Dispatchers.Default` while pumping `Looper.getMainLooper()`, then passed cleanly.
+    2. Full 29-suite sequential verification:
+       - Batch 1 (10 suites: `CalendarTab`, `ExampleUnit`, `ExpenseFunctional`, `ExpenseTabUi`, `LogKeeperDiagnostics`, `Map3dModeFoundation`, `MapActivationSeam`, `PoiCategoryHighlight`, `SystemInsetsUi`, `ThemeSeparationAndContrast`): **163/163** passed (`0` failures, `0` errors, `0` skipped).
+       - Batch 2 (10 suites: `Floor3dSceneAndViewer`, `HabitsFunctional`, `HabitsTabFoundation`, `MemoryPalaceBuildingArea3dAndOverlays`, `MemoryPalaceInformationUi`, `MemoryPalacePhase1`, `MemoryPalacePhase2Geometry`, `MemoryPalacePhase2RepositoryAndMigration`, `NotesStage1`, `Room3dSceneBuilder`): **114/114** passed (`0` failures, `0` errors, `0` skipped).
+       - Batch 3 (9 suites: `MemoryPalaceNavAndCustomMapsUi`, `MemoryPalacePhase2ViewModelAndUi`, `MemoryPalacePhase3BOpeningMovement`, `MemoryPalacePhase3CFurniture`, `MemoryPalacePhase3Workspace`, `MemoryPalaceSingleRoom3dCompletion`, `MemoryPalaceStage1ABlueprintStability`, `MemoryPalaceStage1BNavigationUsability`, `MemoryPalaceV12Foundation`): **63/63** passed (`0` failures, `0` errors, `0` skipped).
+       - Combined total: **29/29 suites, 340/340 tests passed** (`0` failures, `0` errors, `0` skipped).
+    3. `./gradlew :app:lintDebug :app:assembleDebug --console=plain`: `BUILD SUCCESSFUL`; lint **0 errors, 78 warnings, 0 issues in touched/new files**; APK `app/build/outputs/apk/debug/app-debug.apk` = **`78,088,647` bytes**.
+    4. Verified `app/schemas/com.example.data.db.AppDatabase/` contains exact 10 files: `4.json`..`13.json`.
+- **Deviations & Why**:
+  - Container lacks `.git`, so branch/HEAD commit comparison against GitHub could not be run via `git`, and changes cannot be committed/pushed from container.
+  - `MASTER_PLAN.md` does not exist in workspace; did not invent one.
+  - System-managed `./debug.keystore`, `./debug.keystore.base64`, and `./.env` files exist at workspace root and were left untouched per platform rule.
+  - Note: MapLibre `cameraMoveListener` + native tilt/zoom/rotate gesture rendering cannot be executed on JVM/Robolectric without a physical GPU/GL context; camera transition logic was exercised via the pure `Map3dCameraAdapter` seam.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio settings to run GitHub Actions CI.
+  - Physical-device QA on Xiaomi Redmi A5 (3 GB RAM) is mandatory to verify actual MapLibre OpenGL tilt smoothness, `45°` entry pitch feel, `MIN_3D_ZOOM = 13.0` zoom-out clamp, two-finger rotate/tilt ergonomics, pause/resume recovery, memory usage, and repeated 2D/3D switching.
+  - Stage 2+ features (building extrusions, road geometry, POI floating cards, routing, navigation arrow, GPS) are intentionally excluded.

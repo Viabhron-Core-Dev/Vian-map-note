@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+import com.example.map.engine.GeographicCameraSnapshot
+import com.example.map.engine.Map3dCameraDefaults
 import com.example.map.engine.MapEngineController
 import com.example.map.engine.MapEngineStatus
 
@@ -147,7 +149,10 @@ data class MapUiState(
     val savedAreaEditorState: SavedAreaEditorState? = null,
     val plannedActionNotice: PlannedActionNoticeState? = null,
     val userFeedbackMessage: String? = null,
-    val hasLoadedPreferences: Boolean = false
+    val hasLoadedPreferences: Boolean = false,
+    val is3dModeActive: Boolean = false,
+    val current3dBearing: Double = 0.0,
+    val current3dPitch: Double = Map3dCameraDefaults.INITIAL_3D_PITCH_DEGREES
 )
 
 sealed interface ActiveModal {
@@ -525,7 +530,7 @@ class MapViewModel(
 
     fun onCameraMoved(lat: Double, lng: Double, zoom: Double, bearing: Double) {
         synchronized(cameraStateLock) {
-            if (isCleared || cameraPersistenceFrozen.get()) {
+            if (isCleared || cameraPersistenceFrozen.get() || _uiState.value.is3dModeActive) {
                 return
             }
             hasLocalCameraOverride.set(true)
@@ -1361,6 +1366,73 @@ class MapViewModel(
     }
 
     // =========================================================================
+    // Stage 1: Geographic 3D Map Mode (transient, uses retained MapLibre view)
+    // =========================================================================
+
+    fun enter3dMode(controller: MapEngineController) {
+        val current = _uiState.value
+        if (current.is3dModeActive) return
+        val fallback2d = GeographicCameraSnapshot(
+            latitude = current.camera.latitude,
+            longitude = current.camera.longitude,
+            zoom = current.camera.zoom,
+            bearing = current.camera.bearing,
+            tilt = 0.0
+        )
+        val session = synchronized(cameraStateLock) {
+            _uiState.value = current.copy(
+                is3dModeActive = true,
+                activeModal = null,
+                settingsPopupOpen = false
+            )
+            controller.enter3dMode(fallback2dCamera = fallback2d)
+        }
+        _uiState.value = _uiState.value.copy(
+            is3dModeActive = session.isActive,
+            current3dBearing = session.current3dBearing,
+            current3dPitch = session.current3dPitch
+        )
+    }
+
+    fun exit3dMode(controller: MapEngineController) {
+        if (!_uiState.value.is3dModeActive && !controller.is3dModeActive) return
+        synchronized(cameraStateLock) {
+            controller.exit3dMode()
+            _uiState.value = _uiState.value.copy(
+                is3dModeActive = false,
+                current3dBearing = 0.0,
+                current3dPitch = 0.0
+            )
+        }
+    }
+
+    fun on3dCameraChanged(bearing: Double, tilt: Double) {
+        if (!_uiState.value.is3dModeActive) return
+        _uiState.value = _uiState.value.copy(
+            current3dBearing = bearing,
+            current3dPitch = tilt
+        )
+    }
+
+    fun reset3dNorth(controller: MapEngineController) {
+        if (!_uiState.value.is3dModeActive) return
+        val target = controller.reset3dNorth() ?: return
+        _uiState.value = _uiState.value.copy(
+            current3dBearing = target.bearing,
+            current3dPitch = target.tilt
+        )
+    }
+
+    fun reset3dCamera(controller: MapEngineController) {
+        if (!_uiState.value.is3dModeActive) return
+        val initial = controller.reset3dCamera() ?: return
+        _uiState.value = _uiState.value.copy(
+            current3dBearing = initial.bearing,
+            current3dPitch = initial.tilt
+        )
+    }
+
+    // =========================================================================
     // Phase 4.1: Shared Places, Placemarks & Saved Routes Actions
     // =========================================================================
 
@@ -1882,8 +1954,9 @@ class MapViewModel(
             return
         }
 
-        // Priority guard: do not hijack active modal/draft/pick/editor workflows
-        if (current.routeDraft.isActive ||
+        // Priority guard: do not hijack 3D mode or active modal/draft/pick/editor workflows
+        if (current.is3dModeActive ||
+            current.routeDraft.isActive ||
             current.isPickingPlacemarkLocation ||
             current.activeModal != null ||
             current.settingsPopupOpen ||
@@ -2330,7 +2403,8 @@ class MapViewModel(
     ) {
         if (!RoutePoint(latitude, longitude).isValid()) return
         val current = _uiState.value
-        if (current.routeDraft.isActive ||
+        if (current.is3dModeActive ||
+            current.routeDraft.isActive ||
             current.isPickingPlacemarkLocation ||
             current.activeModal != null ||
             current.settingsPopupOpen ||

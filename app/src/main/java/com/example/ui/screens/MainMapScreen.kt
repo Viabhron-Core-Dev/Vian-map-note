@@ -48,6 +48,7 @@ import com.example.map.engine.NativeMapViewLifecycleTarget
 import com.example.ui.components.AppModalManager
 import com.example.ui.components.AreaDetailsPopup
 import com.example.ui.components.BottomNavigationBar
+import com.example.ui.components.Map3dOverlayControls
 import com.example.ui.components.MapContextMenu
 import com.example.ui.components.PickLocationHudBanner
 import com.example.ui.components.PlacemarkEditorDialog
@@ -98,7 +99,8 @@ fun MainMapScreen(
     // Back from Log Keeper, More Settings, Backup & Restore returns directly to Map
     // Back while compact popup is open dismisses the popup
     BackHandler(
-        enabled = uiState.savedAreaEditorState != null ||
+        enabled = uiState.is3dModeActive ||
+            uiState.savedAreaEditorState != null ||
             uiState.plannedActionNotice != null ||
             uiState.placemarkEditorState != null ||
             uiState.routeMetadataEditorTarget != null ||
@@ -111,6 +113,7 @@ fun MainMapScreen(
             uiState.settingsPopupOpen
     ) {
         when {
+            uiState.is3dModeActive -> viewModel.exit3dMode(controller)
             uiState.savedAreaEditorState != null -> viewModel.dismissSavedAreaEditor()
             uiState.plannedActionNotice != null -> viewModel.dismissPlannedActionNotice()
             uiState.placemarkEditorState != null -> viewModel.dismissPlacemarkEditor()
@@ -231,6 +234,9 @@ fun MainMapScreen(
         }
         controller.onCameraSettledWithViewport = { bounds, zoom ->
             viewModel.onCameraSettledForCategoryHighlight(bounds, zoom, controller)
+        }
+        controller.on3dCameraChanged = { bearing, tilt ->
+            viewModel.on3dCameraChanged(bearing, tilt)
         }
         controller.dispatchCurrentViewportIfReady()
         controller.visibleTileCoordinator.poiIngestionEvents.collect {
@@ -544,117 +550,126 @@ fun MainMapScreen(
                 update = { /* MapView updates managed via state and controller */ }
             )
 
-            // Fixed White Status Bar Protection Strip
-            // Guarantees Android 15 / SDK 36 edge-to-edge transparent system bars display dark readable icons over pure white
-            Spacer(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .windowInsetsTopHeight(WindowInsets.statusBars)
-                    .background(Color.White)
-                    .align(Alignment.TopCenter)
-            )
-
-            // Top-left Coordinate & Scale Tile Cluster (Matching Reference Image)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(start = 12.dp, top = 8.dp, end = 58.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                // Top coordinate box (foldable on tap with details & Sensor Panel button)
-                TopCoordinateInfoPanel(
-                    cameraState = uiState.camera,
-                    isCollapsed = uiState.isTopPanelCollapsed,
-                    isInternetEnabled = uiState.isInternetEnabled,
-                    locationStatusText = uiState.locationStatusText,
-                    onToggleCollapse = { viewModel.toggleTopPanel() },
-                    onOpenSensorPanel = {
-                        viewModel.openModal(
-                            ActiveModal.PlaceholderTool(
-                                name = "Sensor Panel",
-                                description = "Live GNSS NMEA telemetry, magnetic compass calibration, barometer / altitude readings, and accelerometer data logging will connect in an upcoming release phase."
-                            )
-                        )
-                    }
+            if (uiState.is3dModeActive) {
+                Map3dOverlayControls(
+                    bearing = uiState.current3dBearing,
+                    onClose = { viewModel.exit3dMode(controller) },
+                    onResetNorth = { viewModel.reset3dNorth(controller) },
+                    onResetCamera = { viewModel.reset3dCamera(controller) }
+                )
+            } else {
+                // Fixed White Status Bar Protection Strip
+                // Guarantees Android 15 / SDK 36 edge-to-edge transparent system bars display dark readable icons over pure white
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsTopHeight(WindowInsets.statusBars)
+                        .background(Color.White)
+                        .align(Alignment.TopCenter)
                 )
 
-                // Stepped Scale Ruler Tile (Ratio + Bracket Scale)
-                com.example.ui.components.MapSteppedScaleTile(
-                    latitude = uiState.camera.latitude,
-                    zoom = uiState.camera.zoom
+                // Top-left Coordinate & Scale Tile Cluster (Matching Reference Image)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(start = 12.dp, top = 8.dp, end = 58.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    // Top coordinate box (foldable on tap with details & Sensor Panel button)
+                    TopCoordinateInfoPanel(
+                        cameraState = uiState.camera,
+                        isCollapsed = uiState.isTopPanelCollapsed,
+                        isInternetEnabled = uiState.isInternetEnabled,
+                        locationStatusText = uiState.locationStatusText,
+                        onToggleCollapse = { viewModel.toggleTopPanel() },
+                        onOpenSensorPanel = {
+                            viewModel.openModal(
+                                ActiveModal.PlaceholderTool(
+                                    name = "Sensor Panel",
+                                    description = "Live GNSS NMEA telemetry, magnetic compass calibration, barometer / altitude readings, and accelerometer data logging will connect in an upcoming release phase."
+                                )
+                            )
+                        }
+                    )
+
+                    // Stepped Scale Ruler Tile (Ratio + Bracket Scale)
+                    com.example.ui.components.MapSteppedScaleTile(
+                        latitude = uiState.camera.latitude,
+                        zoom = uiState.camera.zoom
+                    )
+                }
+
+                // Top-right Compass Indicator (Reflects live map rotation, click resets to North-Up)
+                com.example.ui.components.MapCompassIndicator(
+                    bearing = uiState.camera.bearing,
+                    isNorthLocked = uiState.camera.isNorthLocked,
+                    onResetNorth = { controller.resetNorth() },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(end = 12.dp, top = 8.dp)
+                )
+
+                // Right-side Floating Controls (Zoom +/- & Telemetry)
+                // Positioned at bottom-right in the gap beside the bottom bar
+                RightSideMapControls(
+                    isInternetEnabled = uiState.isInternetEnabled,
+                    isLocationActive = uiState.isLocationActive,
+                    onToggleInternet = {
+                        val isEnabled = viewModel.toggleInternet()
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(formatInternetToggleMessage(isEnabled))
+                        }
+                    },
+                    onToggleLocation = {
+                        viewModel.toggleLocationMode(
+                            onPermissionNeeded = {
+                                val finePerm = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+                                if (finePerm == PackageManager.PERMISSION_GRANTED) {
+                                    viewModel.setLocationPermissionGranted(true)
+                                } else {
+                                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                }
+                            }
+                        )
+                    },
+                    onRefreshMaps = {
+                        viewModel.retryOrRefreshMap(controller)
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("Retrying map style and render...")
+                        }
+                    },
+                    onZoomIn = { controller.zoomIn() },
+                    onZoomOut = { controller.zoomOut() },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 8.dp, bottom = 8.dp)
+                )
+
+                // Compact Floating Bottom Navigation Bar (Anchored to Bottom-Left per Reference Screenshot)
+                BottomNavigationBar(
+                    isNorthLocked = uiState.camera.isNorthLocked,
+                    onSettingsClick = { viewModel.openSettingsPopup() },
+                    onSettingsLongClick = { viewModel.openModal(ActiveModal.MoreSettings) },
+                    onMapsClick = { viewModel.openModal(ActiveModal.MapsPopup) },
+                    onPlacesClick = { viewModel.openModal(ActiveModal.PlacesPopup) },
+                    onPlacesLongClick = onOpenNotes,
+                    onCompassToggleClick = { viewModel.toggleNorthLock() },
+                    onToolsLongClick = {
+                        viewModel.openModal(ActiveModal.ToolsPopup)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .padding(start = 8.dp, bottom = 8.dp)
                 )
             }
 
-            // Top-right Compass Indicator (Reflects live map rotation, click resets to North-Up)
-            com.example.ui.components.MapCompassIndicator(
-                bearing = uiState.camera.bearing,
-                isNorthLocked = uiState.camera.isNorthLocked,
-                onResetNorth = { controller.resetNorth() },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(end = 12.dp, top = 8.dp)
-            )
-
-            // Right-side Floating Controls (Zoom +/- & Telemetry)
-            // Positioned at bottom-right in the gap beside the bottom bar
-            RightSideMapControls(
-                isInternetEnabled = uiState.isInternetEnabled,
-                isLocationActive = uiState.isLocationActive,
-                onToggleInternet = {
-                    val isEnabled = viewModel.toggleInternet()
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(formatInternetToggleMessage(isEnabled))
-                    }
-                },
-                onToggleLocation = {
-                    viewModel.toggleLocationMode(
-                        onPermissionNeeded = {
-                            val finePerm = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
-                            if (finePerm == PackageManager.PERMISSION_GRANTED) {
-                                viewModel.setLocationPermissionGranted(true)
-                            } else {
-                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                            }
-                        }
-                    )
-                },
-                onRefreshMaps = {
-                    viewModel.retryOrRefreshMap(controller)
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar("Retrying map style and render...")
-                    }
-                },
-                onZoomIn = { controller.zoomIn() },
-                onZoomOut = { controller.zoomOut() },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 8.dp, bottom = 8.dp)
-            )
-
-            // Compact Floating Bottom Navigation Bar (Anchored to Bottom-Left per Reference Screenshot)
-            BottomNavigationBar(
-                isNorthLocked = uiState.camera.isNorthLocked,
-                onSettingsClick = { viewModel.openSettingsPopup() },
-                onSettingsLongClick = { viewModel.openModal(ActiveModal.MoreSettings) },
-                onMapsClick = { viewModel.openModal(ActiveModal.MapsPopup) },
-                onPlacesClick = { viewModel.openModal(ActiveModal.PlacesPopup) },
-                onPlacesLongClick = onOpenNotes,
-                onCompassToggleClick = { viewModel.toggleNorthLock() },
-                onToolsLongClick = {
-                    viewModel.openModal(ActiveModal.ToolsPopup)
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .padding(start = 8.dp, bottom = 8.dp)
-            )
-
             // Anchored, non-blocking Area Details Popup & Long-Press Context Menu
             // Rendered cleanly over MapView so surrounding gestures (pan/pinch/double-tap) work naturally.
-            if (uiState.activeModal == null && !uiState.settingsPopupOpen) {
+            if (!uiState.is3dModeActive && uiState.activeModal == null && !uiState.settingsPopupOpen) {
                 val activeContextMenu = uiState.mapContextMenuState
                 val activeAreaDetails = uiState.areaDetailsState
                 if (activeContextMenu != null) {
@@ -701,7 +716,8 @@ fun MainMapScreen(
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
                 .padding(start = 8.dp, end = 64.dp, bottom = 60.dp)
-            if (uiState.activeModal == null &&
+            if (!uiState.is3dModeActive &&
+                uiState.activeModal == null &&
                 !uiState.settingsPopupOpen &&
                 uiState.areaDetailsState == null &&
                 uiState.mapContextMenuState == null
@@ -800,6 +816,7 @@ fun MainMapScreen(
                 onDismissSettingsPopup = { viewModel.closeSettingsPopup() },
                 onOpenMoreSettings = { viewModel.openModal(ActiveModal.MoreSettings) },
                 onOpenMapCatalogue = { viewModel.openModal(ActiveModal.MapCatalogue) },
+                onEnter3dMapMode = { viewModel.enter3dMode(controller) },
                 onBackFromMapCatalogue = { viewModel.openModal(ActiveModal.MoreSettings) },
                 onOpenBackupRestore = { viewModel.openModal(ActiveModal.BackupRestore) },
                 onOpenTool = { name, desc ->

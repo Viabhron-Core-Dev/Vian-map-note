@@ -89,6 +89,9 @@ import com.example.ui.theme.TextDarkSecondary
 
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.map.composition.MapComposition
 import androidx.compose.material.icons.filled.Terminal
 import com.example.data.db.OsmPoiRecord
@@ -117,6 +120,7 @@ fun AppModalManager(
     onDismissSettingsPopup: () -> Unit,
     onOpenMoreSettings: () -> Unit,
     onOpenMapCatalogue: () -> Unit,
+    onEnter3dMapMode: () -> Unit = {},
     onBackFromMapCatalogue: () -> Unit,
     onOpenBackupRestore: () -> Unit,
     onOpenTool: (name: String, desc: String) -> Unit,
@@ -205,6 +209,10 @@ fun AppModalManager(
                     onSelectComposition = { comp ->
                         onDismissModal()
                         onSelectComposition(comp)
+                    },
+                    onEnter3dMapMode = {
+                        onDismissModal()
+                        onEnter3dMapMode()
                     },
                     onOpenMapCatalogue = {
                         onDismissModal()
@@ -609,7 +617,8 @@ fun MapsPopupContent(
     uiState: MapUiState,
     onSelectComposition: (MapComposition) -> Unit,
     onOpenMapCatalogue: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onEnter3dMapMode: () -> Unit = {}
 ) {
     val pinnedCompositions = remember(uiState.savedCompositions) {
         val pinned = uiState.savedCompositions.filter { it.isPinnedToQuickChoice }
@@ -647,7 +656,7 @@ fun MapsPopupContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 240.dp)
+                .heightIn(max = 200.dp)
         ) {
             items(pinnedCompositions, key = { it.id }) { comp ->
                 val isSelected = comp.id == uiState.activeComposition.id
@@ -689,6 +698,51 @@ fun MapsPopupContent(
 
         Spacer(modifier = Modifier.height(4.dp))
         HorizontalDivider(color = SurfaceBorderLight, thickness = 0.5.dp)
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Direct action button to Stage 1 3D Map Mode
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(SurfaceOffWhite)
+                .clickable { onEnter3dMapMode() }
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("maps_popup_3d_mode_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.ViewInAr,
+                    contentDescription = null,
+                    tint = SkyBluePrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = stringResource(R.string.maps_popup_3d_mode),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SkyBlueDim
+                    )
+                    Text(
+                        text = stringResource(R.string.maps_popup_3d_mode_subtitle),
+                        fontSize = 10.sp,
+                        color = TextDarkSecondary
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = null,
+                tint = SkyBlueDim,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+
         Spacer(modifier = Modifier.height(4.dp))
 
         // Direct action button to Map Catalogue

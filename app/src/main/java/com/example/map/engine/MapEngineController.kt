@@ -113,6 +113,19 @@ class MapEngineController(
 
     private var lastLongPressElapsedMs: Long = 0L
 
+    @Volatile
+    var map3dSession: Map3dSessionState = Map3dSessionState()
+        private set
+
+    val is3dModeActive: Boolean
+        get() = map3dSession.isActive
+
+    private var cameraAdapterOverrideForTesting: Map3dCameraAdapter? = null
+    private var attachedCameraMoveListener: MapLibreMap.OnCameraMoveListener? = null
+    private var attachedCameraIdleListener: MapLibreMap.OnCameraIdleListener? = null
+    private var attachedMapClickListener: MapLibreMap.OnMapClickListener? = null
+    private var attachedMapLongClickListener: MapLibreMap.OnMapLongClickListener? = null
+
     var onMapTap: ((lat: Double, lng: Double) -> Boolean)? = null
     var onEmptyMapSingleTap: ((lat: Double, lng: Double) -> Unit)? = null
     var onMapLongPress: ((lat: Double, lng: Double) -> Unit)? = null
@@ -120,6 +133,16 @@ class MapEngineController(
     var onRouteTapped: ((routeId: String) -> Unit)? = null
     var onHighlightedPoiTapped: (() -> Unit)? = null
     var onCameraSettledWithViewport: ((bounds: PoiViewportBounds, zoom: Double) -> Unit)? = null
+    var on3dCameraChanged: ((bearing: Double, tilt: Double) -> Unit)? = null
+
+    internal fun set3dCameraAdapterForTesting(adapter: Map3dCameraAdapter?) {
+        cameraAdapterOverrideForTesting = adapter
+    }
+
+    private fun activeCameraAdapter(): Map3dCameraAdapter? {
+        cameraAdapterOverrideForTesting?.let { return it }
+        return maplibreMap?.let { MapLibre3dCameraAdapter(it) }
+    }
 
     val visibleTileCoordinator: VisibleTileCoordinator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         visibleTileCoordinatorFactory?.invoke() ?: VisibleTileCoordinator(appContext)
@@ -162,6 +185,10 @@ class MapEngineController(
         targetInitialZoom = zoom
         targetInitialBearing = bearing
 
+        if (is3dModeActive) {
+            return
+        }
+
         val map = maplibreMap ?: return
         suppressCameraCallbacks = true
         try {
@@ -180,6 +207,22 @@ class MapEngineController(
     fun release() {
         if (isReleased) return
         isReleased = true
+        val map = maplibreMap
+        if (map != null) {
+            try {
+                attachedCameraMoveListener?.let { map.removeOnCameraMoveListener(it) }
+                attachedCameraIdleListener?.let { map.removeOnCameraIdleListener(it) }
+                attachedMapClickListener?.let { map.removeOnMapClickListener(it) }
+                attachedMapLongClickListener?.let { map.removeOnMapLongClickListener(it) }
+            } catch (_: Throwable) {
+            }
+        }
+        attachedCameraMoveListener = null
+        attachedCameraIdleListener = null
+        attachedMapClickListener = null
+        attachedMapLongClickListener = null
+        map3dSession = Map3dSessionState()
+        cameraAdapterOverrideForTesting = null
         visibleTileCoordinator.stop()
         onMapTap = null
         onEmptyMapSingleTap = null
@@ -188,6 +231,7 @@ class MapEngineController(
         onRouteTapped = null
         onHighlightedPoiTapped = null
         onCameraSettledWithViewport = null
+        on3dCameraChanged = null
         maplibreMap = null
     }
 
@@ -220,9 +264,19 @@ class MapEngineController(
 
         loadStyle(styleDef, onStatusChanged)
 
-        map.addOnCameraMoveListener {
-            if (isReleased || suppressCameraCallbacks) return@addOnCameraMoveListener
+        val moveListener = MapLibreMap.OnCameraMoveListener {
+            if (isReleased || suppressCameraCallbacks) return@OnCameraMoveListener
             val position = map.cameraPosition
+            if (is3dModeActive) {
+                val bearing = position.bearing
+                val tilt = position.tilt
+                map3dSession = map3dSession.copy(
+                    current3dBearing = bearing,
+                    current3dPitch = tilt
+                )
+                on3dCameraChanged?.invoke(bearing, tilt)
+                return@OnCameraMoveListener
+            }
             val target = position.target
             if (target != null) {
                 onCameraMoved(
@@ -233,17 +287,21 @@ class MapEngineController(
                 )
             }
         }
+        attachedCameraMoveListener = moveListener
+        map.addOnCameraMoveListener(moveListener)
 
-        map.addOnCameraIdleListener {
-            if (isReleased) return@addOnCameraIdleListener
+        val idleListener = MapLibreMap.OnCameraIdleListener {
+            if (isReleased) return@OnCameraIdleListener
             currentStyleDefinition?.let { curStyle ->
                 visibleTileCoordinator.onCameraSettled(map, curStyle)
             }
             dispatchCurrentViewportIfReady()
         }
+        attachedCameraIdleListener = idleListener
+        map.addOnCameraIdleListener(idleListener)
 
-        map.addOnMapClickListener { latLng ->
-            if (isReleased) return@addOnMapClickListener false
+        val clickListener = MapLibreMap.OnMapClickListener { latLng ->
+            if (isReleased || is3dModeActive) return@OnMapClickListener false
             var hitPlaceId: String? = null
             var hitRouteId: String? = null
             var hitPoi = false
@@ -280,12 +338,16 @@ class MapEngineController(
                 hitHighlightedPoi = hitPoi
             )
         }
+        attachedMapClickListener = clickListener
+        map.addOnMapClickListener(clickListener)
 
-        map.addOnMapLongClickListener { latLng ->
-            if (isReleased) return@addOnMapLongClickListener false
+        val longClickListener = MapLibreMap.OnMapLongClickListener { latLng ->
+            if (isReleased || is3dModeActive) return@OnMapLongClickListener false
             dispatchMapLongPress(latLng.latitude, latLng.longitude)
             true
         }
+        attachedMapLongClickListener = longClickListener
+        map.addOnMapLongClickListener(longClickListener)
     }
 
     fun dispatchMapTap(
@@ -296,6 +358,9 @@ class MapEngineController(
         hitHighlightedPoi: Boolean = false,
         nowMs: Long = android.os.SystemClock.elapsedRealtime()
     ): Boolean {
+        if (is3dModeActive) {
+            return false
+        }
         if ((nowMs - lastLongPressElapsedMs) in 0L..350L) {
             return true
         }
@@ -323,6 +388,7 @@ class MapEngineController(
         lng: Double,
         nowMs: Long = android.os.SystemClock.elapsedRealtime()
     ) {
+        if (is3dModeActive) return
         lastLongPressElapsedMs = nowMs
         onMapLongPress?.invoke(lat, lng)
     }
@@ -625,6 +691,10 @@ class MapEngineController(
 
     fun setNorthLock(locked: Boolean) {
         this.isNorthLocked = locked
+        if (is3dModeActive) {
+            map3dSession = map3dSession.copy(saved2dIsNorthLocked = locked)
+            return
+        }
         maplibreMap?.let { map ->
             map.uiSettings.isRotateGesturesEnabled = !locked
             if (locked) {
@@ -634,6 +704,10 @@ class MapEngineController(
     }
 
     fun resetNorth() {
+        if (is3dModeActive) {
+            reset3dNorth()
+            return
+        }
         maplibreMap?.let { map ->
             val current = map.cameraPosition
             val update = CameraPosition.Builder(current)
@@ -642,6 +716,190 @@ class MapEngineController(
                 .build()
             map.animateCamera(CameraUpdateFactory.newCameraPosition(update))
         }
+    }
+
+    /**
+     * Enters geographic 3D perspective mode using the retained MapView / MapLibreMap instance.
+     * Does NOT release, destroy, recreate, or reload the map style.
+     * Captures the exact 2D camera state and constraints before applying 3D gestures & min zoom.
+     */
+    fun enter3dMode(fallback2dCamera: GeographicCameraSnapshot? = null): Map3dSessionState {
+        if (isReleased || is3dModeActive) {
+            return map3dSession
+        }
+        val adapter = activeCameraAdapter()
+        val captured2d = (
+            adapter?.getCameraSnapshot()
+                ?: fallback2dCamera
+                ?: GeographicCameraSnapshot(
+                    latitude = targetInitialLat,
+                    longitude = targetInitialLng,
+                    zoom = targetInitialZoom,
+                    bearing = targetInitialBearing,
+                    tilt = 0.0
+                )
+            ).normalized()
+        val savedMinZoom = try {
+            adapter?.getMinZoomLevel() ?: 0.0
+        } catch (_: Throwable) {
+            0.0
+        }
+        val savedMaxPitch = try {
+            adapter?.getMaxPitch() ?: Map3dCameraDefaults.MAX_3D_PITCH_DEGREES
+        } catch (_: Throwable) {
+            Map3dCameraDefaults.MAX_3D_PITCH_DEGREES
+        }
+        val savedNorthLocked = this.isNorthLocked
+        val initial3d = Map3dCameraMath.computeInitial3dCamera(
+            from2d = captured2d,
+            minZoom = Map3dCameraDefaults.MIN_3D_ZOOM,
+            initialPitch = Map3dCameraDefaults.INITIAL_3D_PITCH_DEGREES,
+            maxPitch = Map3dCameraDefaults.MAX_3D_PITCH_DEGREES
+        )
+
+        map3dSession = Map3dSessionState(
+            isActive = true,
+            saved2dCamera = captured2d,
+            initial3dCamera = initial3d,
+            saved2dMinZoom = savedMinZoom,
+            saved2dMaxPitch = savedMaxPitch,
+            saved2dIsNorthLocked = savedNorthLocked,
+            current3dBearing = initial3d.bearing,
+            current3dPitch = initial3d.tilt
+        )
+
+        suppressCameraCallbacks = true
+        try {
+            adapter?.setMinZoomPreference(Map3dCameraDefaults.MIN_3D_ZOOM)
+            adapter?.setMaxPitchPreference(Map3dCameraDefaults.MAX_3D_PITCH_DEGREES)
+            adapter?.setTiltGesturesEnabled(true)
+            adapter?.setRotateGesturesEnabled(true)
+            adapter?.moveCamera(initial3d)
+        } catch (t: Throwable) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "MapEngineController",
+                description = "Non-fatal 3D camera setup warning: ${t.message}",
+                stage = "MAP_3D_ENTER_WARN",
+                throwable = t
+            )
+        } finally {
+            suppressCameraCallbacks = false
+        }
+
+        on3dCameraChanged?.invoke(initial3d.bearing, initial3d.tilt)
+        DiagnosticRepository.log(
+            severity = LogSeverity.INFO,
+            source = "MapEngineController",
+            description = "Entered 3D map mode (pitch=${initial3d.tilt.toInt()}deg, minZoom=${Map3dCameraDefaults.MIN_3D_ZOOM})",
+            stage = "MAP_3D_ENTER"
+        )
+        return map3dSession
+    }
+
+    /**
+     * Resets camera bearing to north (0°) inside 3D mode while preserving current tilt/pitch, zoom, and target.
+     */
+    fun reset3dNorth(): GeographicCameraSnapshot? {
+        if (isReleased || !is3dModeActive) return null
+        val adapter = activeCameraAdapter()
+        val current = adapter?.getCameraSnapshot()
+            ?: map3dSession.initial3dCamera?.copy(
+                bearing = map3dSession.current3dBearing,
+                tilt = map3dSession.current3dPitch
+            )
+            ?: return null
+        val target = Map3dCameraMath.compute3dNorthReset(
+            current = current,
+            minZoom = Map3dCameraDefaults.MIN_3D_ZOOM,
+            maxPitch = Map3dCameraDefaults.MAX_3D_PITCH_DEGREES
+        )
+        try {
+            adapter?.animateCamera(target)
+        } catch (_: Throwable) {
+        }
+        map3dSession = map3dSession.copy(
+            current3dBearing = target.bearing,
+            current3dPitch = target.tilt
+        )
+        on3dCameraChanged?.invoke(target.bearing, target.tilt)
+        DiagnosticRepository.log(
+            severity = LogSeverity.INFO,
+            source = "MapEngineController",
+            description = "Reset 3D map bearing to north (tilt preserved at ${target.tilt.toInt()}deg)",
+            stage = "MAP_3D_RESET_NORTH"
+        )
+        return target
+    }
+
+    /**
+     * Restores the camera state captured at the moment 3D mode was entered.
+     */
+    fun reset3dCamera(): GeographicCameraSnapshot? {
+        if (isReleased || !is3dModeActive) return null
+        val initial = map3dSession.initial3dCamera ?: return null
+        try {
+            activeCameraAdapter()?.animateCamera(initial)
+        } catch (_: Throwable) {
+        }
+        map3dSession = map3dSession.copy(
+            current3dBearing = initial.bearing,
+            current3dPitch = initial.tilt
+        )
+        on3dCameraChanged?.invoke(initial.bearing, initial.tilt)
+        DiagnosticRepository.log(
+            severity = LogSeverity.INFO,
+            source = "MapEngineController",
+            description = "Reset 3D map camera to entry snapshot",
+            stage = "MAP_3D_RESET_CAMERA"
+        )
+        return initial
+    }
+
+    /**
+     * Exits geographic 3D mode and restores exact 2D camera state, gestures, and zoom/pitch constraints
+     * on the retained MapView instance without reloading the style or releasing the controller.
+     */
+    fun exit3dMode(): GeographicCameraSnapshot? {
+        if (!is3dModeActive) return null
+        val session = map3dSession
+        val restore = session.saved2dCamera
+        val adapter = activeCameraAdapter()
+
+        suppressCameraCallbacks = true
+        try {
+            adapter?.setTiltGesturesEnabled(false)
+            adapter?.setRotateGesturesEnabled(!session.saved2dIsNorthLocked)
+            adapter?.setMinZoomPreference(session.saved2dMinZoom)
+            adapter?.setMaxPitchPreference(session.saved2dMaxPitch)
+            if (restore != null) {
+                adapter?.moveCamera(restore)
+                targetInitialLat = restore.latitude
+                targetInitialLng = restore.longitude
+                targetInitialZoom = restore.zoom
+                targetInitialBearing = restore.bearing
+            }
+            map3dSession = Map3dSessionState()
+        } catch (t: Throwable) {
+            map3dSession = Map3dSessionState()
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "MapEngineController",
+                description = "Non-fatal 3D camera restore warning: ${t.message}",
+                stage = "MAP_3D_EXIT_WARN",
+                throwable = t
+            )
+        } finally {
+            suppressCameraCallbacks = false
+        }
+
+        DiagnosticRepository.log(
+            severity = LogSeverity.INFO,
+            source = "MapEngineController",
+            description = "Exited 3D map mode and restored 2D state",
+            stage = "MAP_3D_EXIT"
+        )
+        return restore
     }
 
     fun setStyle(styleUri: String, onLoaded: () -> Unit = {}) {

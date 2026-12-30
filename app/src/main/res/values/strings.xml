@@ -481,4 +481,12 @@
     <string name="mp_floor_3d_help_title">Floor 3D Help — Overview</string>
     <string name="mp_floor_3d_help_body">Floor 3D uses Overview mode only.\n\n• 1-finger drag: Orbit around the floor.\n• 2-finger pinch: Zoom in or out.\n• 2-finger drag: Pan the camera.\n• Tap a wall, opening, or furniture: Inspect read-only details.\n• Tap a room surface: Inspect room details and tap Open Room 3D.\n• Long-press empty space or tap Info: View placed rooms and open any room in 3D.\n• Visibility menu: Temporary ceiling/roof and 50% wall cutaway toggles.\n• Reset Camera: Recenter the floor view.</string>
     <string name="mp_floor_3d_open_room_3d">Open Room 3D</string>
+
+    <!-- Vian Maps Stage 1: Geographic 3D Mode Foundation -->
+    <string name="maps_popup_3d_mode">3D Map Mode</string>
+    <string name="maps_popup_3d_mode_subtitle">Perspective camera view</string>
+    <string name="map_3d_close_cd">Exit 3D Map Mode</string>
+    <string name="map_3d_compass_cd">Reset map bearing to north</string>
+    <string name="map_3d_reset_camera_cd">Reset 3D camera to entry view</string>
+    <string name="map_3d_navigation_placeholder_cd">Navigation (not available yet)</string>
 </resources>
