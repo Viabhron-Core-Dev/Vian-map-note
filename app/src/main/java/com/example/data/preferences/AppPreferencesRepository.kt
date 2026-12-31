@@ -28,7 +28,8 @@ data class AppUserPreferences(
     val selectedStyleId: String = "hybrid_satellite_osm",
     val activeCompositionId: String = "comp_satellite_hybrid",
     val savedCompositionsJson: String? = null,
-    val expenseDefaultCurrencyCode: String = "INR"
+    val expenseDefaultCurrencyCode: String = "INR",
+    val locationModeId: String = "NO_GPS"
 )
 
 class AppPreferencesRepository(
@@ -67,6 +68,7 @@ class AppPreferencesRepository(
         val ACTIVE_COMPOSITION_ID = stringPreferencesKey("pref_active_composition_id")
         val SAVED_COMPOSITIONS_JSON = stringPreferencesKey("pref_saved_compositions_json")
         val EXPENSE_DEFAULT_CURRENCY_CODE = stringPreferencesKey("pref_expense_default_currency_code")
+        val LOCATION_MODE_ID = stringPreferencesKey("pref_location_mode")
     }
 
     val expenseDefaultCurrencyCodeFlow: Flow<String> = dataStore.data.map { prefs ->
@@ -92,6 +94,7 @@ class AppPreferencesRepository(
         val activeCompId = prefs[Keys.ACTIVE_COMPOSITION_ID] ?: "comp_satellite_hybrid"
         val savedCompsJson = prefs[Keys.SAVED_COMPOSITIONS_JSON]
         val expenseCurrency = normalizeCurrencyCode(prefs[Keys.EXPENSE_DEFAULT_CURRENCY_CODE])
+        val locationModeId = normalizeLocationModeId(prefs[Keys.LOCATION_MODE_ID])
 
         AppUserPreferences(
             cameraState = MapCameraState(
@@ -106,7 +109,8 @@ class AppPreferencesRepository(
             selectedStyleId = styleId,
             activeCompositionId = activeCompId,
             savedCompositionsJson = savedCompsJson,
-            expenseDefaultCurrencyCode = expenseCurrency
+            expenseDefaultCurrencyCode = expenseCurrency,
+            locationModeId = locationModeId
         )
     }
 
@@ -159,6 +163,21 @@ class AppPreferencesRepository(
         val normalized = normalizeCurrencyCode(code)
         dataStore.edit { prefs ->
             prefs[Keys.EXPENSE_DEFAULT_CURRENCY_CODE] = normalized
+        }
+    }
+
+    suspend fun saveLocationModeId(modeId: String) {
+        val normalized = normalizeLocationModeId(modeId)
+        dataStore.edit { prefs ->
+            prefs[Keys.LOCATION_MODE_ID] = normalized
+        }
+    }
+
+    private fun normalizeLocationModeId(raw: String?): String {
+        return when (raw?.trim()?.uppercase()) {
+            "PRIVATE_OFFLINE_GPS" -> "PRIVATE_OFFLINE_GPS"
+            "ONLINE_ASSISTED" -> "ONLINE_ASSISTED"
+            else -> "NO_GPS"
         }
     }
 

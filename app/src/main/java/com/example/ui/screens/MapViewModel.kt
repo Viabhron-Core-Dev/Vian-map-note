@@ -21,6 +21,14 @@ import com.example.map.engine.GeographicCameraSnapshot
 import com.example.map.engine.Map3dCameraDefaults
 import com.example.map.engine.MapEngineController
 import com.example.map.engine.MapEngineStatus
+import com.example.map.location.AndroidLocationEnvironmentChecker
+import com.example.map.location.DefaultLocationProviderFactory
+import com.example.map.location.LocationAcquisitionMode
+import com.example.map.location.LocationEnvironmentChecker
+import com.example.map.location.LocationPermissionState
+import com.example.map.location.LocationProviderFactory
+import com.example.map.location.LocationUiState
+import com.example.map.location.MapLocationController
 
 import com.example.data.area.AreaDataProvenance
 import com.example.data.area.AreaDetailsRepository
@@ -124,7 +132,9 @@ data class MapUiState(
     val storageReport: OverallStorageReport? = null,
     val isCalculatingStorage: Boolean = false,
     val isLocationActive: Boolean = false,
-    val locationStatusText: String = "Location Off (Tap 2nd right control to request)",
+    val locationStatusText: String = "Location is off. Select a mode to begin.",
+    val locationState: LocationUiState = LocationUiState(),
+    val locationModeSelectorOpen: Boolean = false,
     val isMapReady: Boolean = false,
     val mapStatus: MapEngineStatus = MapEngineStatus.INITIALIZING,
     val mapLoadingStage: String = "INITIALIZING",
@@ -198,6 +208,18 @@ class MapViewModel(
     private val hasLocalStyleOverride = AtomicBoolean(false)
     private val hasLocalCompositionOverride = AtomicBoolean(false)
     private val hasLocalTopPanelOverride = AtomicBoolean(false)
+    private val hasLocalLocationModeOverride = AtomicBoolean(false)
+
+    private var locationController: MapLocationController = MapLocationController(
+        envChecker = AndroidLocationEnvironmentChecker(dependencies.appContext),
+        providerFactory = DefaultLocationProviderFactory(
+            context = dependencies.appContext,
+            envChecker = AndroidLocationEnvironmentChecker(dependencies.appContext)
+        ),
+        scope = viewModelScope
+    )
+    private var locationObserverJob: Job? = null
+    private var lastHandledRecenterId: Long = 0L
 
     private val pendingPrefJobsLock = Any()
     private val pendingPreferenceJobs = LinkedHashSet<Job>()
@@ -269,6 +291,8 @@ class MapViewModel(
             source = "MapViewModel",
             description = "MapViewModel initialized"
         )
+
+        attachLocationStateObserver()
 
         viewModelScope.launch {
             placesRepository.observePlacemarks().collect { list ->
@@ -346,6 +370,12 @@ class MapViewModel(
                     isPausedByZoom = seededZoom < latestHighlight.minHighlightZoom
                 )
             )
+
+            // Restore selected location mode WITHOUT auto-starting tracking
+            if (!hasLocalLocationModeOverride.get()) {
+                val restoredMode = LocationAcquisitionMode.fromId(savedPrefs.locationModeId)
+                locationController.restoreSavedMode(restoredMode)
+            }
 
             // Initial storage metrics calculation in background
             refreshStorageReport()
@@ -596,45 +626,104 @@ class MapViewModel(
         return newInternet
     }
 
-    fun toggleLocationMode(onPermissionNeeded: () -> Unit) {
-        val currentlyActive = _uiState.value.isLocationActive
-        if (!currentlyActive) {
-            onPermissionNeeded()
-        } else {
-            _uiState.value = _uiState.value.copy(
-                isLocationActive = false,
-                locationStatusText = "Location turned off"
-            )
-            DiagnosticRepository.log(
-                severity = LogSeverity.INFO,
-                source = "LocationManager",
-                description = "Location tracking disabled by user"
-            )
+    private fun attachLocationStateObserver() {
+        locationObserverJob?.cancel()
+        locationObserverJob = viewModelScope.launch {
+            locationController.state.collect { locState ->
+                _uiState.value = _uiState.value.copy(
+                    isLocationActive = locState.isSessionActive,
+                    locationStatusText = locState.statusMessage,
+                    locationState = locState
+                )
+            }
         }
     }
 
-    fun setLocationPermissionGranted(granted: Boolean) {
-        if (granted) {
-            _uiState.value = _uiState.value.copy(
-                isLocationActive = true,
-                locationStatusText = "Location Standby (Active GPS is off until navigation)"
-            )
-            DiagnosticRepository.log(
-                severity = LogSeverity.INFO,
-                source = "LocationManager",
-                description = "Location permission GRANTED"
-            )
-        } else {
-            _uiState.value = _uiState.value.copy(
-                isLocationActive = false,
-                locationStatusText = "Location Permission Denied"
-            )
-            DiagnosticRepository.log(
-                severity = LogSeverity.WARNING,
-                source = "LocationManager",
-                description = "Location permission DENIED by user"
-            )
+    internal fun configureLocationForTesting(
+        envChecker: LocationEnvironmentChecker,
+        providerFactory: LocationProviderFactory,
+        clockMs: () -> Long = { System.currentTimeMillis() },
+        staleAfterMs: Long = MapLocationController.DEFAULT_STALE_AFTER_MS
+    ) {
+        locationController.release()
+        locationController = MapLocationController(
+            envChecker = envChecker,
+            providerFactory = providerFactory,
+            scope = viewModelScope,
+            clockMs = clockMs,
+            staleAfterMs = staleAfterMs
+        )
+        attachLocationStateObserver()
+    }
+
+    fun openLocationModeSelector() {
+        _uiState.value = _uiState.value.copy(locationModeSelectorOpen = true)
+    }
+
+    fun closeLocationModeSelector() {
+        _uiState.value = _uiState.value.copy(locationModeSelectorOpen = false)
+    }
+
+    fun selectLocationMode(
+        mode: LocationAcquisitionMode,
+        onPermissionNeeded: ((LocationAcquisitionMode) -> Unit)? = null
+    ) {
+        hasLocalLocationModeOverride.set(true)
+        launchPreferenceWrite {
+            preferencesRepository.saveLocationModeId(mode.id)
         }
+        locationController.selectAndActivateMode(mode)
+        val after = locationController.state.value
+        if (after.statusState == com.example.map.location.LocationStatusState.PERMISSION_REQUIRED &&
+            mode != LocationAcquisitionMode.NO_GPS
+        ) {
+            onPermissionNeeded?.invoke(mode)
+        }
+    }
+
+    fun resumeSelectedLocationMode(
+        onPermissionNeeded: ((LocationAcquisitionMode) -> Unit)? = null
+    ) {
+        hasLocalLocationModeOverride.set(true)
+        locationController.resumeSelectedMode()
+        val after = locationController.state.value
+        if (after.statusState == com.example.map.location.LocationStatusState.PERMISSION_REQUIRED &&
+            after.selectedMode != LocationAcquisitionMode.NO_GPS
+        ) {
+            onPermissionNeeded?.invoke(after.selectedMode)
+        }
+    }
+
+    fun onLocationPermissionResult(permissionState: LocationPermissionState) {
+        locationController.onPermissionResult(permissionState)
+    }
+
+    fun consumePendingLocationRecenter(controller: MapEngineController) {
+        val locState = _uiState.value.locationState
+        val fix = locState.currentFix ?: return
+        if (locState.recenterRequestId > lastHandledRecenterId && locState.isPuckVisible) {
+            lastHandledRecenterId = locState.recenterRequestId
+            controller.centerOnLocation(fix.latitude, fix.longitude, zoom = null)
+        }
+    }
+
+    fun recenterOnCurrentFixOnce(controller: MapEngineController) {
+        val fix = _uiState.value.locationState.currentFix ?: return
+        if (!_uiState.value.locationState.isPuckVisible) return
+        controller.centerOnLocation(fix.latitude, fix.longitude, zoom = null)
+    }
+
+    fun stopLocationUpdatesForInactiveScreen() {
+        locationController.stopForInactiveScreen()
+    }
+
+    fun toggleLocationMode(onPermissionNeeded: () -> Unit) {
+        openLocationModeSelector()
+    }
+
+    fun setLocationPermissionGranted(granted: Boolean) {
+        val perm = if (granted) LocationPermissionState.PRECISE else LocationPermissionState.DENIED
+        onLocationPermissionResult(perm)
     }
 
     fun toggleNorthLock() {
@@ -2625,6 +2714,8 @@ class MapViewModel(
         categoryHighlightJob?.cancel()
         areaLookupJob?.cancel()
         contextLookupJob?.cancel()
+        locationObserverJob?.cancel()
+        locationController.release()
         networkMonitor.unregister()
     }
 }

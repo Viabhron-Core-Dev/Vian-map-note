@@ -88,6 +88,7 @@ class ExampleUnitTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        AppNetworkPolicy.setInternetEnabled(true)
     }
 
     @Test

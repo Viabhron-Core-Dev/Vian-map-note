@@ -15,7 +15,12 @@ import com.example.diagnostics.DiagnosticRepository
 import com.example.diagnostics.LogSeverity
 import com.example.map.acquisition.VisibleTileCoordinator
 import com.example.map.composition.MapComposition
+import com.example.map.location.LocationFix
 import com.example.map.source.MapStyleDefinition
+import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.LocationComponentOptions
+import org.maplibre.android.location.modes.CameraMode
+import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -122,6 +127,9 @@ class MapEngineController(
 
     private var cameraAdapterOverrideForTesting: Map3dCameraAdapter? = null
     private var styleAdapterOverrideForTesting: Map3dStyleAdapter? = null
+    private var locationPuckSinkOverrideForTesting: LocationPuckSink? = null
+    private var activeLocationPuckFix: LocationFix? = null
+    private var locationComponentActivatedStyleGen: Long = -1L
     private val sceneStyler = Map3dSceneStyler()
     private var styleGeneration: Long = 0L
     private var attachedCameraMoveListener: MapLibreMap.OnCameraMoveListener? = null
@@ -257,6 +265,8 @@ class MapEngineController(
         attachedMapLongClickListener = null
         map3dSession = Map3dSessionState()
         sceneStyler.clear()
+        clearLocationPuckInternal(releaseComponent = true)
+        locationPuckSinkOverrideForTesting = null
         cameraAdapterOverrideForTesting = null
         styleAdapterOverrideForTesting = null
         visibleTileCoordinator.stop()
@@ -459,6 +469,7 @@ class MapEngineController(
             }
             applyAllVianOverlaysToStyle(activeStyle)
             apply3dStylingIfActive(activeStyle, styleDef)
+            syncLocationPuckAfterStyleLoaded(activeStyle)
             onStatusChanged?.invoke(
                 MapEngineStatus.STYLE_READY,
                 "Style loaded: ${styleDef.displayName} (${activeStyle.layers.size} layers)",
@@ -527,7 +538,10 @@ class MapEngineController(
             // 5. Reapply 3D building extrusion & grey road styling if 3D mode is active
             apply3dStylingIfActive(style, styleDef)
 
-            // 6. Notify readiness and continue existing visible tile acquisition normally
+            // 6. Restore live location puck safely on the newly loaded style (CameraMode.NONE)
+            syncLocationPuckAfterStyleLoaded(style)
+
+            // 7. Notify readiness and continue existing visible tile acquisition normally
             onStatusChanged?.invoke(
                 MapEngineStatus.STYLE_READY,
                 "Style loaded: ${styleDef.displayName} ($layerCount layers)",
@@ -1028,6 +1042,7 @@ class MapEngineController(
                 }
                 applyAllVianOverlaysToStyle(style)
                 apply3dStylingIfActive(style, null)
+                syncLocationPuckAfterStyleLoaded(style)
             }
         }
     }
@@ -1621,6 +1636,140 @@ class MapEngineController(
                 severity = LogSeverity.WARNING,
                 source = "MapEngineController",
                 description = "Failed applying category POI highlight layer: ${e.message}"
+            )
+        }
+    }
+
+    /**
+     * Test seam for verifying location puck updates, clearing, and style-reload
+     * re-synchronization without requiring a native MapLibre GL surface.
+     */
+    interface LocationPuckSink {
+        fun showOrUpdate(style: Style?, fix: LocationFix)
+        fun hide()
+        fun onStyleReloaded(style: Style?, activeFix: LocationFix?)
+        fun release()
+    }
+
+    internal fun setLocationPuckSinkForTesting(sink: LocationPuckSink?) {
+        locationPuckSinkOverrideForTesting = sink
+    }
+
+    internal fun simulateStyleReloadedForTesting(style: Style? = null) {
+        styleGeneration++
+        locationComponentActivatedStyleGen = -1L
+        syncLocationPuckAfterStyleLoaded(style)
+    }
+
+    fun updateLocationPuck(fix: LocationFix) {
+        if (isReleased) return
+        activeLocationPuckFix = fix
+        val sink = locationPuckSinkOverrideForTesting
+        if (sink != null) {
+            sink.showOrUpdate(maplibreMap?.style, fix)
+            return
+        }
+        val map = maplibreMap ?: return
+        val style = map.style ?: return
+        if (!style.isFullyLoaded) return
+        applyNativeLocationPuck(map, style, fix)
+    }
+
+    fun clearLocationPuck() {
+        clearLocationPuckInternal(releaseComponent = false)
+    }
+
+    private fun clearLocationPuckInternal(releaseComponent: Boolean) {
+        activeLocationPuckFix = null
+        val sink = locationPuckSinkOverrideForTesting
+        if (sink != null) {
+            if (releaseComponent) sink.release() else sink.hide()
+            return
+        }
+        val map = maplibreMap ?: return
+        try {
+            val component = map.locationComponent
+            if (component.isLocationComponentActivated) {
+                component.isLocationComponentEnabled = false
+                if (releaseComponent) {
+                    component.onDestroy()
+                }
+            }
+        } catch (_: SecurityException) {
+            // Permission may have been revoked before teardown
+        } catch (_: Throwable) {
+        }
+        if (releaseComponent) {
+            locationComponentActivatedStyleGen = -1L
+        }
+    }
+
+    private fun hasAnyLocationPermission(): Boolean {
+        val fine = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.ACCESS_FINE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val coarse = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    private fun syncLocationPuckAfterStyleLoaded(style: Style?) {
+        val fix = activeLocationPuckFix
+        val sink = locationPuckSinkOverrideForTesting
+        if (sink != null) {
+            sink.onStyleReloaded(style, fix)
+            return
+        }
+        if (fix == null || style == null) return
+        val map = maplibreMap ?: return
+        applyNativeLocationPuck(map, style, fix)
+    }
+
+    private fun applyNativeLocationPuck(map: MapLibreMap, style: Style, fix: LocationFix) {
+        if (!hasAnyLocationPermission()) {
+            return
+        }
+        try {
+            val component = map.locationComponent
+            if (!component.isLocationComponentActivated || locationComponentActivatedStyleGen != styleGeneration) {
+                val options = LocationComponentOptions.builder(appContext)
+                    .accuracyAlpha(0.18f)
+                    .accuracyColor(android.graphics.Color.rgb(14, 165, 233))
+                    .foregroundTintColor(android.graphics.Color.rgb(2, 132, 199))
+                    .backgroundTintColor(android.graphics.Color.WHITE)
+                    .enableStaleState(true)
+                    .staleStateTimeout(30_000L)
+                    .trackingGesturesManagement(false)
+                    .pulseEnabled(false)
+                    .build()
+                val activationOptions = LocationComponentActivationOptions.builder(appContext, style)
+                    .useDefaultLocationEngine(false)
+                    .locationComponentOptions(options)
+                    .build()
+                component.activateLocationComponent(activationOptions)
+                // Strictly separate puck display from camera follow so manual pan/zoom is never overridden
+                component.cameraMode = CameraMode.NONE
+                component.renderMode = RenderMode.NORMAL
+                locationComponentActivatedStyleGen = styleGeneration
+            }
+            if (!component.isLocationComponentEnabled) {
+                component.isLocationComponentEnabled = true
+            }
+            component.forceLocationUpdate(fix.toAndroidLocation())
+        } catch (_: SecurityException) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "MapEngineController",
+                description = "LocationComponent puck skipped: location permission missing or revoked"
+            )
+        } catch (e: Throwable) {
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "MapEngineController",
+                description = "Unable to update MapLibre LocationComponent puck: ${e::class.simpleName}"
             )
         }
     }

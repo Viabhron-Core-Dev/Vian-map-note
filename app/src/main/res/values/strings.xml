@@ -489,4 +489,15 @@
     <string name="map_3d_compass_cd">Reset map bearing to north</string>
     <string name="map_3d_reset_camera_cd">Reset 3D camera to entry view</string>
     <string name="map_3d_navigation_placeholder_cd">Navigation (not available yet)</string>
+
+    <!-- Vian Maps: GPS Modes & Privacy-Safe Foreground Location -->
+    <string name="location_dialog_title">Location Mode</string>
+    <string name="location_dialog_subtitle">Foreground-only · No server uploads · Separate from camera follow</string>
+    <string name="location_action_close">Close location selector</string>
+    <string name="location_action_resume">Resume</string>
+    <string name="location_action_recenter">Recenter</string>
+    <string name="location_action_app_settings">App Settings</string>
+    <string name="location_action_location_settings">Location Settings</string>
+    <string name="location_online_internet_off_note">App Internet is currently OFF — this mode stays paused until you turn it ON and tap Resume.</string>
+    <string name="location_privacy_footer">Your selected mode is saved locally without storing coordinates. Vian Maps does not track in the background or record location history.</string>
 </resources>

@@ -2,6 +2,7 @@ package com.example.data.area
 
 import com.example.data.places.RouteGeometryCodec
 import kotlinx.coroutines.CancellationException
+import com.example.network.AppNetworkPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -91,11 +92,12 @@ class HttpAreaRemoteLookupGateway(
         private const val MAX_RETRY_AFTER_SECONDS = 3600L
 
         fun defaultOkHttpClient(): OkHttpClient {
-            return OkHttpClient.Builder()
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(7, TimeUnit.SECONDS)
-                .callTimeout(10, TimeUnit.SECONDS)
-                .build()
+            return AppNetworkPolicy.applyPolicy(
+                OkHttpClient.Builder()
+                    .connectTimeout(5, TimeUnit.SECONDS)
+                    .readTimeout(7, TimeUnit.SECONDS)
+                    .callTimeout(10, TimeUnit.SECONDS)
+            )
         }
     }
 
@@ -530,7 +532,7 @@ class HttpAreaRemoteLookupGateway(
         }
         val request = builder.get().build()
 
-        val call = client.newCall(request)
+        val call = AppNetworkPolicy.wrapCallFactory(client).newCall(request)
         cont.invokeOnCancellation {
             try {
                 call.cancel()

@@ -192,6 +192,17 @@ object DefaultMapRuntimeInitializer : MapRuntimeInitializer {
             )
 
             MapLibre.getInstance(appContext)
+            try {
+                val maplibreHttpClient = com.example.network.AppNetworkPolicy.applyPolicy(
+                    okhttp3.OkHttpClient.Builder()
+                        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                )
+                org.maplibre.android.module.http.HttpRequestUtil.setOkHttpClient(
+                    com.example.network.AppNetworkPolicy.wrapCallFactory(maplibreHttpClient)
+                )
+            } catch (_: Throwable) {
+            }
 
             DiagnosticRepository.log(
                 severity = LogSeverity.INFO,

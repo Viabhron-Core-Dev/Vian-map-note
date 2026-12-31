@@ -90,10 +90,21 @@ class VisibleTileCoordinator(
     private val sessionTileCounter = AtomicInteger(0)
     private val sessionByteCounter = AtomicLong(0L)
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: okhttp3.OkHttpClient = AppNetworkPolicy.applyPolicy(
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+    )
+    private val policyCallFactory: okhttp3.Call.Factory = AppNetworkPolicy.wrapCallFactory(httpClient)
+    private val policyChangeListener: (Boolean) -> Unit = { enabled ->
+        if (!enabled) {
+            activeAcquisitionJob?.cancel()
+        }
+    }
+
+    init {
+        AppNetworkPolicy.addPolicyChangeListener(policyChangeListener)
+    }
 
     private val _coverageStatus = MutableStateFlow(AcquisitionCoverageStatus())
     val coverageStatus: StateFlow<AcquisitionCoverageStatus> = _coverageStatus.asStateFlow()
@@ -205,8 +216,9 @@ class VisibleTileCoordinator(
                 .build()
 
             networkSemaphore.withPermit {
+                if (!AppNetworkPolicy.isNetworkAllowed()) return@withPermit
                 withContext(Dispatchers.IO) {
-                    val response = httpClient.newCall(request).execute()
+                    val response = policyCallFactory.newCall(request).execute()
                     if (response.isSuccessful) {
                         val bodyBytes = response.body?.bytes()
                         if (bodyBytes != null && bodyBytes.isNotEmpty()) {
@@ -342,6 +354,7 @@ class VisibleTileCoordinator(
     }
 
     fun stop() {
+        AppNetworkPolicy.removePolicyChangeListener(policyChangeListener)
         activeAcquisitionJob?.cancel()
         coordinatorScope.coroutineContext[Job]?.cancelChildren()
     }

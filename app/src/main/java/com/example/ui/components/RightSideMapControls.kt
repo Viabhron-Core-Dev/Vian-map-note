@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.GpsNotFixed
 import androidx.compose.material.icons.filled.GpsOff
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -32,6 +33,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.map.location.LocationAcquisitionMode
+import com.example.map.location.LocationStatusState
 import com.example.ui.theme.IndicatorAlert
 import com.example.ui.theme.SkyBluePrimary
 
@@ -41,19 +44,38 @@ import com.example.ui.theme.SkyBluePrimary
  * - 48dp circular backplates with 45% translucent dark slate (Color(0x731E293B)).
  * - Solid 1dp frosted border (Color(0x55FFFFFF)) for maximum sharpness over all map layers.
  * - Prominent 32dp Zoom (+ / -) glyphs positioned at the bottom baseline beside the bottom bar.
- * - Telemetry controls (Internet, GPS, Refresh) positioned above with a distinct separator.
+ * - Telemetry controls (Internet, GPS Mode Selector, Refresh) positioned above with a distinct separator.
  */
 @Composable
 fun RightSideMapControls(
     isInternetEnabled: Boolean,
-    isLocationActive: Boolean,
+    locationMode: LocationAcquisitionMode,
+    locationStatus: LocationStatusState,
     onToggleInternet: () -> Unit,
-    onToggleLocation: () -> Unit,
+    onOpenLocationModeSelector: () -> Unit,
     onRefreshMaps: () -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val gpsIcon = when {
+        locationMode == LocationAcquisitionMode.NO_GPS -> Icons.Default.GpsOff
+        locationStatus == LocationStatusState.LOCATED ||
+            locationStatus == LocationStatusState.APPROXIMATE -> Icons.Default.GpsFixed
+        else -> Icons.Default.GpsNotFixed
+    }
+    val gpsTint = when {
+        locationMode == LocationAcquisitionMode.NO_GPS -> Color.White
+        locationStatus == LocationStatusState.LOCATED ||
+            locationStatus == LocationStatusState.APPROXIMATE -> SkyBluePrimary
+        locationStatus == LocationStatusState.PAUSED_APP_INTERNET_OFF ||
+            locationStatus == LocationStatusState.PERMISSION_DENIED ||
+            locationStatus == LocationStatusState.LOCATION_SERVICES_DISABLED ||
+            locationStatus == LocationStatusState.PROVIDER_UNAVAILABLE -> IndicatorAlert
+        else -> Color(0xFFFDE68A)
+    }
+    val gpsContentDesc = "Location mode: ${locationMode.title}, status: ${locationStatus.label}"
+
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -69,14 +91,14 @@ fun RightSideMapControls(
             onClick = onToggleInternet
         )
 
-        // 2. GPS / Location mode
+        // 2. Deliberate GPS / Location Mode Selector
         CircularBubbleControlButton(
-            icon = if (isLocationActive) Icons.Default.GpsFixed else Icons.Default.GpsOff,
-            contentDescription = if (isLocationActive) "GPS Active" else "GPS Off",
+            icon = gpsIcon,
+            contentDescription = gpsContentDesc,
             testTag = "control_gps_toggle",
             iconSize = 24.dp,
-            tint = if (isLocationActive) SkyBluePrimary else Color.White,
-            onClick = onToggleLocation
+            tint = gpsTint,
+            onClick = onOpenLocationModeSelector
         )
 
         // 3. Refresh Maps

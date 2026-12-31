@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,9 +50,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.map.engine.MapEngineController
 import com.example.map.engine.MapViewLifecycleCoordinator
 import com.example.map.engine.NativeMapViewLifecycleTarget
+import com.example.map.location.LocationPermissionState
 import com.example.ui.components.AppModalManager
 import com.example.ui.components.AreaDetailsPopup
 import com.example.ui.components.BottomNavigationBar
+import com.example.ui.components.LocationModeSelectorDialog
 import com.example.ui.components.Map3dOverlayControls
 import com.example.ui.components.MapContextMenu
 import com.example.ui.components.PickLocationHudBanner
@@ -107,12 +114,14 @@ fun MainMapScreen(
             uiState.routeDraft.showSaveDialog ||
             uiState.routeDraft.isActive ||
             uiState.isPickingPlacemarkLocation ||
+            uiState.locationModeSelectorOpen ||
             uiState.mapContextMenuState != null ||
             uiState.areaDetailsState != null ||
             uiState.activeModal != null ||
             uiState.settingsPopupOpen
     ) {
         when {
+            uiState.locationModeSelectorOpen -> viewModel.closeLocationModeSelector()
             uiState.is3dModeActive -> viewModel.exit3dMode(controller)
             uiState.savedAreaEditorState != null -> viewModel.dismissSavedAreaEditor()
             uiState.plannedActionNotice != null -> viewModel.dismissPlannedActionNotice()
@@ -129,15 +138,49 @@ fun MainMapScreen(
         }
     }
 
-    // Permission launcher for location - only when requested explicitly
+    // Request coarse + fine location together only when user explicitly selects a location mode
     val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        viewModel.setLocationPermissionGranted(isGranted)
-        if (!isGranted) {
-            coroutineScope.launch {
-                snackbarHostState.showSnackbar("Location permission denied. Map functions without location tracking.")
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val fineGranted = results[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+        val permissionState = when {
+            fineGranted -> LocationPermissionState.PRECISE
+            coarseGranted -> LocationPermissionState.APPROXIMATE
+            else -> {
+                val activity = context as? Activity
+                val canAskAgain = activity != null && (
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION) ||
+                        ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    )
+                if (canAskAgain) LocationPermissionState.DENIED else LocationPermissionState.PERMANENTLY_DENIED
             }
+        }
+        viewModel.onLocationPermissionResult(permissionState)
+        if (permissionState == LocationPermissionState.DENIED || permissionState == LocationPermissionState.PERMANENTLY_DENIED) {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Location permission denied. Map continues to work without location.")
+            }
+        }
+    }
+
+    // Keep MapLibre LocationComponent puck strictly in sync with active location state (CameraMode.NONE)
+    LaunchedEffect(
+        uiState.locationState.isPuckVisible,
+        uiState.locationState.currentFix,
+        uiState.locationState.recenterRequestId,
+        uiState.isMapReady
+    ) {
+        val locState = uiState.locationState
+        val fix = locState.currentFix
+        if (locState.isPuckVisible && fix != null) {
+            controller.updateLocationPuck(fix)
+            viewModel.consumePendingLocationRecenter(controller)
+        } else {
+            controller.clearLocationPuck()
         }
     }
 
@@ -474,8 +517,12 @@ fun MainMapScreen(
                         Lifecycle.Event.ON_START -> mapLifecycleCoordinator.dispatchStart()
                         Lifecycle.Event.ON_RESUME -> mapLifecycleCoordinator.dispatchResume()
                         Lifecycle.Event.ON_PAUSE -> mapLifecycleCoordinator.dispatchPause()
-                        Lifecycle.Event.ON_STOP -> mapLifecycleCoordinator.dispatchStop()
+                        Lifecycle.Event.ON_STOP -> {
+                            viewModel.stopLocationUpdatesForInactiveScreen()
+                            mapLifecycleCoordinator.dispatchStop()
+                        }
                         Lifecycle.Event.ON_DESTROY -> {
+                            viewModel.stopLocationUpdatesForInactiveScreen()
                             mapLifecycleCoordinator.dispatchDestroy("ACTIVITY_ON_DESTROY") {
                                 controller.release()
                             }
@@ -518,6 +565,7 @@ fun MainMapScreen(
                         stage = "COMPOSE_DISPOSAL"
                     )
                     onRegisterControllerTeardown(null)
+                    viewModel.stopLocationUpdatesForInactiveScreen()
                     lifecycleOwner.lifecycle.removeObserver(observer)
                     try {
                         context.unregisterComponentCallbacks(memoryCallbacks)
@@ -615,24 +663,16 @@ fun MainMapScreen(
                 // Positioned at bottom-right in the gap beside the bottom bar
                 RightSideMapControls(
                     isInternetEnabled = uiState.isInternetEnabled,
-                    isLocationActive = uiState.isLocationActive,
+                    locationMode = uiState.locationState.selectedMode,
+                    locationStatus = uiState.locationState.statusState,
                     onToggleInternet = {
                         val isEnabled = viewModel.toggleInternet()
                         coroutineScope.launch {
                             snackbarHostState.showSnackbar(formatInternetToggleMessage(isEnabled))
                         }
                     },
-                    onToggleLocation = {
-                        viewModel.toggleLocationMode(
-                            onPermissionNeeded = {
-                                val finePerm = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
-                                if (finePerm == PackageManager.PERMISSION_GRANTED) {
-                                    viewModel.setLocationPermissionGranted(true)
-                                } else {
-                                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                                }
-                            }
-                        )
+                    onOpenLocationModeSelector = {
+                        viewModel.openLocationModeSelector()
                     },
                     onRefreshMaps = {
                         viewModel.retryOrRefreshMap(controller)
@@ -926,6 +966,52 @@ fun MainMapScreen(
                             tagsText = tags
                         )
                     }
+                )
+            }
+
+            if (uiState.locationModeSelectorOpen) {
+                LocationModeSelectorDialog(
+                    locationState = uiState.locationState,
+                    onSelectMode = { mode ->
+                        viewModel.selectLocationMode(mode) { _ ->
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    onResumeActiveMode = {
+                        viewModel.resumeSelectedLocationMode { _ ->
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    onRecenterOnce = {
+                        viewModel.recenterOnCurrentFixOnce(controller)
+                        viewModel.closeLocationModeSelector()
+                    },
+                    onOpenAppSettings = {
+                        try {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Throwable) {
+                        }
+                    },
+                    onOpenLocationSettings = {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        } catch (_: Throwable) {
+                        }
+                    },
+                    onDismiss = { viewModel.closeLocationModeSelector() }
                 )
             }
 

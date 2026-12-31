@@ -1,0 +1,53 @@
+
+
+---
+## Entry 008-004 — GPS Modes & Privacy-Safe Foreground Location + Shared App Internet OFF Enforcement
+- **Timestamp**: 2026-12-31
+- **Requested**: Implement three distinct foreground-only location modes (`NO_GPS`, `PRIVATE_OFFLINE_GPS`, `ONLINE_ASSISTED`), shared `AppNetworkPolicy` OkHttp enforcement/cancellation, MapLibre `LocationComponent` puck separated from camera follow, `COARSE`+`FINE` permission handling, mode persistence without auto-start or coordinate storage, 18 targeted tests, lint, debug APK build, Blueprint & Receipt updates.
+- **Exact Files Touched**:
+  - `app/src/main/AndroidManifest.xml`
+  - `app/build.gradle.kts`
+  - `app/src/main/res/values/strings.xml`
+  - `app/src/main/java/com/example/network/AppNetworkPolicy.kt`
+  - `app/src/main/java/com/example/map/acquisition/VisibleTileCoordinator.kt`
+  - `app/src/main/java/com/example/data/area/AreaRemoteLookupGateway.kt`
+  - `app/src/main/java/com/example/map/activation/MapActivationSeam.kt`
+  - `app/src/main/java/com/example/data/preferences/AppPreferencesRepository.kt`
+  - `app/src/main/java/com/example/map/location/LocationModels.kt` (new)
+  - `app/src/main/java/com/example/map/location/LocationProviders.kt` (new)
+  - `app/src/main/java/com/example/map/location/MapLocationController.kt` (new)
+  - `app/src/main/java/com/example/map/engine/MapEngineController.kt`
+  - `app/src/main/java/com/example/ui/components/RightSideMapControls.kt`
+  - `app/src/main/java/com/example/ui/components/LocationModeSelectorDialog.kt` (new)
+  - `app/src/main/java/com/example/ui/screens/MapViewModel.kt`
+  - `app/src/main/java/com/example/ui/screens/MainMapScreen.kt`
+  - `app/src/test/java/com/example/LocationModesAndNetworkPolicyTest.kt` (new)
+  - `app/src/test/java/com/example/ExampleUnitTest.kt`
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_008.md`
+- **What Was Actually Done**:
+  - Enhanced `AppNetworkPolicy` with `AppNetworkBlockedException`, prepended `policyInterceptor` (index `0`), `applyPolicy(builder)`, `registerClient(client)`, `wrapCallFactory(delegate)` with active-call cancellation, and policy listeners. Wired `VisibleTileCoordinator`, `HttpAreaRemoteLookupGateway` (`defaultOkHttpClient` + `executeGet`), and MapLibre `HttpRequestUtil.setOkHttpClient(...)` alongside `MapLibre.setConnected(enabled)`.
+  - Added `ACCESS_COARSE_LOCATION` to `AndroidManifest.xml` (no background location, no foreground service) and uncommented cached `implementation(libs.play.services.location)` (`21.3.0`) in `app/build.gradle.kts`.
+  - Added `pref_location_mode` to `AppPreferencesRepository` (default `NO_GPS`; no coordinates persisted; Room stays v13).
+  - Created `com.example.map.location` (`LocationModels.kt`, `LocationProviders.kt`, `MapLocationController.kt`) implementing `NoGpsLocationProvider`, `AndroidGnssLocationProvider` (`GPS_PROVIDER` only), `PlayServicesFusedLocationProvider`, and labelled `SystemAssistedFallbackLocationProvider`, with 10 truthful statuses, Internet OFF pause requiring explicit resume, coarse-permission rules, stale-fix detection, one-time recenter, stop-before-start mode switching, foreground lifecycle stop, and redacted `toString()` / diagnostics.
+  - Integrated MapLibre 13.7.1 `LocationComponent` (`useDefaultLocationEngine(false)`, `CameraMode.NONE`, `RenderMode.NORMAL`) in `MapEngineController` with style-reload sync, explicit permission checks + `SecurityException` guards, and `LocationPuckSink` test seam.
+  - Replaced boolean GPS toggle behavior in `RightSideMapControls`, `MapViewModel`, and `MainMapScreen` with `LocationModeSelectorDialog`, `RequestMultiplePermissions()`, Settings recovery actions, and `ON_STOP`/`ON_DESTROY`/disposal stop hooks.
+  - Added `LocationModesAndNetworkPolicyTest.kt` (18 cases) and reset `AppNetworkPolicy.setInternetEnabled(true)` in `ExampleUnitTest.setUp()` after `test10` exposed leftover `OFF` state blocking `test55` and `test62` under the newly enforced `HttpAreaRemoteLookupGateway`.
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical Xiaomi Redmi A5, NO GitHub Actions CI run)**:
+    - `LocationModesAndNetworkPolicyTest`: **18/18 passed**.
+    - `Map3dModeFoundationTest`: **6/6 passed**.
+    - `Map3dSceneStylingTest`: **10/10 passed**.
+    - `PoiCategoryHighlightTest`: passed (in green batch with the 3 suites above).
+    - `ExampleUnitTest` + `MapActivationSeamTest`: **107/107 passed** (after fixing `ExampleUnitTest.setUp()` policy reset).
+    - `:app:lintDebug`: **0 errors, 78 warnings** (2 initial `MissingPermission` errors on `MapEngineController` `isLocationComponentEnabled` fixed; only pre-existing `AndroidManifest.xml:22 RedundantLabel` remains in touched files).
+    - `:app:assembleDebug`: `BUILD SUCCESSFUL`, `app/build/outputs/apk/debug/app-debug.apk` = **82,631,400 bytes**.
+    - Confirmed `app/schemas/com.example.data.db.AppDatabase/` contains exact 10 files (`4.json`–`13.json`).
+- **Deviations & Why**:
+  - Container lacks `.git`, so GitHub `Viabhron-Core-Dev/Vian-map-note` HEAD `32e6ede74a4e33d395072f2f864b85daa161de8d` could not be diffed via `git` or pushed from container.
+  - Note: MapLibre native C++ internal timers/cached assets and Android OS-level A-GPS firmware behavior remain outside app-level OkHttp/provider control; documented honestly in UI and final report.
+  - `debug.keystore` and `debug.keystore.base64` remain untouched per platform rules; no secrets printed or logged.
+- **Known Issues / Follow-ups**:
+  - Push/export via AI Studio to reconcile against GitHub and run CI.
+  - Physical Xiaomi Redmi A5 (3 GB RAM) QA required to verify real GNSS TTFF, Play Services vs fallback behavior, puck rendering across style switches, OS A-GPS note, and in-app Internet OFF cancellation over real cellular/Wi-Fi.
+  - Combined single Gradle command hit the container stream timeout after `assembleDebug` and `testDebugUnitTest` completed; `:app:lintDebug` ran separately cleanly in 4s (`0 errors`).
