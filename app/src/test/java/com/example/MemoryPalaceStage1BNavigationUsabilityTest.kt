@@ -334,6 +334,7 @@ class MemoryPalaceStage1BNavigationUsabilityTest {
         awaitCondition { composeRule.onAllNodesWithTag("mp_3d_open_blueprint_button").fetchSemanticsNodes().isNotEmpty() }
         composeRule.onNodeWithTag("mp_3d_open_blueprint_button").performClick()
         awaitCondition { composeRule.onAllNodesWithTag("blueprint_editor_root").fetchSemanticsNodes().isNotEmpty() }
+        awaitCondition { composeRule.onAllNodesWithTag("blueprint_action_open_3d").fetchSemanticsNodes().isNotEmpty() }
         composeRule.onNodeWithTag("blueprint_action_open_3d").performClick()
         awaitCondition { composeRule.onAllNodesWithTag("mp_3d_viewer_root").fetchSemanticsNodes().isNotEmpty() }
         composeRule.onNodeWithText("Gallery").assertIsDisplayed()

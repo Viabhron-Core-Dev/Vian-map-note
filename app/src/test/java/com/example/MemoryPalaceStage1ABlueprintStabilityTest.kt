@@ -382,7 +382,7 @@ class MemoryPalaceStage1ABlueprintStabilityTest {
         // Re-entering with same roomId (including whitespace-padded variant) must be a no-op
         vm.loadRoom(room.roomId)
         vm.loadRoom("  ${room.roomId}  ")
-        awaitCondition { vm.uiState.value.blueprint?.walls?.size == 1 }
+        awaitCondition { !vm.uiState.value.isLoading && !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.walls?.size == 1 }
 
         assertEquals(loadsBefore, roomLoads[room.roomId]?.get() ?: 0)
         assertEquals(startsBefore, observeStarts[room.roomId]?.get() ?: 0)
@@ -448,7 +448,7 @@ class MemoryPalaceStage1ABlueprintStabilityTest {
         val vm = RoomBlueprintViewModel(repo, ioDispatcher = Dispatchers.Unconfined)
 
         vm.loadRoom(roomA.roomId)
-        awaitCondition { vm.uiState.value.blueprint?.roomId == roomA.roomId }
+        awaitCondition { vm.uiState.value.blueprint?.roomId == roomA.roomId && !vm.uiState.value.isLoading }
         vm.updateViewportMetrics(360f, 640f, 36f)
         vm.updateViewport(zoom = 2.0f, panX = 30f, panY = -20f)
         vm.createWall(BlueprintGridPoint(0, 0), BlueprintGridPoint(5, 0))

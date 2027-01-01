@@ -161,3 +161,39 @@
   - Export/push via AI Studio to reconcile with GitHub and trigger GitHub Actions CI.
   - Physical Xiaomi Redmi A5 (3 GB RAM) QA required for live 3D tap hit-testing, floating card tracking smoothness during tilt/rotate/pan, SkyBlue contrast over satellite hybrid imagery, road highlight accuracy across styles, and repeated 2D/3D exit restoration.
   - Minor `UseKtx` lint hint on `android.graphics.Color.parseColor` in `Map3dSelectionCard.kt:680` (non-blocking).
+
+## Entry 008-005
+- **Timestamp**: `2027-01-01T22:02:00Z`
+- **Summary of Request**: Investigate and fix the recurring intermittent unit-test / fork CI failures (`Run Debug Unit Tests`) thoroughly without weakening assertions or touching unrelated production code.
+- **Exact Files Touched**:
+  - `app/src/test/java/com/example/MemoryPalaceStage1BNavigationUsabilityTest.kt`
+  - `app/src/test/java/com/example/MemoryPalacePhase2ViewModelAndUiTest.kt`
+  - `app/src/test/java/com/example/MemoryPalacePhase3BOpeningMovementTest.kt`
+  - `app/src/test/java/com/example/MemoryPalaceStage1ABlueprintStabilityTest.kt`
+  - `app/src/test/java/com/example/MapActivationSeamTest.kt`
+  - `BLUEPRINT.md`
+  - `receipts/RECEIPTS_008.md`
+- **What Was Actually Done**:
+  - Re-checked both GitHub repos (`schuylervianilewis-hash/Vian-map-all` and `Viabhron-Core-Dev/Vian-map-note`): both `main` branches remain identical at `8cc9e6e1d28596495e975ce61d5bfe3ae96f8cde` with `0` open PRs; upstream run `53190808958` is `success` on attempt 1 while fork runs `53190923781` (`8cc9e6e1d2` a1), `52854057524` (`32e6ede74a` a1), and `52166971028` (`447cdde404` a1) failed in `[8] Run Debug Unit Tests`.
+  - Audited all 32 test files for async/timing/Flow race hazards and ran the 3 historically flaky suites with `--rerun-tasks`, immediately reproducing the exact live failure: `MemoryPalaceStage1BNavigationUsabilityTest.nav_03_floor3dOpensSelectedRoom3dAndRestoresFloorStateOnBackIncludingNestedBlueprint` failed at line 337 (`Expected exactly '1' node but could not find any node that satisfies: (TestTag = 'blueprint_action_open_3d')`).
+  - Added the missing `awaitCondition { composeRule.onAllNodesWithTag("blueprint_action_open_3d").fetchSemanticsNodes().isNotEmpty() }` wait in `MemoryPalaceStage1BNavigationUsabilityTest.nav_03` (matching `nav_01`).
+  - Tested whether `Key.Escape` / `Key.Back` via `performKeyInput` dismisses Material 3 `DropdownMenu` in Robolectric on line 321–322: neither triggered PopupWindow dismissal in Robolectric, so reverted line 321–322 to the repo convention (`pressKey(Key.Escape)` + `composeRule.waitForIdle()`, matching `Floor3dSceneAndViewerTest.kt:304-305`).
+  - Added `!vm.uiState.value.isLoading` / `!vm.uiState.value.isSaving` guards to `RoomBlueprintViewModel` `awaitCondition` predicates in `MemoryPalacePhase2ViewModelAndUiTest.kt` (fixing the `vm_02` race where Room's `observeBlueprint` emission returned `openings.size == 1` before `runPersistedMutation` finished clearing `errorMessage = null`), `MemoryPalacePhase3BOpeningMovementTest.kt`, and `MemoryPalaceStage1ABlueprintStabilityTest.kt`, and switched `ui_06` waits to `waitForUiCondition`.
+  - Raised tight `3_000L` `waitUntil` timeouts to `8_000L` and added `Shadows.shadowOf(Looper.getMainLooper()).idle()` inside async DataStore/deactivation wait predicates in `MapActivationSeamTest.kt` (`ab1_03`, `ab1_04`, `ab1_06`, `ab1_fix_04`, `ab1_fix_05`, `ab1_fix_10`, `mp_lifecycle_02`, `mp_lifecycle_04`).
+  - Made zero changes to production source files, Gradle build files, `.github/workflows/*.yml`, Room schemas (`4.json`–`13.json`), or keystores/secrets.
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical device, NO GitHub Actions push from container)**:
+    1. Pre-fix reproduction run (`--rerun-tasks` on `Stage1B`, `Phase2ViewModelAndUi`, `MapActivationSeam`): **55/56 passed, 1 failed** (`MemoryPalaceStage1BNavigationUsabilityTest.nav_03` line 337 missing `blueprint_action_open_3d`).
+    2. First post-fix full run (`./gradlew :app:testDebugUnitTest --stacktrace --no-daemon`): **382/383 passed, 1 failed** (the experimental line 322 `DropdownMenu` dismissal assertion proved `performKeyInput` does not trigger PopupWindow dismissal in Robolectric).
+    3. Final full run after reverting experimental line 321–322 (`./gradlew :app:testDebugUnitTest --stacktrace --no-daemon --console=plain`): **`BUILD SUCCESSFUL` in 2m 46s — 383/383 passed across 32 suites (`0` failures, `0` errors, `0` skipped)**.
+    4. Repeat `--rerun` stress run of all 5 modified suites (`MapActivationSeamTest` 38, `MemoryPalacePhase2ViewModelAndUiTest` 11, `MemoryPalacePhase3BOpeningMovementTest` 6, `MemoryPalaceStage1ABlueprintStabilityTest` 9, `MemoryPalaceStage1BNavigationUsabilityTest` 7): **`BUILD SUCCESSFUL` in 1m 1s — 71/71 passed (`0` failures, `0` errors)**.
+    5. Confirmed Room schemas intact (`4.json`–`13.json`).
+- **Deviations & Why**:
+  - Did not modify `Map3dSelectionCard.kt:680` (`UseKtx` hint) or any production code to keep the patch strictly isolated to test stability (Mandate 6).
+  - Could not verify the exact fork CI attempt-1 failure log (`ci-failure-reports` `18422910095` / job `164715857114`) because unauthenticated GitHub API returns HTTP 401/403; cannot guarantee that the fork's attempt-1 failure was exclusively `nav_03`/`vm_02`/`ab1_04` until the updated tests are pushed and run on GitHub Actions.
+  - Container lacks `.git`, `gh`, and GitHub credentials, so changes cannot be pushed or PR'd from here.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio settings to run the hardened test suite on GitHub Actions CI.
+  - `Floor3dViewerScreen` `DropdownMenu` popup dismissal cannot be exercised via `performKeyInput` in Robolectric (verify visually on device).
+  - Non-blocking `UseKtx` lint hint at `Map3dSelectionCard.kt:680` remains untouched.
+

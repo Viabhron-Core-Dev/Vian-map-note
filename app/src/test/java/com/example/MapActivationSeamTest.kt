@@ -639,7 +639,8 @@ class MapActivationSeamTest {
 
         // Long-press Placemarks button to navigate Map -> Notes (async coroutine deactivation)
         composeTestRule.onNodeWithTag("nav_button_places").performTouchInput { longClick() }
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             coordinator.state.value is MapActivationState.Inactive
         }
         composeTestRule.waitForIdle()
@@ -741,7 +742,8 @@ class MapActivationSeamTest {
             )
         }
         composeTestRule.waitForIdle()
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             capturedViewModels.firstOrNull()?.uiState?.value?.hasLoadedPreferences == true
         }
 
@@ -759,7 +761,7 @@ class MapActivationSeamTest {
 
         // Immediately leave Map -> Notes without waiting on async coroutine scheduling
         composeTestRule.onNodeWithTag("nav_button_places").performTouchInput { longClick() }
-        composeTestRule.waitUntil(5_000L) {
+        composeTestRule.waitUntil(8_000L) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             coordinator.state.value is MapActivationState.Inactive
         }
@@ -773,7 +775,8 @@ class MapActivationSeamTest {
         // Return Notes -> Map
         composeTestRule.onNodeWithTag("notes_return_to_map_button").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             capturedViewModels.size == 2 && capturedViewModels[1].uiState.value.hasLoadedPreferences
         }
 
@@ -918,7 +921,10 @@ class MapActivationSeamTest {
 
         // Cycle 1: Map -> Notes -> Map
         composeTestRule.onNodeWithTag("nav_button_places").performTouchInput { longClick() }
-        composeTestRule.waitUntil(3_000L) { coordinator.state.value is MapActivationState.Inactive }
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            coordinator.state.value is MapActivationState.Inactive
+        }
         composeTestRule.waitForIdle()
         // Repeated direct deactivate while already inactive must remain idempotent
         runBlocking {
@@ -930,7 +936,10 @@ class MapActivationSeamTest {
 
         // Cycle 2: Map -> Notes -> Map
         composeTestRule.onNodeWithTag("nav_button_places").performTouchInput { longClick() }
-        composeTestRule.waitUntil(3_000L) { coordinator.state.value is MapActivationState.Inactive }
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            coordinator.state.value is MapActivationState.Inactive
+        }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("notes_return_to_map_button").performClick()
         composeTestRule.waitForIdle()
@@ -1415,7 +1424,8 @@ class MapActivationSeamTest {
                 mapFeature = coordinator
             )
         }
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             capturedViewModels.firstOrNull()?.uiState?.value?.hasLoadedPreferences == true
         }
 
@@ -1425,7 +1435,8 @@ class MapActivationSeamTest {
 
         // Attempt Map -> Notes while DataStore persistence fails
         composeTestRule.onNodeWithTag("nav_button_places").performTouchInput { longClick() }
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             composeTestRule.onAllNodesWithTag("map_deactivation_error_dialog").fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -1439,7 +1450,8 @@ class MapActivationSeamTest {
         // Clear disk fault and tap Retry in error dialog -> succeeds cleanly
         dataStore.failUpdatesPersistentlyWith = null
         composeTestRule.onNodeWithTag("map_deactivation_retry_button").performClick()
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             coordinator.state.value is MapActivationState.Inactive
         }
         composeTestRule.waitForIdle()
@@ -1510,7 +1522,10 @@ class MapActivationSeamTest {
 
         // Immediately exit Map -> Notes BEFORE moving camera (even before/right as prefs hydrate)
         composeTestRule.onNodeWithTag("nav_button_places").performTouchInput { longClick() }
-        composeTestRule.waitUntil(3_000L) { coordinator.state.value is MapActivationState.Inactive }
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            coordinator.state.value is MapActivationState.Inactive
+        }
         composeTestRule.waitForIdle()
 
         val afterLeave = runBlocking {
@@ -1714,7 +1729,8 @@ class MapActivationSeamTest {
 
         // Open Notes remains fully usable while Map activation is failing
         composeTestRule.onNodeWithTag("map_activation_open_notes_button").performClick()
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             composeTestRule.onAllNodesWithTag("notes_workspace_screen").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("notes_workspace_screen").assertIsDisplayed()
@@ -2197,7 +2213,8 @@ class MapActivationSeamTest {
             )
         }
         composeTestRule.waitForIdle()
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             capturedViewModels.firstOrNull()?.uiState?.value?.hasLoadedPreferences == true
         }
 
@@ -2414,7 +2431,8 @@ class MapActivationSeamTest {
 
         // First attempt fails deactivation -> error dialog appears, stays on Map, logs error
         composeTestRule.onNodeWithTag("test_fail_open_mp").performClick()
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             composeTestRule.onAllNodesWithTag("map_deactivation_error_dialog").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(MapActivationState.Active, fakeBoundary.state.value)
@@ -2427,7 +2445,8 @@ class MapActivationSeamTest {
         // Clear fault and tap Retry -> navigates specifically to Memory Palace (NOT Notes)
         shouldFailDeactivation.set(false)
         composeTestRule.onNodeWithTag("map_deactivation_retry_button").performClick()
-        composeTestRule.waitUntil(3_000L) {
+        composeTestRule.waitUntil(8_000L) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
             composeTestRule.onAllNodesWithTag("memory_palace_workspace_screen").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("memory_palace_workspace_screen").assertIsDisplayed()

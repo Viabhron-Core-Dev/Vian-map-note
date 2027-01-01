@@ -328,7 +328,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
 
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
-        awaitCondition { vm.uiState.value.blueprint?.openings?.size == 2 }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint?.openings?.size == 2 }
 
         lateinit var canvasDensity: Density
         composeRule.setContent {
@@ -485,7 +485,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
 
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
-        awaitCondition { vm.uiState.value.blueprint?.openings?.size == 2 }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint?.openings?.size == 2 }
 
         lateinit var canvasDensity: Density
         composeRule.setContent {
@@ -511,7 +511,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
             advanceEventTime(16L)
             up(0)
         }
-        awaitCondition { vm.uiState.value.errorMessage != null }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.errorMessage != null }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("blueprint_error_banner").assertIsDisplayed()
         assertNull(vm.uiState.value.openingDragPreview)
@@ -530,7 +530,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
             advanceEventTime(16L)
             up(0)
         }
-        awaitCondition { vm.uiState.value.errorMessage != null }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.errorMessage != null }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("blueprint_error_banner").assertIsDisplayed()
         assertEquals(24, vm.uiState.value.blueprint!!.openingById(door.id)!!.offsetInches)
@@ -590,7 +590,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
 
         val vm = RoomBlueprintViewModel(repo1, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
-        awaitCondition { vm.uiState.value.blueprint?.openings?.size == 1 }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint?.openings?.size == 1 }
 
         lateinit var canvasDensity: Density
         composeRule.setContent {
@@ -694,7 +694,7 @@ class MemoryPalacePhase3BOpeningMovementTest {
 
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
-        awaitCondition(label = "load_pinchlab_room") { vm.uiState.value.blueprint?.openings?.size == 2 }
+        awaitCondition(label = "load_pinchlab_room") { !vm.uiState.value.isLoading && vm.uiState.value.blueprint?.openings?.size == 2 }
 
         lateinit var canvasDensity: Density
         composeRule.setContent {

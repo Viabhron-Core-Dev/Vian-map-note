@@ -136,7 +136,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         val created = repository.createRoomWithBlueprint("Library", 12, 10).getOrThrow()
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(created.roomId)
-        awaitCondition { vm.uiState.value.blueprint != null }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint != null }
 
         // Valid wall creation via tap-start -> tap-end in WALL tool
         vm.selectTool(BlueprintEditorTool.WALL)
@@ -150,14 +150,14 @@ class MemoryPalacePhase2ViewModelAndUiTest {
 
         // Invalid duplicate wall is rejected cleanly with errorMessage
         vm.createWall(BlueprintGridPoint(8, 0), BlueprintGridPoint(0, 0))
-        awaitCondition { vm.uiState.value.errorMessage != null }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.errorMessage != null }
         assertEquals(1, vm.uiState.value.blueprint!!.walls.size)
         assertTrue(vm.uiState.value.errorMessage!!.contains("already exists", ignoreCase = true))
 
         // Place a Door on the wall via DOOR tool tap
         vm.selectTool(BlueprintEditorTool.DOOR)
         vm.onCanvasTap(4.0, 0.0, BlueprintGridPoint(4, 0))
-        awaitCondition { vm.uiState.value.blueprint?.openings?.size == 1 }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openings?.size == 1 }
 
         // Invalid Door tap in empty space is rejected
         vm.onCanvasTap(4.0, 7.0, BlueprintGridPoint(4, 7))
@@ -182,7 +182,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         // Re-request and confirm deletes both wall and door cleanly
         vm.requestDeleteWall(wallId)
         vm.confirmDeleteWallWithOpenings()
-        awaitCondition { vm.uiState.value.blueprint?.walls?.isEmpty() == true }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.walls?.isEmpty() == true }
         assertTrue(vm.uiState.value.blueprint!!.openings.isEmpty())
     }
 
@@ -191,36 +191,36 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         val created = repository.createRoomWithBlueprint("Atelier", 12, 10).getOrThrow()
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(created.roomId)
-        awaitCondition { vm.uiState.value.blueprint != null }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint != null }
 
         assertFalse(vm.uiState.value.canUndo)
         assertFalse(vm.uiState.value.canRedo)
 
         // Op 1: Create wall
         vm.createWall(BlueprintGridPoint(0, 0), BlueprintGridPoint(6, 0))
-        awaitCondition { vm.uiState.value.blueprint?.walls?.size == 1 && vm.uiState.value.canUndo }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.walls?.size == 1 && vm.uiState.value.canUndo }
         val wallId = vm.uiState.value.blueprint!!.walls.single().id
 
         // Op 2: Add window
         vm.createOpening(wallId, BlueprintOpeningType.WINDOW, offsetInches = 18, widthInches = 36)
-        awaitCondition { vm.uiState.value.blueprint?.openings?.size == 1 }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openings?.size == 1 }
 
         // Undo removes window while keeping wall (and persisted in Room!)
         vm.undo()
-        awaitCondition { vm.uiState.value.blueprint?.openings?.isEmpty() == true && vm.uiState.value.canRedo }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openings?.isEmpty() == true && vm.uiState.value.canRedo }
         assertEquals(1, repository.loadBlueprint(created.roomId).getOrThrow().walls.size)
         assertTrue(repository.loadBlueprint(created.roomId).getOrThrow().openings.isEmpty())
 
         // Second Undo removes wall cleanly
         vm.undo()
-        awaitCondition { vm.uiState.value.blueprint?.walls?.isEmpty() == true && !vm.uiState.value.canUndo }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.walls?.isEmpty() == true && !vm.uiState.value.canUndo }
         assertTrue(repository.loadBlueprint(created.roomId).getOrThrow().walls.isEmpty())
 
         // Redo twice restores wall and window in Room!
         vm.redo()
-        awaitCondition { vm.uiState.value.blueprint?.walls?.size == 1 }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.walls?.size == 1 }
         vm.redo()
-        awaitCondition { vm.uiState.value.blueprint?.openings?.size == 1 && !vm.uiState.value.canRedo }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.openings?.size == 1 && !vm.uiState.value.canRedo }
         val persisted = repository.loadBlueprint(created.roomId).getOrThrow()
         assertEquals(1, persisted.walls.size)
         assertEquals(1, persisted.openings.size)
@@ -281,7 +281,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         val room = repository.createRoomWithBlueprint("Studio", 12, 10).getOrThrow()
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
-        awaitCondition { vm.uiState.value.blueprint != null }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint != null }
 
         composeRule.setContent {
             MyApplicationTheme {
@@ -301,7 +301,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
             vm.onCanvasTap(0.0, 0.0, BlueprintGridPoint(0, 0))
             vm.onCanvasTap(10.0, 0.0, BlueprintGridPoint(10, 0))
         }
-        awaitCondition { vm.uiState.value.blueprint?.walls?.size == 1 }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.walls?.size == 1 }
         composeRule.waitForIdle()
 
         // Newly created wall is selected and displays summary & actions in bottom bar
@@ -330,7 +330,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
 
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
-        awaitCondition { vm.uiState.value.blueprint?.openings?.size == 1 }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint?.openings?.size == 1 }
 
         composeRule.setContent {
             MyApplicationTheme {
@@ -359,7 +359,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
 
         // Confirm deletion removes wall and opening cleanly
         composeRule.onNodeWithTag("blueprint_wall_delete_confirm_action").performClick()
-        awaitCondition { vm.uiState.value.blueprint?.walls?.isEmpty() == true }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.walls?.isEmpty() == true }
         assertTrue(vm.uiState.value.blueprint!!.openings.isEmpty())
     }
 
@@ -430,7 +430,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
 
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
-        awaitCondition { vm.uiState.value.blueprint?.walls?.size == 1 }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint?.walls?.size == 1 }
 
         composeRule.setContent {
             MyApplicationTheme {
@@ -485,11 +485,11 @@ class MemoryPalacePhase2ViewModelAndUiTest {
 
         // Load valid room
         vm.loadRoom(room.roomId)
-        awaitCondition { vm.uiState.value.blueprint?.roomId == room.roomId }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint?.roomId == room.roomId }
 
         // Create wall (10 ft = 120 in)
         vm.createWall(BlueprintGridPoint(0, 0), BlueprintGridPoint(10, 0))
-        awaitCondition { vm.uiState.value.blueprint?.walls?.size == 1 }
+        awaitCondition { !vm.uiState.value.isSaving && vm.uiState.value.blueprint?.walls?.size == 1 }
         val wallId = vm.uiState.value.blueprint!!.walls.single().id
 
         // Edit wall thickness to trigger WALL_EDITED
@@ -583,18 +583,14 @@ class MemoryPalacePhase2ViewModelAndUiTest {
         }
 
         // Open room from picker -> logs BLUEPRINT_EDITOR_ENTERED
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").assertIsDisplayed()
-                true
-            }.getOrDefault(false)
+        waitForUiCondition {
+            composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").assertIsDisplayed()
+            true
         }
         composeRule.onNodeWithTag("blueprint_picker_item_${room.roomId}").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            runCatching {
-                composeRule.onNodeWithTag("blueprint_editor_root").assertIsDisplayed()
-                true
-            }.getOrDefault(false)
+        waitForUiCondition {
+            composeRule.onNodeWithTag("blueprint_editor_root").assertIsDisplayed()
+            true
         }
         assertTrue(DiagnosticRepository.getSnapshot().any { it.stage == "BLUEPRINT_EDITOR_ENTERED" })
 
@@ -622,7 +618,7 @@ class MemoryPalacePhase2ViewModelAndUiTest {
 
         val vm = RoomBlueprintViewModel(repository, ioDispatcher = Dispatchers.Unconfined)
         vm.loadRoom(room.roomId)
-        awaitCondition { vm.uiState.value.blueprint?.walls?.size == 1 }
+        awaitCondition { !vm.uiState.value.isLoading && vm.uiState.value.blueprint?.walls?.size == 1 }
 
         composeRule.setContent {
             MyApplicationTheme {
