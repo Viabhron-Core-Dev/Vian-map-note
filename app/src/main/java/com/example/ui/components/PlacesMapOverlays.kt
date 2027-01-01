@@ -59,7 +59,9 @@ import com.example.data.places.RouteGeometryCodec
 import com.example.data.places.SavedRouteModel
 import com.example.ui.screens.RouteDraftUiState
 import com.example.ui.theme.IndicatorAlert
+import com.example.ui.theme.SkyBlueBorder
 import com.example.ui.theme.SkyBlueDim
+import com.example.ui.theme.SkyBlueLight
 import com.example.ui.theme.SkyBluePrimary
 import com.example.ui.theme.SurfaceBorderLight
 import com.example.ui.theme.SurfaceWhite
@@ -375,7 +377,7 @@ fun SelectedPlacemarkBanner(
             .shadow(4.dp, cardShape)
             .clip(cardShape)
             .background(SurfaceWhite)
-            .border(1.dp, BannerAmberBorder, cardShape)
+            .border(1.dp, SkyBlueBorder, cardShape)
             .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)
             .testTag("selected_placemark_banner")
     ) {
@@ -388,10 +390,10 @@ fun SelectedPlacemarkBanner(
                     .padding(top = 2.dp)
                     .size(30.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(BannerAmberBg),
+                    .background(SkyBlueLight),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.PinDrop, contentDescription = null, tint = BannerAmber, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.PinDrop, contentDescription = null, tint = SkyBluePrimary, modifier = Modifier.size(18.dp))
             }
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -408,12 +410,12 @@ fun SelectedPlacemarkBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Surface(color = BannerAmberBg, shape = RoundedCornerShape(4.dp)) {
+                    Surface(color = SkyBlueLight, shape = RoundedCornerShape(4.dp)) {
                         Text(
                             text = place.category,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = BannerAmberText,
+                            color = SkyBlueDim,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
@@ -456,9 +458,9 @@ fun SelectedPlacemarkBanner(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
-                Icon(Icons.Default.MyLocation, contentDescription = null, tint = BannerAmber, modifier = Modifier.size(15.dp))
+                Icon(Icons.Default.MyLocation, contentDescription = null, tint = SkyBluePrimary, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Center", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BannerAmberText)
+                Text("Center", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = SkyBlueDim)
             }
             TextButton(
                 onClick = onEdit,
@@ -523,7 +525,7 @@ fun SelectedRouteBanner(
             .shadow(4.dp, cardShape)
             .clip(cardShape)
             .background(SurfaceWhite)
-            .border(1.dp, BannerEmeraldBorder, cardShape)
+            .border(1.dp, SkyBlueBorder, cardShape)
             .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)
             .testTag("selected_route_banner")
     ) {
@@ -536,10 +538,10 @@ fun SelectedRouteBanner(
                     .padding(top = 2.dp)
                     .size(30.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(BannerEmeraldBg),
+                    .background(SkyBlueLight),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Route, contentDescription = null, tint = BannerEmerald, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Route, contentDescription = null, tint = SkyBluePrimary, modifier = Modifier.size(18.dp))
             }
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -556,12 +558,12 @@ fun SelectedRouteBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Surface(color = BannerEmeraldBg, shape = RoundedCornerShape(4.dp)) {
+                    Surface(color = SkyBlueLight, shape = RoundedCornerShape(4.dp)) {
                         Text(
                             text = distanceLabel,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = BannerEmeraldText,
+                            color = SkyBlueDim,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
@@ -599,9 +601,9 @@ fun SelectedRouteBanner(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
-                Icon(Icons.Default.MyLocation, contentDescription = null, tint = BannerEmerald, modifier = Modifier.size(15.dp))
+                Icon(Icons.Default.MyLocation, contentDescription = null, tint = SkyBluePrimary, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Center", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BannerEmeraldText)
+                Text("Center", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = SkyBlueDim)
             }
             TextButton(
                 onClick = onEdit,

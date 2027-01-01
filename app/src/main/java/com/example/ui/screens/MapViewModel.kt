@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 
 import com.example.map.engine.GeographicCameraSnapshot
 import com.example.map.engine.Map3dCameraDefaults
+import com.example.map.engine.Map3dSelection
+import com.example.map.engine.Map3dTapResolution
 import com.example.map.engine.MapEngineController
 import com.example.map.engine.MapEngineStatus
 import com.example.map.location.AndroidLocationEnvironmentChecker
@@ -162,7 +164,11 @@ data class MapUiState(
     val hasLoadedPreferences: Boolean = false,
     val is3dModeActive: Boolean = false,
     val current3dBearing: Double = 0.0,
-    val current3dPitch: Double = Map3dCameraDefaults.INITIAL_3D_PITCH_DEGREES
+    val current3dPitch: Double = Map3dCameraDefaults.INITIAL_3D_PITCH_DEGREES,
+    val map3dSelection: Map3dSelection = Map3dSelection.None,
+    val map3dSelectionScreenX: Float? = null,
+    val map3dSelectionScreenY: Float? = null,
+    val show3dPoiDetailsDialog: Boolean = false
 )
 
 sealed interface ActiveModal {
@@ -1490,7 +1496,11 @@ class MapViewModel(
             _uiState.value = _uiState.value.copy(
                 is3dModeActive = false,
                 current3dBearing = 0.0,
-                current3dPitch = 0.0
+                current3dPitch = 0.0,
+                map3dSelection = Map3dSelection.None,
+                map3dSelectionScreenX = null,
+                map3dSelectionScreenY = null,
+                show3dPoiDetailsDialog = false
             )
         }
     }
@@ -1519,6 +1529,261 @@ class MapViewModel(
             current3dBearing = initial.bearing,
             current3dPitch = initial.tilt
         )
+        update3dSelectionScreenAnchor(controller)
+    }
+
+    // =========================================================================
+    // Stage 3: Geographic 3D Interactive Selection (transient, non-persisted)
+    // =========================================================================
+
+    fun on3dTapResolved(
+        resolution: Map3dTapResolution,
+        tapLat: Double,
+        tapLng: Double,
+        controller: MapEngineController
+    ) {
+        val current = _uiState.value
+        if (!current.is3dModeActive) return
+
+        when (resolution) {
+            Map3dTapResolution.Empty -> {
+                dismiss3dSelection(controller)
+            }
+            is Map3dTapResolution.Placemark -> {
+                val place = current.placemarks.firstOrNull { it.id == resolution.placeId }
+                if (place == null) {
+                    dismiss3dSelection(controller)
+                    return
+                }
+                val projected = controller.projectToScreen(place.latitude, place.longitude)
+                _uiState.value = current.copy(
+                    map3dSelection = Map3dSelection.Placemark(place.id),
+                    selectedPlacemark = place,
+                    selectedRoute = null,
+                    map3dSelectionScreenX = projected?.x,
+                    map3dSelectionScreenY = projected?.y,
+                    show3dPoiDetailsDialog = false
+                )
+                controller.updateUserPlacemarks(current.placemarks, place.id)
+                controller.updateSavedRoutes(current.savedRoutes, null)
+            }
+            is Map3dTapResolution.Route -> {
+                val route = current.savedRoutes.firstOrNull { it.route.id == resolution.routeId }
+                if (route == null) {
+                    dismiss3dSelection(controller)
+                    return
+                }
+                val anchor = resolveRouteAnchor(route, resolution.waypointId, tapLat, tapLng)
+                val projected = controller.projectToScreen(anchor.first, anchor.second)
+                _uiState.value = current.copy(
+                    map3dSelection = Map3dSelection.Route(route.route.id, resolution.waypointId),
+                    selectedRoute = route,
+                    selectedPlacemark = null,
+                    map3dSelectionScreenX = projected?.x,
+                    map3dSelectionScreenY = projected?.y,
+                    show3dPoiDetailsDialog = false
+                )
+                controller.updateUserPlacemarks(current.placemarks, null)
+                controller.updateSavedRoutes(current.savedRoutes, route.route.id)
+            }
+            is Map3dTapResolution.Poi -> {
+                val matchedCat = current.categoryHighlightState.matchedPois.firstOrNull { it.poi.osmId == resolution.osmId }
+                val matchedSelected = current.highlightedPoi?.takeIf { it.osmId == resolution.osmId }
+                val resolvedRecord = matchedSelected ?: matchedCat?.poi
+                if (resolvedRecord != null) {
+                    apply3dPoiSelection(
+                        poi = resolvedRecord,
+                        categoryLabel = matchedCat?.categoryLabel,
+                        markerColorHex = matchedCat?.markerColorHex,
+                        controller = controller
+                    )
+                } else {
+                    // Fallback: hydrate exact record from local Room DB by stable osmId.
+                    viewModelScope.launch {
+                        val dbRecord = osmRepository.getPoiById(resolution.osmId)
+                        if (dbRecord != null && _uiState.value.is3dModeActive) {
+                            apply3dPoiSelection(
+                                poi = dbRecord,
+                                categoryLabel = null,
+                                markerColorHex = null,
+                                controller = controller
+                            )
+                        } else if (_uiState.value.is3dModeActive) {
+                            dismiss3dSelection(controller)
+                        }
+                    }
+                }
+            }
+            is Map3dTapResolution.Road -> {
+                val projected = controller.projectToScreen(resolution.road.anchorLat, resolution.road.anchorLng)
+                _uiState.value = current.copy(
+                    map3dSelection = Map3dSelection.Road(resolution.road),
+                    map3dSelectionScreenX = projected?.x,
+                    map3dSelectionScreenY = projected?.y,
+                    show3dPoiDetailsDialog = false
+                )
+            }
+        }
+    }
+
+    private fun apply3dPoiSelection(
+        poi: OsmPoiRecord,
+        categoryLabel: String?,
+        markerColorHex: String?,
+        controller: MapEngineController
+    ) {
+        val current = _uiState.value
+        if (!current.is3dModeActive) return
+        val projected = controller.projectToScreen(poi.latitude, poi.longitude)
+        _uiState.value = current.copy(
+            map3dSelection = Map3dSelection.Poi(
+                poi = poi,
+                categoryLabel = categoryLabel,
+                markerColorHex = markerColorHex
+            ),
+            highlightedPoi = poi,
+            isPoiHighlightVisible = true,
+            map3dSelectionScreenX = projected?.x,
+            map3dSelectionScreenY = projected?.y,
+            show3dPoiDetailsDialog = false
+        )
+        controller.highlightPoi(poi, moveCamera = false)
+    }
+
+    /**
+     * Reprojects ONLY the active floating card anchor during 3D camera move/settle.
+     * Performs zero feature queries and zero GeoJSON rebuilds.
+     */
+    fun update3dSelectionScreenAnchor(controller: MapEngineController) {
+        val current = _uiState.value
+        if (!current.is3dModeActive) return
+        val anchor = resolve3dSelectionCoordinate(current) ?: return
+        val projected = controller.projectToScreen(anchor.first, anchor.second) ?: return
+        if (projected.x != current.map3dSelectionScreenX || projected.y != current.map3dSelectionScreenY) {
+            _uiState.value = current.copy(
+                map3dSelectionScreenX = projected.x,
+                map3dSelectionScreenY = projected.y
+            )
+        }
+    }
+
+    fun recenterOn3dSelection(controller: MapEngineController) {
+        val current = _uiState.value
+        if (!current.is3dModeActive) return
+        when (val sel = current.map3dSelection) {
+            is Map3dSelection.Placemark -> {
+                val place = current.placemarks.firstOrNull { it.id == sel.placeId } ?: return
+                controller.focusOnPlacemark(place)
+            }
+            is Map3dSelection.Route -> {
+                val route = current.savedRoutes.firstOrNull { it.route.id == sel.routeId } ?: return
+                controller.focusOnRoute(route)
+            }
+            is Map3dSelection.Poi -> {
+                controller.highlightPoi(sel.poi, moveCamera = true)
+            }
+            is Map3dSelection.Road -> {
+                controller.centerOnLocation(sel.road.anchorLat, sel.road.anchorLng)
+            }
+            Map3dSelection.None -> Unit
+        }
+        update3dSelectionScreenAnchor(controller)
+    }
+
+    fun dismiss3dSelection(controller: MapEngineController) {
+        val current = _uiState.value
+        val wasRoad = current.map3dSelection is Map3dSelection.Road
+        if (wasRoad || controller.currentSelected3dRoadGeoJson != null) {
+            controller.clearSelected3dRoadHighlight()
+        }
+        _uiState.value = current.copy(
+            map3dSelection = Map3dSelection.None,
+            map3dSelectionScreenX = null,
+            map3dSelectionScreenY = null,
+            show3dPoiDetailsDialog = false
+        )
+    }
+
+    fun open3dPoiDetails() {
+        if (_uiState.value.map3dSelection is Map3dSelection.Poi) {
+            _uiState.value = _uiState.value.copy(show3dPoiDetailsDialog = true)
+        }
+    }
+
+    fun dismiss3dPoiDetails() {
+        _uiState.value = _uiState.value.copy(show3dPoiDetailsDialog = false)
+    }
+
+    /**
+     * Clears transient tile-local road selections safely on style replacement while preserving
+     * stable POI, placemark, and saved route selections whenever their backing records still exist.
+     */
+    fun handle3dStyleReloaded(controller: MapEngineController) {
+        val current = _uiState.value
+        if (!current.is3dModeActive) return
+        when (val sel = current.map3dSelection) {
+            is Map3dSelection.Road -> {
+                controller.clearSelected3dRoadHighlight()
+                _uiState.value = current.copy(
+                    map3dSelection = Map3dSelection.None,
+                    map3dSelectionScreenX = null,
+                    map3dSelectionScreenY = null,
+                    show3dPoiDetailsDialog = false
+                )
+            }
+            is Map3dSelection.Placemark -> {
+                if (current.placemarks.none { it.id == sel.placeId }) {
+                    dismiss3dSelection(controller)
+                }
+            }
+            is Map3dSelection.Route -> {
+                if (current.savedRoutes.none { it.route.id == sel.routeId }) {
+                    dismiss3dSelection(controller)
+                }
+            }
+            is Map3dSelection.Poi -> {
+                // Keep stable Room-backed POI selection across style reloads.
+                update3dSelectionScreenAnchor(controller)
+            }
+            Map3dSelection.None -> Unit
+        }
+    }
+
+    private fun resolve3dSelectionCoordinate(state: MapUiState): Pair<Double, Double>? {
+        return when (val sel = state.map3dSelection) {
+            is Map3dSelection.Placemark -> state.placemarks
+                .firstOrNull { it.id == sel.placeId }
+                ?.let { it.latitude to it.longitude }
+            is Map3dSelection.Route -> state.savedRoutes
+                .firstOrNull { it.route.id == sel.routeId }
+                ?.let { route -> resolveRouteAnchor(route, sel.waypointId, null, null) }
+            is Map3dSelection.Poi -> sel.poi.latitude to sel.poi.longitude
+            is Map3dSelection.Road -> sel.road.anchorLat to sel.road.anchorLng
+            Map3dSelection.None -> null
+        }
+    }
+
+    private fun resolveRouteAnchor(
+        route: SavedRouteModel,
+        waypointId: String?,
+        fallbackLat: Double?,
+        fallbackLng: Double?
+    ): Pair<Double, Double> {
+        if (!waypointId.isNullOrBlank()) {
+            route.waypoints.firstOrNull { it.id == waypointId }?.let { wp ->
+                return wp.latitude to wp.longitude
+            }
+        }
+        if (fallbackLat != null && fallbackLng != null && RoutePoint(fallbackLat, fallbackLng).isValid()) {
+            return fallbackLat to fallbackLng
+        }
+        val validPts = route.points.filter { it.isValid() }
+        return if (validPts.isNotEmpty()) {
+            val mid = validPts[validPts.size / 2]
+            mid.latitude to mid.longitude
+        } else {
+            0.0 to 0.0
+        }
     }
 
     // =========================================================================
@@ -1732,10 +1997,14 @@ class MapViewModel(
             if (deleted) {
                 val updatedList = _uiState.value.placemarks.filter { it.id != placeId }
                 val nextSelected = if (_uiState.value.selectedPlacemark?.id == placeId) null else _uiState.value.selectedPlacemark
+                val clear3d = (_uiState.value.map3dSelection as? Map3dSelection.Placemark)?.placeId == placeId
                 _uiState.value = _uiState.value.copy(
                     placemarks = updatedList,
                     selectedPlacemark = nextSelected,
                     placemarkEditorState = if (_uiState.value.placemarkEditorState?.editingPlaceId == placeId) null else _uiState.value.placemarkEditorState,
+                    map3dSelection = if (clear3d) Map3dSelection.None else _uiState.value.map3dSelection,
+                    map3dSelectionScreenX = if (clear3d) null else _uiState.value.map3dSelectionScreenX,
+                    map3dSelectionScreenY = if (clear3d) null else _uiState.value.map3dSelectionScreenY,
                     userFeedbackMessage = "Placemark deleted"
                 )
                 controller?.updateUserPlacemarks(updatedList, nextSelected?.id)
@@ -1986,10 +2255,14 @@ class MapViewModel(
             if (deleted) {
                 val updatedList = _uiState.value.savedRoutes.filter { it.route.id != routeId }
                 val nextSelected = if (_uiState.value.selectedRoute?.route?.id == routeId) null else _uiState.value.selectedRoute
+                val clear3d = (_uiState.value.map3dSelection as? Map3dSelection.Route)?.routeId == routeId
                 _uiState.value = _uiState.value.copy(
                     savedRoutes = updatedList,
                     selectedRoute = nextSelected,
                     routeMetadataEditorTarget = if (_uiState.value.routeMetadataEditorTarget?.route?.id == routeId) null else _uiState.value.routeMetadataEditorTarget,
+                    map3dSelection = if (clear3d) Map3dSelection.None else _uiState.value.map3dSelection,
+                    map3dSelectionScreenX = if (clear3d) null else _uiState.value.map3dSelectionScreenX,
+                    map3dSelectionScreenY = if (clear3d) null else _uiState.value.map3dSelectionScreenY,
                     userFeedbackMessage = "Route deleted"
                 )
                 controller?.updateSavedRoutes(updatedList, nextSelected?.route?.id)

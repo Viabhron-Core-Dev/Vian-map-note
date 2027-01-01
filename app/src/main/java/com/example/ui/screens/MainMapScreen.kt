@@ -55,7 +55,9 @@ import com.example.ui.components.AppModalManager
 import com.example.ui.components.AreaDetailsPopup
 import com.example.ui.components.BottomNavigationBar
 import com.example.ui.components.LocationModeSelectorDialog
+import com.example.map.engine.Map3dSelection
 import com.example.ui.components.Map3dOverlayControls
+import com.example.ui.components.Map3dSelectionOverlay
 import com.example.ui.components.MapContextMenu
 import com.example.ui.components.PickLocationHudBanner
 import com.example.ui.components.PlacemarkEditorDialog
@@ -122,6 +124,8 @@ fun MainMapScreen(
     ) {
         when {
             uiState.locationModeSelectorOpen -> viewModel.closeLocationModeSelector()
+            uiState.is3dModeActive && uiState.show3dPoiDetailsDialog -> viewModel.dismiss3dPoiDetails()
+            uiState.is3dModeActive && uiState.map3dSelection !is Map3dSelection.None -> viewModel.dismiss3dSelection(controller)
             uiState.is3dModeActive -> viewModel.exit3dMode(controller)
             uiState.savedAreaEditorState != null -> viewModel.dismissSavedAreaEditor()
             uiState.plannedActionNotice != null -> viewModel.dismissPlannedActionNotice()
@@ -280,6 +284,15 @@ fun MainMapScreen(
         }
         controller.on3dCameraChanged = { bearing, tilt ->
             viewModel.on3dCameraChanged(bearing, tilt)
+        }
+        controller.on3dCameraMoved = {
+            viewModel.update3dSelectionScreenAnchor(controller)
+        }
+        controller.on3dTapResolved = { resolution, tapLat, tapLng ->
+            viewModel.on3dTapResolved(resolution, tapLat, tapLng, controller)
+        }
+        controller.on3dStyleReloaded = {
+            viewModel.handle3dStyleReloaded(controller)
         }
         controller.dispatchCurrentViewportIfReady()
         controller.visibleTileCoordinator.poiIngestionEvents.collect {
@@ -599,6 +612,22 @@ fun MainMapScreen(
             )
 
             if (uiState.is3dModeActive) {
+                Map3dSelectionOverlay(
+                    selection = uiState.map3dSelection,
+                    anchorScreenX = uiState.map3dSelectionScreenX,
+                    anchorScreenY = uiState.map3dSelectionScreenY,
+                    placemarks = uiState.placemarks,
+                    savedRoutes = uiState.savedRoutes,
+                    showPoiDetailsDialog = uiState.show3dPoiDetailsDialog,
+                    onCenter = { viewModel.recenterOn3dSelection(controller) },
+                    onOpenPoiDetails = { viewModel.open3dPoiDetails() },
+                    onDismissPoiDetails = { viewModel.dismiss3dPoiDetails() },
+                    onEditPlacemark = { place -> viewModel.openEditPlacemark(place) },
+                    onDeletePlacemark = { placeId -> viewModel.deletePlacemark(placeId, controller) },
+                    onEditRoute = { route -> viewModel.openRouteMetadataEditor(route) },
+                    onDeleteRoute = { routeId -> viewModel.deleteSavedRoute(routeId, controller) },
+                    onDismiss = { viewModel.dismiss3dSelection(controller) }
+                )
                 Map3dOverlayControls(
                     bearing = uiState.current3dBearing,
                     onClose = { viewModel.exit3dMode(controller) },

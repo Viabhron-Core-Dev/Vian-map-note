@@ -500,4 +500,19 @@
     <string name="location_action_location_settings">Location Settings</string>
     <string name="location_online_internet_off_note">App Internet is currently OFF — this mode stays paused until you turn it ON and tap Resume.</string>
     <string name="location_privacy_footer">Your selected mode is saved locally without storing coordinates. Vian Maps does not track in the background or record location history.</string>
+
+    <!-- Vian Maps Stage 3: Geographic 3D Interactive POIs & Roads -->
+    <string name="map_3d_card_center">Center</string>
+    <string name="map_3d_card_dismiss_cd">Dismiss selection card</string>
+    <string name="map_3d_card_offscreen_badge">Off screen</string>
+    <string name="map_3d_poi_local_badge">Local OSM POI</string>
+    <string name="map_3d_poi_unnamed">Unnamed POI</string>
+    <string name="map_3d_poi_details_action">Details</string>
+    <string name="map_3d_poi_details_title">POI Details</string>
+    <string name="map_3d_poi_details_close">Close</string>
+    <string name="map_3d_poi_tap_for_details">Tap card for full local details</string>
+    <string name="map_3d_road_default_title">Road Segment</string>
+    <string name="map_3d_road_tile_local_note">Map style feature · Tile-local · Not routable</string>
+    <string name="map_3d_road_no_extra_metadata">No extra road properties available in this style.</string>
+    <string name="map_3d_road_highlight_unavailable">Geometry unavailable for highlight in this style.</string>
 </resources>

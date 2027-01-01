@@ -127,11 +127,18 @@ class MapEngineController(
 
     private var cameraAdapterOverrideForTesting: Map3dCameraAdapter? = null
     private var styleAdapterOverrideForTesting: Map3dStyleAdapter? = null
+    private var selectionQueryAdapterOverrideForTesting: Map3dSelectionQueryAdapter? = null
+    private var projectionOverrideForTesting: ((lat: Double, lng: Double) -> PointF?)? = null
     private var locationPuckSinkOverrideForTesting: LocationPuckSink? = null
     private var activeLocationPuckFix: LocationFix? = null
     private var locationComponentActivatedStyleGen: Long = -1L
     private val sceneStyler = Map3dSceneStyler()
     private var styleGeneration: Long = 0L
+    private var cachedEligibleRoadLayerStyleGen: Long = -1L
+    private var cachedEligibleRoadLayerIds: List<String> = emptyList()
+    var currentSelected3dRoadGeoJson: String? = null
+        private set
+    private var currentSelected3dRoadStyleGen: Long = -1L
     private var attachedCameraMoveListener: MapLibreMap.OnCameraMoveListener? = null
     private var attachedCameraIdleListener: MapLibreMap.OnCameraIdleListener? = null
     private var attachedMapClickListener: MapLibreMap.OnMapClickListener? = null
@@ -145,6 +152,9 @@ class MapEngineController(
     var onHighlightedPoiTapped: (() -> Unit)? = null
     var onCameraSettledWithViewport: ((bounds: PoiViewportBounds, zoom: Double) -> Unit)? = null
     var on3dCameraChanged: ((bearing: Double, tilt: Double) -> Unit)? = null
+    var on3dCameraMoved: (() -> Unit)? = null
+    var on3dTapResolved: ((resolution: Map3dTapResolution, tapLat: Double, tapLng: Double) -> Unit)? = null
+    var on3dStyleReloaded: (() -> Unit)? = null
 
     internal fun set3dCameraAdapterForTesting(adapter: Map3dCameraAdapter?) {
         cameraAdapterOverrideForTesting = adapter
@@ -154,9 +164,21 @@ class MapEngineController(
         styleAdapterOverrideForTesting = adapter
     }
 
+    internal fun set3dSelectionQueryAdapterForTesting(adapter: Map3dSelectionQueryAdapter?) {
+        selectionQueryAdapterOverrideForTesting = adapter
+    }
+
+    internal fun setProjectionOverrideForTesting(projector: ((lat: Double, lng: Double) -> PointF?)?) {
+        projectionOverrideForTesting = projector
+    }
+
     internal fun get3dStyleApplyResultForTesting(): Map3dStyleApplyResult? = sceneStyler.lastApplyResult
 
     internal fun get3dStyleSnapshotForTesting(): Map3dStyleSnapshot? = sceneStyler.activeSnapshot
+
+    internal fun getStyleGenerationForTesting(): Long = styleGeneration
+
+    internal fun getEligible3dRoadLayerIdsForTesting(): List<String> = resolveEligible3dRoadLayerIds(maplibreMap?.style)
 
     internal fun notifyStyleReloadedForTesting(
         newStyleDef: MapStyleDefinition? = null,
@@ -168,11 +190,19 @@ class MapEngineController(
         if (adapter != null) {
             styleAdapterOverrideForTesting = adapter
         }
-        styleGeneration++
-        sceneStyler.onStyleReloaded()
+        onStyleGenerationIncremented()
         if (is3dModeActive) {
             apply3dStylingIfActive(style = maplibreMap?.style, styleDef = currentStyleDefinition)
         }
+    }
+
+    private fun onStyleGenerationIncremented() {
+        styleGeneration++
+        cachedEligibleRoadLayerStyleGen = -1L
+        cachedEligibleRoadLayerIds = emptyList()
+        clearSelected3dRoadHighlight()
+        sceneStyler.onStyleReloaded()
+        on3dStyleReloaded?.invoke()
     }
 
     private fun activeCameraAdapter(): Map3dCameraAdapter? {
@@ -264,11 +294,16 @@ class MapEngineController(
         attachedMapClickListener = null
         attachedMapLongClickListener = null
         map3dSession = Map3dSessionState()
+        clearSelected3dRoadHighlight()
+        cachedEligibleRoadLayerStyleGen = -1L
+        cachedEligibleRoadLayerIds = emptyList()
         sceneStyler.clear()
         clearLocationPuckInternal(releaseComponent = true)
         locationPuckSinkOverrideForTesting = null
         cameraAdapterOverrideForTesting = null
         styleAdapterOverrideForTesting = null
+        selectionQueryAdapterOverrideForTesting = null
+        projectionOverrideForTesting = null
         visibleTileCoordinator.stop()
         onMapTap = null
         onEmptyMapSingleTap = null
@@ -278,6 +313,9 @@ class MapEngineController(
         onHighlightedPoiTapped = null
         onCameraSettledWithViewport = null
         on3dCameraChanged = null
+        on3dCameraMoved = null
+        on3dTapResolved = null
+        on3dStyleReloaded = null
         maplibreMap = null
     }
 
@@ -321,6 +359,7 @@ class MapEngineController(
                     current3dPitch = tilt
                 )
                 on3dCameraChanged?.invoke(bearing, tilt)
+                on3dCameraMoved?.invoke()
                 return@OnCameraMoveListener
             }
             val target = position.target
@@ -342,12 +381,18 @@ class MapEngineController(
                 visibleTileCoordinator.onCameraSettled(map, curStyle)
             }
             dispatchCurrentViewportIfReady()
+            if (is3dModeActive) {
+                on3dCameraMoved?.invoke()
+            }
         }
         attachedCameraIdleListener = idleListener
         map.addOnCameraIdleListener(idleListener)
 
         val clickListener = MapLibreMap.OnMapClickListener { latLng ->
-            if (isReleased || is3dModeActive) return@OnMapClickListener false
+            if (isReleased) return@OnMapClickListener false
+            if (is3dModeActive) {
+                return@OnMapClickListener handleNative3dMapClick(map, latLng)
+            }
             var hitPlaceId: String? = null
             var hitRouteId: String? = null
             var hitPoi = false
@@ -439,7 +484,276 @@ class MapEngineController(
         onMapLongPress?.invoke(lat, lng)
     }
 
+    /**
+     * Dynamically resolves eligible road LineLayer IDs from the active style descriptors
+     * via Stage 2's [Map3dLayerClassifier.isTransportationLineLayer]. Cached per style generation.
+     */
+    private fun resolveEligible3dRoadLayerIds(style: Style?): List<String> {
+        if (cachedEligibleRoadLayerStyleGen == styleGeneration && cachedEligibleRoadLayerIds.isNotEmpty()) {
+            return cachedEligibleRoadLayerIds
+        }
+        val descriptors = selectionQueryAdapterOverrideForTesting?.getLayerDescriptors()
+            ?: activeStyleAdapter(style)?.getLayers()
+            ?: return emptyList()
+        val eligible = Map3dRoadEligibility.eligibleRoadLayerIds(descriptors)
+        cachedEligibleRoadLayerStyleGen = styleGeneration
+        cachedEligibleRoadLayerIds = eligible
+        return eligible
+    }
+
+    private fun handleNative3dMapClick(map: MapLibreMap, latLng: LatLng): Boolean {
+        val screenPoint = try {
+            map.projection.toScreenLocation(latLng)
+        } catch (_: Throwable) {
+            return false
+        }
+        val testAdapter = selectionQueryAdapterOverrideForTesting
+        if (testAdapter != null) {
+            val eligible = resolveEligible3dRoadLayerIds(map.style)
+            val hits = testAdapter.queryAtTap(
+                screenX = screenPoint.x,
+                screenY = screenPoint.y,
+                tapLat = latLng.latitude,
+                tapLng = latLng.longitude,
+                eligibleRoadLayerIds = eligible,
+                styleGeneration = styleGeneration
+            )
+            return dispatch3dMapTap(
+                lat = latLng.latitude,
+                lng = latLng.longitude,
+                hitPlaceId = hits.hitPlaceId,
+                hitRouteId = hits.hitRouteId,
+                hitWaypointId = hits.hitWaypointId,
+                hitCategoryPoiOsmId = hits.hitCategoryPoiOsmId,
+                hitSelectedPoiOsmId = hits.hitSelectedPoiOsmId,
+                hitRoad = hits.hitRoad
+            )
+        }
+
+        val hitBox = RectF(
+            screenPoint.x - 24f,
+            screenPoint.y - 24f,
+            screenPoint.x + 24f,
+            screenPoint.y + 24f
+        )
+        var hitPlaceId: String? = null
+        var hitRouteId: String? = null
+        var hitWaypointId: String? = null
+        var hitSelectedPoiOsmId: Long? = null
+        var hitCategoryPoiOsmId: Long? = null
+        var hitRoad: Map3dSelectedRoad? = null
+
+        try {
+            // 1. Saved placemark
+            hitPlaceId = map.queryRenderedFeatures(hitBox, USER_PLACEMARKS_LAYER_ID)
+                .firstOrNull { it.hasProperty("placeId") }
+                ?.getStringProperty("placeId")
+                ?.takeIf { it.isNotBlank() }
+
+            // 2. Saved route / waypoint
+            if (hitPlaceId == null) {
+                val wpFeature = map.queryRenderedFeatures(hitBox, USER_WAYPOINTS_LAYER_ID)
+                    .firstOrNull { it.hasProperty("routeId") }
+                if (wpFeature != null) {
+                    hitRouteId = wpFeature.getStringProperty("routeId")?.takeIf { it.isNotBlank() }
+                    hitWaypointId = if (wpFeature.hasProperty("waypointId")) {
+                        wpFeature.getStringProperty("waypointId")?.takeIf { it.isNotBlank() }
+                    } else null
+                } else {
+                    hitRouteId = map.queryRenderedFeatures(hitBox, USER_ROUTES_LINE_LAYER_ID)
+                        .firstOrNull { it.hasProperty("routeId") }
+                        ?.getStringProperty("routeId")
+                        ?.takeIf { it.isNotBlank() }
+                }
+            }
+
+            // 3. POI (selected highlight or category highlight marker)
+            if (hitPlaceId == null && hitRouteId == null) {
+                val activeSelPoi = currentHighlightedPoi
+                if (activeSelPoi != null && isHighlightVisible) {
+                    val selFeature = map.queryRenderedFeatures(hitBox, HIGHLIGHT_CORE_LAYER_ID).firstOrNull()
+                    if (selFeature != null) {
+                        hitSelectedPoiOsmId = readFeatureOsmId(selFeature) ?: activeSelPoi.osmId
+                    }
+                }
+                if (hitSelectedPoiOsmId == null && isCategoryHighlightVisible && currentCategoryHighlightedPois.isNotEmpty()) {
+                    val catFeature = map.queryRenderedFeatures(hitBox, CATEGORY_HIGHLIGHT_CORE_LAYER_ID).firstOrNull()
+                    if (catFeature != null) {
+                        hitCategoryPoiOsmId = readFeatureOsmId(catFeature)
+                    }
+                }
+            }
+
+            // 4. Selectable grey road (small tap hit box only; never viewport scan)
+            if (hitPlaceId == null && hitRouteId == null && hitSelectedPoiOsmId == null && hitCategoryPoiOsmId == null) {
+                val style = map.style
+                val eligibleRoadLayers = resolveEligible3dRoadLayerIds(style)
+                if (style != null && eligibleRoadLayers.isNotEmpty()) {
+                    for (layerId in eligibleRoadLayers) {
+                        val feature = map.queryRenderedFeatures(hitBox, layerId).firstOrNull() ?: continue
+                        val propsMap = extractFeatureProperties(feature)
+                        val sourceLayer = activeStyleAdapter(style)
+                            ?.getLayers()
+                            ?.firstOrNull { it.id == layerId }
+                            ?.sourceLayer
+                        val geomJson = try {
+                            feature.geometry()?.toJson()
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        hitRoad = Map3dSelectedRoad.extractFromProperties(
+                            layerId = layerId,
+                            sourceLayer = sourceLayer,
+                            properties = propsMap,
+                            anchorLat = latLng.latitude,
+                            anchorLng = latLng.longitude,
+                            geometryGeoJson = geomJson,
+                            styleGeneration = styleGeneration
+                        )
+                        break
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
+        return dispatch3dMapTap(
+            lat = latLng.latitude,
+            lng = latLng.longitude,
+            hitPlaceId = hitPlaceId,
+            hitRouteId = hitRouteId,
+            hitWaypointId = hitWaypointId,
+            hitCategoryPoiOsmId = hitCategoryPoiOsmId,
+            hitSelectedPoiOsmId = hitSelectedPoiOsmId,
+            hitRoad = hitRoad
+        )
+    }
+
+    /**
+     * Dedicated Stage 3 3D tap dispatcher enforcing exact selection priority:
+     * 1. Saved placemark -> 2. Saved route/waypoint -> 3. POI -> 4. Road -> 5. Empty.
+     * Leaves 2D [dispatchMapTap] and [dispatchMapLongPress] untouched.
+     */
+    fun dispatch3dMapTap(
+        lat: Double,
+        lng: Double,
+        hitPlaceId: String? = null,
+        hitRouteId: String? = null,
+        hitWaypointId: String? = null,
+        hitCategoryPoiOsmId: Long? = null,
+        hitSelectedPoiOsmId: Long? = null,
+        hitRoad: Map3dSelectedRoad? = null
+    ): Boolean {
+        if (isReleased || !is3dModeActive) return false
+        val resolution = Map3dTapPriority.resolve3dTap(
+            hitPlaceId = hitPlaceId,
+            hitRouteId = hitRouteId,
+            hitWaypointId = hitWaypointId,
+            hitCategoryPoiOsmId = hitCategoryPoiOsmId,
+            hitSelectedPoiOsmId = hitSelectedPoiOsmId,
+            hitRoad = hitRoad
+        )
+        when (resolution) {
+            is Map3dTapResolution.Road -> setSelected3dRoadHighlight(resolution.road)
+            else -> clearSelected3dRoadHighlight()
+        }
+        on3dTapResolved?.invoke(resolution, lat, lng)
+        return true
+    }
+
+    fun dispatch3dTapFromQueryAdapter(
+        screenX: Float,
+        screenY: Float,
+        lat: Double,
+        lng: Double
+    ): Boolean {
+        if (isReleased || !is3dModeActive) return false
+        val adapter = selectionQueryAdapterOverrideForTesting ?: return false
+        val eligible = resolveEligible3dRoadLayerIds(maplibreMap?.style)
+        val hits = adapter.queryAtTap(
+            screenX = screenX,
+            screenY = screenY,
+            tapLat = lat,
+            tapLng = lng,
+            eligibleRoadLayerIds = eligible,
+            styleGeneration = styleGeneration
+        )
+        return dispatch3dMapTap(
+            lat = lat,
+            lng = lng,
+            hitPlaceId = hits.hitPlaceId,
+            hitRouteId = hits.hitRouteId,
+            hitWaypointId = hits.hitWaypointId,
+            hitCategoryPoiOsmId = hits.hitCategoryPoiOsmId,
+            hitSelectedPoiOsmId = hits.hitSelectedPoiOsmId,
+            hitRoad = hits.hitRoad
+        )
+    }
+
+    fun setSelected3dRoadHighlight(road: Map3dSelectedRoad?) {
+        if (road == null || !is3dModeActive || road.styleGeneration != styleGeneration) {
+            clearSelected3dRoadHighlight()
+            return
+        }
+        val geomJson = road.geometryGeoJson?.takeIf { it.isNotBlank() }
+        currentSelected3dRoadGeoJson = geomJson
+        currentSelected3dRoadStyleGen = if (geomJson != null) styleGeneration else -1L
+        val testAdapter = selectionQueryAdapterOverrideForTesting
+        if (testAdapter != null) {
+            testAdapter.setSelectedRoadHighlight(geomJson)
+        }
+        maplibreMap?.style?.let { style ->
+            if (style.isFullyLoaded) {
+                applySelected3dRoadToStyle(style)
+            }
+        }
+    }
+
+    fun clearSelected3dRoadHighlight() {
+        currentSelected3dRoadGeoJson = null
+        currentSelected3dRoadStyleGen = -1L
+        selectionQueryAdapterOverrideForTesting?.clearSelectedRoadHighlight()
+        maplibreMap?.style?.let { style ->
+            if (style.isFullyLoaded) {
+                removeSelected3dRoadFromStyle(style)
+            }
+        }
+    }
+
+    private fun readFeatureOsmId(feature: Feature): Long? {
+        return try {
+            if (feature.hasProperty("osmId")) {
+                feature.getNumberProperty("osmId")?.toLong()
+            } else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun extractFeatureProperties(feature: Feature): Map<String, Any?> {
+        val obj = try {
+            feature.properties()
+        } catch (_: Throwable) {
+            null
+        } ?: return emptyMap()
+        val result = LinkedHashMap<String, Any?>()
+        for ((key, element) in obj.entrySet()) {
+            if (element == null || element.isJsonNull) continue
+            if (element.isJsonPrimitive) {
+                val prim = element.asJsonPrimitive
+                result[key] = when {
+                    prim.isBoolean -> prim.asBoolean
+                    prim.isNumber -> prim.asNumber
+                    prim.isString -> prim.asString
+                    else -> null
+                }
+            }
+        }
+        return result
+    }
+
     fun projectToScreen(lat: Double, lng: Double): android.graphics.PointF? {
+        projectionOverrideForTesting?.let { return it(lat, lng) }
         val map = maplibreMap ?: return null
         return try {
             map.projection.toScreenLocation(LatLng(lat, lng))
@@ -511,9 +825,8 @@ class MapEngineController(
 
         map.setStyle(Style.Builder().fromUri(styleDef.styleUri)) { style ->
             if (isReleased) return@setStyle
-            // 1. New style instance loaded — discard any stale 3D snapshot from a previous style.
-            styleGeneration++
-            sceneStyler.onStyleReloaded()
+            // 1. New style instance loaded — discard any stale 3D snapshot & road selection from previous style.
+            onStyleGenerationIncremented()
 
             // 2. If composite hybrid style, inject satellite raster layer beneath vector overlays
             if (styleDef.isCompositeHybrid && !styleDef.rasterSourceUri.isNullOrEmpty()) {
@@ -987,6 +1300,8 @@ class MapEngineController(
             suppressCameraCallbacks = false
         }
 
+        clearSelected3dRoadHighlight()
+
         val restoredStyle = sceneStyler.restore(
             adapter = activeStyleAdapter(maplibreMap?.style),
             styleGeneration = styleGeneration
@@ -1013,8 +1328,7 @@ class MapEngineController(
         val map = maplibreMap ?: return
         map.setStyle(Style.Builder().fromUri(styleUri)) { style ->
             if (isReleased) return@setStyle
-            styleGeneration++
-            sceneStyler.onStyleReloaded()
+            onStyleGenerationIncremented()
             currentComposition?.let { comp ->
                 applyCompositionOverlays(style, comp)
             }
@@ -1035,8 +1349,7 @@ class MapEngineController(
         if (!currentStyleUri.isNullOrEmpty()) {
             map.setStyle(Style.Builder().fromUri(currentStyleUri)) { style ->
                 if (isReleased) return@setStyle
-                styleGeneration++
-                sceneStyler.onStyleReloaded()
+                onStyleGenerationIncremented()
                 currentComposition?.let { comp ->
                     applyCompositionOverlays(style, comp)
                 }
@@ -1050,11 +1363,17 @@ class MapEngineController(
     fun centerOnLocation(lat: Double, lng: Double, zoom: Double? = null) {
         lastCameraFocusTarget = Pair(lat, lng)
         maplibreMap?.let { map ->
-            val update = CameraPosition.Builder()
-                .target(LatLng(lat, lng))
-                .zoom(zoom ?: map.cameraPosition.zoom)
-                .build()
-            map.animateCamera(CameraUpdateFactory.newCameraPosition(update))
+            val current = map.cameraPosition
+            val builder = if (is3dModeActive) {
+                CameraPosition.Builder(current)
+                    .target(LatLng(lat, lng))
+                    .zoom(zoom ?: current.zoom)
+            } else {
+                CameraPosition.Builder()
+                    .target(LatLng(lat, lng))
+                    .zoom(zoom ?: current.zoom)
+            }
+            map.animateCamera(CameraUpdateFactory.newCameraPosition(builder.build()))
         }
     }
 
@@ -1064,12 +1383,18 @@ class MapEngineController(
         if (moveCamera) {
             lastCameraFocusTarget = Pair(poi.latitude, poi.longitude)
             maplibreMap?.let { map ->
-                val zoomToUse = maxOf(map.cameraPosition.zoom, targetZoom)
-                val update = CameraPosition.Builder()
-                    .target(LatLng(poi.latitude, poi.longitude))
-                    .zoom(zoomToUse)
-                    .build()
-                map.animateCamera(CameraUpdateFactory.newCameraPosition(update))
+                val current = map.cameraPosition
+                val zoomToUse = maxOf(current.zoom, targetZoom)
+                val builder = if (is3dModeActive) {
+                    CameraPosition.Builder(current)
+                        .target(LatLng(poi.latitude, poi.longitude))
+                        .zoom(zoomToUse)
+                } else {
+                    CameraPosition.Builder()
+                        .target(LatLng(poi.latitude, poi.longitude))
+                        .zoom(zoomToUse)
+                }
+                map.animateCamera(CameraUpdateFactory.newCameraPosition(builder.build()))
             }
         }
         maplibreMap?.style?.let { style ->
@@ -1166,6 +1491,7 @@ class MapEngineController(
 
     private fun applyAllVianOverlaysToStyle(style: Style) {
         applyCategoryPoiHighlightsToStyle(style)
+        applySelected3dRoadToStyle(style)
         applySavedRoutesToStyle(style)
         applyUserPlacemarksToStyle(style)
         applyRouteDraftToStyle(style)
@@ -1225,12 +1551,18 @@ class MapEngineController(
     fun focusOnPlacemark(place: UserPlaceEntity, targetZoom: Double = 16.0) {
         lastCameraFocusTarget = Pair(place.latitude, place.longitude)
         maplibreMap?.let { map ->
-            val zoomToUse = maxOf(map.cameraPosition.zoom, targetZoom)
-            val update = CameraPosition.Builder()
-                .target(LatLng(place.latitude, place.longitude))
-                .zoom(zoomToUse)
-                .build()
-            map.animateCamera(CameraUpdateFactory.newCameraPosition(update))
+            val current = map.cameraPosition
+            val zoomToUse = maxOf(current.zoom, targetZoom)
+            val builder = if (is3dModeActive) {
+                CameraPosition.Builder(current)
+                    .target(LatLng(place.latitude, place.longitude))
+                    .zoom(zoomToUse)
+            } else {
+                CameraPosition.Builder()
+                    .target(LatLng(place.latitude, place.longitude))
+                    .zoom(zoomToUse)
+            }
+            map.animateCamera(CameraUpdateFactory.newCameraPosition(builder.build()))
         }
     }
 
@@ -1253,9 +1585,22 @@ class MapEngineController(
 
         maplibreMap?.let { map ->
             if ((maxLat - minLat) < 1e-5 && (maxLng - minLng) < 1e-5) {
-                val update = CameraPosition.Builder()
+                val current = map.cameraPosition
+                val builder = if (is3dModeActive) {
+                    CameraPosition.Builder(current)
+                        .target(LatLng(centerLat, centerLng))
+                        .zoom(maxOf(current.zoom, 15.5))
+                } else {
+                    CameraPosition.Builder()
+                        .target(LatLng(centerLat, centerLng))
+                        .zoom(maxOf(current.zoom, 15.5))
+                }
+                map.animateCamera(CameraUpdateFactory.newCameraPosition(builder.build()))
+            } else if (is3dModeActive) {
+                val current = map.cameraPosition
+                val update = CameraPosition.Builder(current)
                     .target(LatLng(centerLat, centerLng))
-                    .zoom(maxOf(map.cameraPosition.zoom, 15.5))
+                    .zoom(maxOf(current.zoom, Map3dCameraDefaults.MIN_3D_ZOOM))
                     .build()
                 map.animateCamera(CameraUpdateFactory.newCameraPosition(update))
             } else {
@@ -1296,7 +1641,7 @@ class MapEngineController(
             if (style.getLayer(USER_PLACEMARKS_LAYER_ID) == null) {
                 val layer = CircleLayer(USER_PLACEMARKS_LAYER_ID, USER_PLACEMARKS_SOURCE_ID).withProperties(
                     PropertyFactory.circleRadius(8f),
-                    PropertyFactory.circleColor("#D97706"),
+                    PropertyFactory.circleColor(Map3dSavedFeatureColors.PLACEMARK_COLOR),
                     PropertyFactory.circleStrokeWidth(2.5f),
                     PropertyFactory.circleStrokeColor("#FFFFFF")
                 )
@@ -1320,9 +1665,9 @@ class MapEngineController(
             if (style.getLayer(USER_SELECTED_PLACEMARK_HALO_ID) == null) {
                 val haloLayer = CircleLayer(USER_SELECTED_PLACEMARK_HALO_ID, USER_SELECTED_PLACEMARK_SOURCE_ID).withProperties(
                     PropertyFactory.circleRadius(18f),
-                    PropertyFactory.circleColor("#40F59E0B"),
+                    PropertyFactory.circleColor(Map3dSavedFeatureColors.PLACEMARK_HALO_FILL_COLOR),
                     PropertyFactory.circleStrokeWidth(2.5f),
-                    PropertyFactory.circleStrokeColor("#D97706")
+                    PropertyFactory.circleStrokeColor(Map3dSavedFeatureColors.PLACEMARK_HALO_STROKE_COLOR)
                 )
                 style.addLayerBelow(haloLayer, USER_PLACEMARKS_LAYER_ID)
             }
@@ -1356,7 +1701,7 @@ class MapEngineController(
 
             if (style.getLayer(USER_ROUTES_CASING_LAYER_ID) == null) {
                 val casing = LineLayer(USER_ROUTES_CASING_LAYER_ID, USER_ROUTES_SOURCE_ID).withProperties(
-                    PropertyFactory.lineColor("#FFFFFF"),
+                    PropertyFactory.lineColor(Map3dSavedFeatureColors.ROUTE_CASING_COLOR),
                     PropertyFactory.lineWidth(6.5f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
@@ -1366,7 +1711,7 @@ class MapEngineController(
             }
             if (style.getLayer(USER_ROUTES_LINE_LAYER_ID) == null) {
                 val line = LineLayer(USER_ROUTES_LINE_LAYER_ID, USER_ROUTES_SOURCE_ID).withProperties(
-                    PropertyFactory.lineColor("#059669"),
+                    PropertyFactory.lineColor(Map3dSavedFeatureColors.ROUTE_LINE_COLOR),
                     PropertyFactory.lineWidth(4.0f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
@@ -1395,7 +1740,7 @@ class MapEngineController(
             if (style.getLayer(USER_WAYPOINTS_LAYER_ID) == null) {
                 val wpLayer = CircleLayer(USER_WAYPOINTS_LAYER_ID, USER_WAYPOINTS_SOURCE_ID).withProperties(
                     PropertyFactory.circleRadius(6.0f),
-                    PropertyFactory.circleColor("#047857"),
+                    PropertyFactory.circleColor(Map3dSavedFeatureColors.WAYPOINT_COLOR),
                     PropertyFactory.circleStrokeWidth(2.0f),
                     PropertyFactory.circleStrokeColor("#FFFFFF")
                 )
@@ -1464,6 +1809,75 @@ class MapEngineController(
         }
     }
 
+    private fun applySelected3dRoadToStyle(style: Style) {
+        val geomJson = currentSelected3dRoadGeoJson
+        if (!is3dModeActive || geomJson.isNullOrBlank() || currentSelected3dRoadStyleGen != styleGeneration) {
+            removeSelected3dRoadFromStyle(style)
+            return
+        }
+        try {
+            val featureJson = """{"type":"Feature","geometry":$geomJson,"properties":{}}"""
+            val feature = Feature.fromJson(featureJson)
+            val collection = FeatureCollection.fromFeature(feature)
+
+            val existingSource = style.getSourceAs<GeoJsonSource>(Map3dSavedFeatureColors.SELECTED_ROAD_SOURCE_ID)
+            if (existingSource != null) {
+                existingSource.setGeoJson(collection)
+            } else {
+                style.addSource(GeoJsonSource(Map3dSavedFeatureColors.SELECTED_ROAD_SOURCE_ID, collection))
+            }
+
+            if (style.getLayer(Map3dSavedFeatureColors.SELECTED_ROAD_CASING_LAYER_ID) == null) {
+                val casing = LineLayer(
+                    Map3dSavedFeatureColors.SELECTED_ROAD_CASING_LAYER_ID,
+                    Map3dSavedFeatureColors.SELECTED_ROAD_SOURCE_ID
+                ).withProperties(
+                    PropertyFactory.lineColor(Map3dSavedFeatureColors.SELECTED_ROAD_CASING_COLOR),
+                    PropertyFactory.lineWidth(8.5f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    PropertyFactory.lineOpacity(0.95f)
+                )
+                style.addLayer(casing)
+            }
+
+            if (style.getLayer(Map3dSavedFeatureColors.SELECTED_ROAD_LINE_LAYER_ID) == null) {
+                val line = LineLayer(
+                    Map3dSavedFeatureColors.SELECTED_ROAD_LINE_LAYER_ID,
+                    Map3dSavedFeatureColors.SELECTED_ROAD_SOURCE_ID
+                ).withProperties(
+                    PropertyFactory.lineColor(Map3dSavedFeatureColors.SELECTED_ROAD_LINE_COLOR),
+                    PropertyFactory.lineWidth(5.0f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                )
+                style.addLayerAbove(line, Map3dSavedFeatureColors.SELECTED_ROAD_CASING_LAYER_ID)
+            }
+        } catch (e: Throwable) {
+            removeSelected3dRoadFromStyle(style)
+            DiagnosticRepository.log(
+                severity = LogSeverity.WARNING,
+                source = "MapEngineController",
+                description = "Skipped 3D selected-road highlight overlay: ${e.message}"
+            )
+        }
+    }
+
+    private fun removeSelected3dRoadFromStyle(style: Style) {
+        try {
+            if (style.getLayer(Map3dSavedFeatureColors.SELECTED_ROAD_LINE_LAYER_ID) != null) {
+                style.removeLayer(Map3dSavedFeatureColors.SELECTED_ROAD_LINE_LAYER_ID)
+            }
+            if (style.getLayer(Map3dSavedFeatureColors.SELECTED_ROAD_CASING_LAYER_ID) != null) {
+                style.removeLayer(Map3dSavedFeatureColors.SELECTED_ROAD_CASING_LAYER_ID)
+            }
+            if (style.getSource(Map3dSavedFeatureColors.SELECTED_ROAD_SOURCE_ID) != null) {
+                style.removeSource(Map3dSavedFeatureColors.SELECTED_ROAD_SOURCE_ID)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun applyPoiHighlightToStyle(style: Style) {
         val poi = currentHighlightedPoi
         if (poi == null) {
@@ -1471,7 +1885,9 @@ class MapEngineController(
             return
         }
         try {
-            val feature = Feature.fromGeometry(Point.fromLngLat(poi.longitude, poi.latitude))
+            val feature = Feature.fromGeometry(Point.fromLngLat(poi.longitude, poi.latitude)).apply {
+                addNumberProperty("osmId", poi.osmId)
+            }
             val collection = FeatureCollection.fromFeature(feature)
 
             val existingSource = style.getSourceAs<GeoJsonSource>(HIGHLIGHT_SOURCE_ID)

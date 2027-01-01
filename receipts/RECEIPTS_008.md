@@ -122,3 +122,42 @@
   - Physical-device QA on Xiaomi Redmi A5 (3 GB RAM) required for building density, grey contrast in both vector & hybrid modes, road hierarchy readability, bridge/tunnel/rail cues, camera gestures, GPU frame rate, and memory footprint.
   - Occasional Robolectric timing flakes in `MemoryPalacePhase2ViewModelAndUiTest.vm_02` and `MemoryPalaceStage1BNavigationUsabilityTest.nav_03` remain outside Stage 2 scope.
   - Stage 3+ features (road selection, offline navigation, arrows, GPS navigation, POI cards, placemark/route restyling) intentionally excluded.
+
+
+## Entry 008-004
+- **Timestamp**: `2027-01-01T00:23:30Z`
+- **Summary of Request**: Implement Vian Maps — Geographic 3D Stage 3: Interactive POIs, Selectable Roads & Sky-Blue Saved Features on the existing geographic 3D MapLibre 13.7.1 renderer (DB v13 unchanged; stop strictly after Stage 3).
+- **Exact Files Touched**:
+  - `app/src/main/java/com/example/map/engine/Map3dSelectionModels.kt` (new)
+  - `app/src/main/java/com/example/map/engine/MapEngineController.kt`
+  - `app/src/main/java/com/example/data/osm/OsmOfflineDataRepository.kt`
+  - `app/src/main/java/com/example/ui/components/PlacesMapOverlays.kt`
+  - `app/src/main/java/com/example/ui/components/Map3dSelectionCard.kt` (new)
+  - `app/src/main/java/com/example/ui/screens/MapViewModel.kt`
+  - `app/src/main/java/com/example/ui/screens/MainMapScreen.kt`
+  - `app/src/main/res/values/strings.xml`
+  - `app/src/test/java/com/example/Map3dStage3InteractionTest.kt` (new)
+  - `BLUEPRINT.md` (canonical root)
+  - `receipts/RECEIPTS_008.md` (canonical root)
+- **What Was Actually Done**:
+  - **Stage 3A (POIs & Floating Cards)**: Added `Map3dSelectionModels.kt` (`Map3dSelection`, `Map3dTapResolution`, `Map3dTapPriority`, `Map3dFloatingCardAnchor`, `Map3dSelectedRoad`, `Map3dRoadEligibility`, `Map3dSavedFeatureColors`, `Map3dSelectionQueryAdapter`). Added `osmId` property to `HIGHLIGHT_SOURCE_ID` feature in `MapEngineController.kt` and `getPoiById(osmId)` to `OsmOfflineDataRepository.kt`. Created `Map3dSelectionCard.kt` with projected/clamped screen-facing Compose cards (`Map3dPoiSelectionCard`, `Map3dRoadSelectionCard`, `Map3dPoiDetailsDialog`, plus reusing SkyBlue `SelectedPlacemarkBanner`/`SelectedRouteBanner`). Interactive buttons enforce `defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)` + `minimumInteractiveComponentSize()`. Replaced deprecated `Icons.Filled.AltRoute` with `Icons.AutoMirrored.Filled.AltRoute`.
+  - **Stage 3B (Selectable Roads)**: Reused `Map3dLayerClassifier.isTransportationLineLayer` dynamically per `styleGeneration` (zero hardcoded source/layer IDs). Added small tap-box road querying, truthful property extraction (`name`, `ref`, `class`, `subclass`, `surface`, `access`, `brunnel`/`bridge`/`tunnel`), tile-local non-routable notice, and temporary selected-road highlight overlay (`vian-3d-selected-road-*`) cleared on dismiss, empty tap, style reload, 3D exit, and release.
+  - **Stage 3C (Sky-Blue Saved Features)**: Updated saved placemark marker (`#0284C7`), selected placemark halo (`#380284C7` fill / `#0284C7` stroke), saved route line (`#0284C7` with white casing), and waypoints (`#0369A1` with white stroke) in `MapEngineController.kt`, and updated `SelectedPlacemarkBanner`/`SelectedRouteBanner` accents in `PlacesMapOverlays.kt` to `SkyBluePrimary`/`SkyBlueLight`/`SkyBlueBorder`/`SkyBlueDim`. Kept draft route rose (`#E11D48`) and category POI colors unchanged.
+  - **Stage 3D (Lifecycle, Camera & ViewModel)**: Added dedicated 3D tap dispatcher enforcing exact order (Placemark → Route/Waypoint → POI → Road → Empty), kept 2D tap/long-press unchanged and long-press disabled in 3D, wired `on3dCameraMoved` for zero-query anchor reprojection, preserved 3D tilt/bearing on recenter, cleared transient road selections on style reload while preserving stable POI/placemark/route selections, updated `BackHandler` in `MainMapScreen.kt`, and added Stage 3 string resources in `strings.xml`.
+  - Left sidecar `app/BLUEPRINT.md`, sidecar `app/receipts/RECEIPTS_008.md`, Room schema v13 (`4.json`–`13.json`), GPS/location code, Memory Palace 3D, Custom Maps, `VisibleTileCoordinator`, `build.gradle.kts`, and signing keystores untouched.
+- **How Verified**:
+  - **Local Gradle / Robolectric JVM verification only (NO emulator, NO physical Xiaomi Redmi A5, NO GitHub Actions CI run)**:
+    1. Initial Stage 3 test run failed to compile test only (unused `UserRouteEntity`, `removeLayer` return type, missing `layerId` arg, `maxPitch` JVM clash) — fixed in `Map3dStage3InteractionTest.kt`.
+    2. First execution: 27/31 passed (`stage3_04` caught `40.dp` M3 visual bounds on `IconButton`/`TextButton`, fixed in `Map3dSelectionCard.kt` with `defaultMinSize(48.dp)`; `stage3_09`, `stage3_13`, `stage3_14` test expectations aligned with title-cased `"Bridge"`, actual `ALL_POIS_MARKER_COLOR_HEX = "#64748B"`, and `vm.selectSearchResult`).
+    3. Targeted batch (`Map3dStage3InteractionTest` + `PoiCategoryHighlightTest` + `LocationModesAndNetworkPolicyTest`): `BUILD SUCCESSFUL`.
+    4. Full `:app:testDebugUnitTest`: `BUILD SUCCESSFUL` — **383/383 tests passed across 32 suites (`0` failures, `0` errors, `0` skipped)**. Includes `Map3dStage3InteractionTest` (15), `Map3dModeFoundationTest` (6), `Map3dSceneStylingTest` (10), `PoiCategoryHighlightTest` (8), `LocationModesAndNetworkPolicyTest` (18), `MapActivationSeamTest` (38), `ExampleUnitTest` (69).
+    5. `:app:lintDebug`: `BUILD SUCCESSFUL` — **0 errors, 82 warnings**, `1` minor warning in touched files (`UseKtx` at `Map3dSelectionCard.kt:680`).
+    6. `:app:assembleDebug`: `BUILD SUCCESSFUL` — `app/build/outputs/apk/debug/app-debug.apk` = **`79,385,891` bytes** (`76M`).
+    7. Confirmed `app/schemas/com.example.data.db.AppDatabase/` contains exact 10 files: `4.json`–`13.json`.
+- **Deviations & Why**:
+  - Container lacks `.git`, so GitHub `schuylervianilewis-hash/Vian-map-all` `main` @ `3561402f5b75f82b23d2b8f3b6585aa2bed436b7` could not be diffed via `git` or pushed from container.
+  - Note: MapLibre style-reload and native `queryRenderedFeatures` / `feature.geometry()` richness depend on the active vector tile provider (e.g., raster styles expose no road features; some vector tiles omit `surface`/`access`/`ref`). JVM/Robolectric tests do not verify native GL rendering smoothness or touch feel.
+- **Known Issues / Follow-ups**:
+  - Export/push via AI Studio to reconcile with GitHub and trigger GitHub Actions CI.
+  - Physical Xiaomi Redmi A5 (3 GB RAM) QA required for live 3D tap hit-testing, floating card tracking smoothness during tilt/rotate/pan, SkyBlue contrast over satellite hybrid imagery, road highlight accuracy across styles, and repeated 2D/3D exit restoration.
+  - Minor `UseKtx` lint hint on `android.graphics.Color.parseColor` in `Map3dSelectionCard.kt:680` (non-blocking).

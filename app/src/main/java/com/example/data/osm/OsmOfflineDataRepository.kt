@@ -43,6 +43,10 @@ class OsmOfflineDataRepository(
         features.size
     }
 
+    suspend fun getPoiById(osmId: Long): OsmPoiRecord? = withContext(Dispatchers.IO) {
+        poiDao.getPoiById(osmId)
+    }
+
     suspend fun saveBuildingFeatures(features: List<OsmBuildingRecord>): Int = withContext(Dispatchers.IO) {
         if (features.isEmpty()) return@withContext 0
         buildingDao.insertBuildings(features)
